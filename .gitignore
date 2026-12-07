@@ -1,0 +1,22 @@
+# Reference copy of another project (GPL-3.0). Never commit it.
+/autojob/
+
+# Rust
+/backend/target/
+
+# Web
+node_modules/
+/web/dist/
+
+# Secrets and local state
+.env
+.env.*
+!.env.example
+/data/
+
+# Editors and OS
+.DS_Store
+*.swp
+.idea/
+.vscode/
+/spikes/server/target/

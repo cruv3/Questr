@@ -1,0 +1,381 @@
+# Architecture (draft)
+
+```
+┌───────────────────── Docker container ─────────────────────┐
+│                                                            │
+│  Web app (React)  ◄──HTTP/WebSocket──►  Backend (Rust)     │
+│  incl. live browser view                axum, SQLite       │
+│                                          │          │      │
+│                              spawns +    │          │ CDP  │
+│                              streams     ▼          │      │
+│                                  Codex CLI (agent)  │      │
+│                                          │          │      │
+│              ┌───────────────────────────┼─────┐    │      │
+│              ▼                           ▼     ▼    ▼      │
+│         Web search            Gmail plugin    Chrome (MCP) │
+│                               (Codex)         headless,    │
+│                                               one shared   │
+│                                               instance     │
+└────────────────────────────────────────────────────────────┘
+   volume: /data  (database, Codex login, browser profile)
+```
+
+## Components
+
+- **Backend (Rust):** REST and WebSocket API. Stores jobs, applications and
+  the user's profile in SQLite. It also schedules agent runs and streams their
+  progress to the UI. It splits each job into steps and runs them as
+  separate Codex runs (see "Agent runs" below). It connects to Chrome over
+  CDP to power the live browser view.
+- **Web app:** dashboard for jobs, scores, drafts and approvals, plus a live
+  view of the agent's browser.
+- **Agent:** the Codex CLI, driven by the backend through `codex app-server`
+  (see "Driving Codex" below), configured from `agent/`.
+  - `agent/skills/`: task instructions such as "search jobs", "score a job",
+    "write an application" and "fill in a form".
+  - `agent/mcp/`: MCP server config for Chrome automation, Questr's own MCP
+    server and others.
+- **Chrome:** one headless Chrome inside the container with a persistent
+  profile in `/data/browser-profile`. The agent and the user share it.
+
+## Decisions
+
+### Logging in to job sites: a live browser view in the web UI
+
+There is no virtual display (no Xvfb, no VNC). Instead:
+
+- Chrome runs headless (`--headless=new`) with a persistent profile. Its
+  DevTools port (9222) listens only inside the container. It gives full
+  access to every logged-in session and is never exposed.
+- The backend talks to Chrome over the Chrome DevTools Protocol (CDP):
+  - `Target.getTargets` and related events give the list of tabs.
+  - `Page.startScreencast` streams frames of the active tab.
+  - `Input.dispatchMouseEvent` and `Input.dispatchKeyEvent` forward the
+    user's clicks and key presses.
+  - `Page.javascriptDialogOpening` and `Page.fileChooserOpened` cover
+    dialogs that the screencast does not show.
+- The web app shows a tab bar and renders the frames on a canvas. Access
+  needs the web UI login.
+- The agent's Chrome MCP connects to this same instance (Playwright MCP
+  `--cdp-endpoint` or Chrome DevTools MCP `--browser-url`). It does not
+  start its own browser. Because the profile is shared, a login the user
+  makes once also works for the agent.
+
+Hand-over flow:
+
+1. The agent reaches a login page, captcha or 2FA prompt. It pauses and the
+   UI shows "Please log in here".
+2. The user clicks **Take over** and finishes the step in the embedded tab.
+3. The user clicks **Continue** and the agent resumes.
+
+The agent never creates accounts on job sites and never stores passwords.
+When a site needs a login, the agent asks the user to log in through the live
+view. The session is then kept in the shared browser profile.
+
+### Browser tabs
+
+- Every step closes the tabs it opened when it ends, whether it succeeded,
+  failed or was cancelled. The backend checks this and closes any tab a
+  finished step left behind.
+- A tab may stay open only while its step is waiting for the user (for
+  example for a login). The UI lists these waiting tabs.
+- A waiting tab holds its browser slot. It closes only when **both** are
+  true: it has waited longer than a minimum time (setting, default 30
+  minutes), **and** another step is queued for a browser slot. If nobody else
+  needs the slot, the tab stays open and nothing is lost. The step then shows
+  as "needs you".
+- When no step needs Chrome, Chrome stops.
+
+#### Not losing work when a tab closes
+
+1. **Log in first.** A browser step checks first whether the site needs a
+   login, and asks for it before it fills in anything. Often this cannot be
+   seen in advance, and a site asks for a login in the middle of the
+   application. For that case:
+   - **Checkpoint before every hand-over.** Before the agent asks the user
+     for anything, it saves a checkpoint. The backend enforces this: a
+     hand-over request without a fresh checkpoint is refused.
+   - **Log in in a second tab.** If the form can stay where it is, the user
+     logs in in a new tab of the same profile, and the form tab is left
+     alone. The session then applies to the form tab too, often after a
+     reload. If the site forces the login in the same tab, the checkpoint
+     covers it.
+   - **Learn per site.** Questr keeps short notes per site, for example
+     "asks for a login when you click Apply" or "keeps application drafts".
+     The agent reads them before it starts and writes new findings after it
+     finishes. The next time, it asks for the login at the start.
+2. **Checkpoints.** While it fills in a form, the agent saves its progress
+   through Questr's MCP server (`save_progress`) after each form page: the
+   URL, the page of the form, each field with the value it entered, and the
+   uploaded files. The answers themselves are already in the database
+   (profile, saved answers, documents).
+3. **Agent memory.** The Codex session id is stored with the step. On resume
+   the backend continues the same thread (`thread/resume`), so the
+   agent still knows what it did and why.
+4. **Resume.** A new tab opens at the saved URL. Many sites keep a draft of
+   the application in the user's account; then the agent only checks it and
+   continues. Otherwise it fills in the form again from the checkpoint. That
+   is quick and cheap, because every value is already decided. It only
+   compares the form with the saved fields, in case the site changed.
+
+Known risk: some sites detect headless Chrome and block it. If an important
+site does, we can add an option to run the same Chrome headful under Xvfb.
+The live view stays the same because it uses CDP in both cases.
+
+### Gmail: through the Codex plugin, not through Questr
+
+Questr itself never touches email. Codex reads mail and writes drafts with
+its Gmail plugin. That means no OAuth client, no app password and no mail
+credentials stored by Questr. Questr tells the agent what to do (for example
+"write a draft for application X") and shows the result.
+
+- Codex logs in inside the container with a device code
+  (`codex login --device-auth`). The web UI can walk the user through this on
+  first start.
+- The Codex login state lives in the `/data` volume so it survives restarts.
+- Verified in the Phase 0 spike: the plugin (`codex plugin add
+  gmail@openai-curated-remote`) creates drafts from inside the container. It
+  uses the Gmail app connector of the ChatGPT account, so Gmail must be
+  connected there.
+
+### Driving Codex: `codex app-server`
+
+The backend does not call `codex exec`. It starts `codex app-server` and
+talks JSON-RPC with it over stdin and stdout. Checked in the Phase 0 spike:
+
+- `thread/start`, `turn/start`: start a step.
+- Live events (`item/started`, `item/completed`, `turn/completed`): every
+  message, command and tool call as it happens. They feed the worker
+  terminal and the "Now" line in the UI.
+- `turn/steer`: send a message into a turn that is still running. The agent
+  takes it into account right away (in the spike it stopped counting and
+  did what the new message said). This is **steering** in the UI.
+- `turn/interrupt`: stop a turn.
+- `thread/resume`: continue a thread later, for example after a checkpoint
+  or for the next chat message.
+
+The app-server is marked experimental by Codex. We pin the Codex version in
+the image and update it on purpose, with a test run.
+
+Only the plugins and apps Questr needs are enabled (Gmail). In the spike,
+other apps of the ChatGPT account (for example Canva) started too and failed
+with auth errors.
+
+### Agent runs: a pipeline per job, run by the backend
+
+The backend, not Codex, splits the work for one job into steps and runs each
+step as its own short Codex run. A step that waits for others is not a
+running process, so it uses no memory while it waits.
+
+```
+score job ──► ┌─ write cover letter ─┐ ──► fill in application form
+              └─ tailor CV ──────────┘     (needs a browser slot)
+                 (run in parallel)
+```
+
+- A **worker** handles one job from start to end. Several workers run in
+  parallel.
+- The parallel steps ("subagents") are text-only. They get no Chrome MCP.
+- Only steps that need a browser take a **browser slot**. When all slots are
+  busy, the step waits in a queue.
+- The backend sees every step, so the UI can show progress per step, and a
+  failed step can be retried alone.
+- Each step has its own skill in `agent/skills/`, for example
+  `score-job`, `write-cover-letter`, `tailor-cv` and `fill-application-form`.
+
+### Settings live in the web UI
+
+Everything the user may want to change is set in the web UI and stored in
+SQLite: worker count, browser slots, schedules, profile, and so on. Changes
+apply to the next run, with no restart.
+
+Only what is needed before the web UI can start stays in environment
+variables: the port and the data directory.
+
+### Resource usage and default settings
+
+Defaults must fit most servers without any tuning. The backend reads the
+container's memory limit (`/sys/fs/cgroup/memory.max`, or the host's total
+memory if there is no limit) and picks the defaults from it:
+
+| Memory     | Workers | Parallel steps per job | Browser slots |
+|------------|---------|------------------------|---------------|
+| under 2 GB | 1       | 2                      | 1             |
+| 2–4 GB     | 3       | 2                      | 1             |
+| 4–8 GB     | 4       | 2                      | 2             |
+| over 8 GB  | 6       | 2                      | 3             |
+
+These numbers are first guesses and must be measured with `docker stats`.
+The settings page shows the detected memory and the recommended values, and
+it has a "reset to recommended" button.
+
+Rough memory per part (estimates, not measured yet):
+
+| Part                                | Memory               |
+|-------------------------------------|----------------------|
+| Backend and SQLite                  | 20–50 MB             |
+| One Codex run without browser       | 50–100 MB            |
+| One browser slot (Chrome tab + MCP) | 300–800 MB           |
+| Chrome base processes               | 150–250 MB           |
+
+Ways to keep memory low:
+
+- Chrome starts only when a browser step or the live view needs it, and it
+  stops when it is idle.
+- Chrome flags: `--disable-dev-shm-usage` (Docker's default `/dev/shm` is too
+  small, and a large `shm_size` counts against the memory limit),
+  `--renderer-process-limit=2`, `--disable-gpu`, `--disable-extensions`.
+- Tabs close after each step (see "Browser tabs").
+- The live view streams at a low frame rate and only while it is open.
+- docker-compose sets `mem_limit` and an equal `memswap_limit`, so the
+  container cannot push the server into swap.
+- If the kernel kills a process at the limit (most likely a Chrome tab), the
+  backend notices, restarts Chrome if needed and marks the step for retry.
+
+More parallel runs also use OpenAI tokens faster and hit rate limits sooner.
+
+Possible later option: a "local browser" mode, where a Questr browser
+extension lets the agent drive the user's own Chrome instead of Chrome on the
+server.
+
+### Questr's own MCP server
+
+The backend offers its own MCP server to the agent. Agents read and change
+Questr's data only through it. They do not write files that the backend
+then has to parse. Example tools:
+
+- `get_profile`, `update_profile`
+- `get_preferences`, `update_preferences`, `add_rule` (for example "no jobs
+  in temporary employment agencies")
+- `list_jobs`, `get_job`, `set_job_status`, `save_score`
+- `save_document` (cover letter, CV), `ask_user` (a question for the user)
+- `save_progress`, `get_progress` (checkpoints while filling in a form)
+- `get_site_notes`, `add_site_note` (what the agent learned about a site)
+
+Every change made through these tools is logged with its old value, so the
+user can see and undo it.
+
+### Setup wizard
+
+On first start the web UI runs a setup wizard. Each step can be done again
+later from the settings.
+
+1. **Web UI login:** set a password. The UI controls a logged-in browser, so
+   it is never open without a login.
+2. **Codex login:** device code flow, with the code shown in the UI.
+3. **Gmail:** check that the Codex Gmail plugin works.
+4. **Profile:** upload a CV. An agent reads it and fills in the profile
+   (experience, skills, languages, contact data). The user checks and fixes
+   it.
+5. **Job preferences:** roles, places, remote or on-site, salary, and
+   exclusions.
+6. **Job sites:** pick the sites to search, and log in to them through the
+   live browser view.
+7. **Approval mode:** what needs the user's OK before it happens. The default
+   is that nothing is submitted or sent without approval.
+8. **Resources:** show the detected memory and the recommended worker
+   settings, and let the user change them.
+
+### Chat assistant
+
+The web UI has a chat with an agent that knows the user's profile, rules and
+jobs. The user gives feedback in plain words, and the agent changes the data
+through Questr's MCP server. For example:
+
+- "I don't want jobs like this" → adds a rule, rejects similar open jobs.
+- "This cover letter is too formal" → updates the writing preferences and
+  writes the letter again.
+- "I now also speak Spanish" → updates the profile.
+
+Each change appears in the chat as a short summary with an **Undo** button.
+Opening the chat from a job or an application gives the agent that item as
+context. Quick buttons on a job ("doesn't fit" plus a reason) use the same
+path.
+
+The chat is one Codex thread that is resumed for each message. It uses one
+text-only slot, not a browser slot.
+
+It is called **Assistant**, not "setup agent". The setup wizard uses it, but
+it is a general assistant: the user can talk with it about the CV, the
+profile, applications, jobs and settings at any time.
+
+### Approvals
+
+Each kind of action has its own setting: **Automatic**, **Ask me** or
+**Never**. Defaults:
+
+| Action                                        | Default   |
+|-----------------------------------------------|-----------|
+| Search and score jobs                         | Automatic |
+| Write cover letter and CV                     | Automatic |
+| Gmail draft (Questr never sends mail)         | Automatic |
+| Submit an application                         | Ask me    |
+
+Approval happens **before** the form is filled in, not at the submit button.
+The user approves the whole package (job, cover letter, CV and the planned
+answers). The agent then fills in and submits the form in one go. That way no
+tab stays open for hours waiting for a click. The agent stops in the browser
+only for things that need the user right then, such as a login or a captcha.
+
+Safety rules that always apply:
+
+- No second application to the same job. The agent checks before it submits
+  and clicks submit only once.
+- A daily limit on submitted applications (setting).
+- The agent never invents facts. When the profile lacks an answer, it asks.
+
+### Missing facts
+
+When a form asks for something not in the profile (notice period, salary for
+this job, work permit), the agent asks the user once with `ask_user`. The
+answer is saved and used for later forms. Saved answers can be viewed and
+edited in the profile.
+
+### Documents
+
+- Generating a tailored CV for each job is a core feature, not an extra.
+  The master CV lives in the profile, and the user can change it in the
+  Assistant chat ("add my new job", "make it one page").
+- An agent writes the content of a cover letter or CV as structured data
+  through `save_document`. The backend turns it into a PDF with Typst, from a
+  small set of templates. Typst can probably run as a Rust library inside the
+  backend, with no extra process (to verify).
+- Every version is kept: the PDF, its source data, the job and the run it
+  belongs to.
+- The UI shows a preview right away: on the job page, in the approval queue
+  and in the run history. Older versions of a job's documents are one click
+  away.
+
+### Job tracking
+
+- Each job has a status: found, scored, rejected, ready for approval,
+  applied, interview, offer, declined.
+- Duplicates are dropped: the same job found again (same URL, or same
+  company, title and place) is ignored.
+
+### Run history and costs
+
+Every agent run is logged with its steps, its transcript, its documents and
+its token use. The UI shows the history per job and for all runs.
+
+### Notifications: only in the web UI
+
+There are no push messages, emails or chat bots. The dashboard has a
+"Needs you" area with everything that waits for the user: approvals,
+questions, logins and failed steps.
+
+### Backups
+
+- `/data` (database, documents, browser profile, Codex login) should be on
+  fast storage.
+- Questr writes regular backups to a second volume, `/backups`, which the
+  user can mount on any disk, for example a large HDD. Schedule and number of
+  backups to keep are settings.
+- The browser profile and the Codex login hold sessions. Backups of them are
+  as sensitive as passwords.
+- A new version runs its database migrations on start. It makes a backup
+  first.
+
+## Open questions
+
+- Which LLM providers should we support besides OpenAI (through Codex)?

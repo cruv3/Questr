@@ -1,0 +1,13 @@
+services:
+  questr-spike:
+    build: .
+    container_name: questr-spike
+    ports:
+      - "127.0.0.1:8095:8080"
+    volumes:
+      - spike-data:/data
+    mem_limit: 3g
+    memswap_limit: 3g
+
+volumes:
+  spike-data:

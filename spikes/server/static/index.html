@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Questr spike: live browser</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px system-ui, sans-serif; background: #1e1f22; color: #ddd;
+         display: grid; grid-template-columns: 1fr 280px; height: 100vh; }
+  main { display: flex; flex-direction: column; min-width: 0; }
+  #tabs { display: flex; gap: 2px; padding: 6px 6px 0; background: #2b2d31; overflow-x: auto; }
+  .tab { display: flex; align-items: center; gap: 6px; max-width: 220px; padding: 6px 10px;
+         background: #383a40; border-radius: 6px 6px 0 0; cursor: pointer; white-space: nowrap; }
+  .tab.active { background: #4e5058; color: #fff; }
+  .tab span { overflow: hidden; text-overflow: ellipsis; }
+  .tab button, #newtab { background: none; border: 0; color: inherit; cursor: pointer; font-size: 14px; }
+  #bar { display: flex; gap: 6px; padding: 6px; background: #4e5058; }
+  #bar input { flex: 1; padding: 5px 8px; border: 0; border-radius: 4px; background: #1e1f22; color: #eee; }
+  #bar button { padding: 4px 10px; border: 0; border-radius: 4px; background: #383a40; color: #eee; cursor: pointer; }
+  #stage { flex: 1; display: flex; align-items: flex-start; justify-content: center; overflow: auto; padding: 8px; }
+  canvas { max-width: 100%; max-height: 100%; background: #fff; outline: none; cursor: default; }
+  canvas:focus { box-shadow: 0 0 0 2px #5865f2; }
+  aside { border-left: 1px solid #333; padding: 10px; overflow: auto; background: #2b2d31; }
+  aside h2 { font-size: 13px; text-transform: uppercase; color: #999; margin: 4px 0 8px; }
+  #notes div { padding: 6px; margin-bottom: 6px; background: #383a40; border-radius: 4px; white-space: pre-wrap; }
+  #status { font-size: 12px; color: #999; margin-bottom: 12px; }
+</style>
+</head>
+<body>
+<main>
+  <div id="tabs"></div>
+  <div id="bar">
+    <button id="back" title="Back">&larr;</button>
+    <button id="reload" title="Reload">&#x21bb;</button>
+    <input id="url" placeholder="URL" spellcheck="false">
+    <button id="go">Go</button>
+  </div>
+  <div id="stage"><canvas id="screen" tabindex="0"></canvas></div>
+</main>
+<aside>
+  <div id="status">connecting...</div>
+  <h2>Notes (Questr MCP)</h2>
+  <div id="notes"></div>
+</aside>
+<script>
+const $ = (id) => document.getElementById(id);
+const canvas = $('screen'), ctx = canvas.getContext('2d');
+let ws, tabs = [], selected = null, meta = null;
+
+function connect() {
+  ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+  ws.onopen = () => { $('status').textContent = 'connected'; selected = null; };
+  ws.onclose = () => { $('status').textContent = 'disconnected, retrying...'; setTimeout(connect, 1000); };
+  ws.onmessage = (e) => {
+    const msg = JSON.parse(e.data);
+    if (msg.type === 'tabs') onTabs(msg.tabs);
+    else if (msg.type === 'frame') onFrame(msg);
+    else if (msg.type === 'error') $('status').textContent = 'error: ' + msg.message;
+  };
+}
+const send = (obj) => ws && ws.readyState === 1 && ws.send(JSON.stringify(obj));
+
+function onTabs(list) {
+  tabs = list;
+  if (!tabs.some((t) => t.targetId === selected)) {
+    selected = null;
+    if (tabs.length) select(tabs[tabs.length - 1].targetId);
+    else ctx.clearRect(0, 0, canvas.width, canvas.height);
+  }
+  renderTabs();
+}
+
+function renderTabs() {
+  const el = $('tabs');
+  el.innerHTML = '';
+  for (const t of tabs) {
+    const div = document.createElement('div');
+    div.className = 'tab' + (t.targetId === selected ? ' active' : '');
+    const label = document.createElement('span');
+    label.textContent = t.title || t.url || 'New tab';
+    label.title = t.url;
+    const close = document.createElement('button');
+    close.textContent = '×';
+    close.onclick = (e) => { e.stopPropagation(); send({ cmd: 'closeTab', targetId: t.targetId }); };
+    div.append(label, close);
+    div.onclick = () => select(t.targetId);
+    el.append(div);
+  }
+  const plus = document.createElement('button');
+  plus.id = 'newtab'; plus.textContent = '+';
+  plus.onclick = () => send({ cmd: 'newTab', url: 'about:blank' });
+  el.append(plus);
+  const cur = tabs.find((t) => t.targetId === selected);
+  if (cur && document.activeElement !== $('url')) $('url').value = cur.url;
+}
+
+function select(targetId) {
+  if (targetId === selected) return;
+  selected = targetId;
+  send({ cmd: 'select', targetId });
+  renderTabs();
+}
+
+function onFrame(msg) {
+  meta = msg.metadata;
+  const img = new Image();
+  img.onload = () => {
+    if (canvas.width !== img.width || canvas.height !== img.height) {
+      canvas.width = img.width; canvas.height = img.height;
+    }
+    ctx.drawImage(img, 0, 0);
+  };
+  img.src = 'data:image/jpeg;base64,' + msg.data;
+}
+
+// ---- input ----
+function pagePoint(e) {
+  const r = canvas.getBoundingClientRect();
+  return {
+    x: (e.clientX - r.left) / r.width * meta.deviceWidth,
+    y: (e.clientY - r.top) / r.height * meta.deviceHeight,
+  };
+}
+const modifiers = (e) => (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.metaKey ? 4 : 0) | (e.shiftKey ? 8 : 0);
+const buttonName = (b) => ['left', 'middle', 'right'][b] || 'none';
+
+function mouse(type, e, extra = {}) {
+  if (!meta) return;
+  const p = pagePoint(e);
+  send({ cmd: 'mouse', params: { type, x: p.x, y: p.y, modifiers: modifiers(e), buttons: e.buttons, ...extra } });
+}
+canvas.addEventListener('mousedown', (e) => { canvas.focus(); mouse('mousePressed', e, { button: buttonName(e.button), clickCount: e.detail || 1 }); });
+canvas.addEventListener('mouseup', (e) => mouse('mouseReleased', e, { button: buttonName(e.button), clickCount: e.detail || 1 }));
+let moveQueued = null;
+canvas.addEventListener('mousemove', (e) => {
+  if (!moveQueued) requestAnimationFrame(() => { mouse('mouseMoved', moveQueued, { button: 'none' }); moveQueued = null; });
+  moveQueued = e;
+});
+canvas.addEventListener('wheel', (e) => { e.preventDefault(); mouse('mouseWheel', e, { button: 'none', deltaX: e.deltaX, deltaY: e.deltaY }); }, { passive: false });
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+canvas.addEventListener('keydown', (e) => {
+  // Let the browser fire a paste event for Ctrl/Cmd+V.
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') return;
+  e.preventDefault();
+  const printable = e.key.length === 1 && !e.ctrlKey && !e.metaKey;
+  const text = printable ? e.key : e.key === 'Enter' ? '\r' : undefined;
+  send({ cmd: 'key', params: {
+    type: text ? 'keyDown' : 'rawKeyDown', key: e.key, code: e.code, text,
+    windowsVirtualKeyCode: e.keyCode, nativeVirtualKeyCode: e.keyCode, modifiers: modifiers(e),
+  }});
+});
+canvas.addEventListener('keyup', (e) => {
+  e.preventDefault();
+  send({ cmd: 'key', params: { type: 'keyUp', key: e.key, code: e.code,
+    windowsVirtualKeyCode: e.keyCode, nativeVirtualKeyCode: e.keyCode, modifiers: modifiers(e) } });
+});
+canvas.addEventListener('paste', (e) => {
+  e.preventDefault();
+  send({ cmd: 'insertText', params: { text: e.clipboardData.getData('text') } });
+});
+
+// ---- toolbar ----
+function go() {
+  let url = $('url').value.trim();
+  if (!url) return;
+  if (!/^[a-z]+:/i.test(url)) url = 'https://' + url;
+  if (selected) send({ cmd: 'navigate', params: { url } });
+  else send({ cmd: 'newTab', url });
+  canvas.focus();
+}
+$('go').onclick = go;
+$('url').addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+$('back').onclick = () => send({ cmd: 'back' });
+$('reload').onclick = () => send({ cmd: 'reload' });
+
+// ---- notes from the MCP server ----
+async function pollNotes() {
+  try {
+    const notes = await (await fetch('/notes')).json();
+    $('notes').innerHTML = '';
+    for (const n of notes) { const d = document.createElement('div'); d.textContent = n; $('notes').append(d); }
+  } catch {}
+  setTimeout(pollNotes, 2000);
+}
+
+connect();
+pollNotes();
+</script>
+</body>
+</html>
