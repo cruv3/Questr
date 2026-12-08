@@ -1,0 +1,106 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  Activity,
+  Bell,
+  Briefcase,
+  LogOut,
+  MessageSquare,
+  Radar,
+  Settings,
+  User,
+  type LucideIcon,
+} from 'lucide-react';
+import { NavLink, Outlet } from 'react-router';
+import { api } from '../api/client';
+import { formatBytes } from '../lib/format';
+import { Logo } from './Logo';
+
+const NAV: { to: string; label: string; icon: LucideIcon; attention?: boolean }[] = [
+  { to: '/needs-you', label: 'Needs you', icon: Bell, attention: true },
+  { to: '/activity', label: 'Activity', icon: Activity },
+  { to: '/jobs', label: 'Jobs', icon: Briefcase },
+  { to: '/sources', label: 'Sources', icon: Radar },
+  { to: '/assistant', label: 'Assistant', icon: MessageSquare },
+  { to: '/profile', label: 'Profile', icon: User },
+  { to: '/settings', label: 'Settings', icon: Settings },
+];
+
+export function AppLayout() {
+  return (
+    <div className="app">
+      <aside className="sidebar">
+        <div className="brand">
+          <Logo />
+          <span>Questr</span>
+        </div>
+        <nav>
+          {NAV.map(({ to, label, icon: Icon, attention }) => (
+            <NavLink key={to} to={to} className={({ isActive }) => navClass(isActive, attention)}>
+              <Icon size={18} />
+              <span>{label}</span>
+            </NavLink>
+          ))}
+        </nav>
+        <StatusCard />
+      </aside>
+      <main className="content">
+        <Outlet />
+      </main>
+    </div>
+  );
+}
+
+function navClass(isActive: boolean, attention?: boolean) {
+  return ['nav-item', isActive && 'active', attention && 'attention'].filter(Boolean).join(' ');
+}
+
+function StatusCard() {
+  const queryClient = useQueryClient();
+  const status = useQuery({ queryKey: ['status'], queryFn: api.status, refetchInterval: 5000 });
+  const logout = useMutation({
+    mutationFn: api.logout,
+    onSuccess: (auth) => {
+      queryClient.clear();
+      queryClient.setQueryData(['auth'], auth);
+    },
+  });
+
+  const s = status.data;
+  const used = s?.memoryUsedBytes ?? null;
+  const percent = s && used !== null ? Math.min(100, (used / s.memoryLimitBytes) * 100) : 0;
+
+  return (
+    <div className="status-card">
+      <StatusRow label="Browser" ok={s?.browser !== 'off'} value={s ? browserText(s.browser, s.openTabs) : '…'} />
+      <StatusRow label="Codex" ok={!!s?.codexLoggedIn} value={s ? (s.codexLoggedIn ? 'logged in' : 'not logged in') : '…'} />
+      <div className="status-row">
+        <span>Memory</span>
+        <span className="muted">
+          {s ? `${used !== null ? formatBytes(used) : '?'} / ${formatBytes(s.memoryLimitBytes)}` : '…'}
+        </span>
+      </div>
+      <div className="meter">
+        <div style={{ width: `${percent}%` }} />
+      </div>
+      <button className="quiet logout" onClick={() => logout.mutate()}>
+        <LogOut size={14} /> Log out
+      </button>
+    </div>
+  );
+}
+
+function StatusRow({ label, ok, value }: { label: string; ok: boolean; value: string }) {
+  return (
+    <div className="status-row">
+      <span>
+        <span className={`dot ${ok ? 'ok' : ''}`} /> {label}
+      </span>
+      <span className="muted">{value}</span>
+    </div>
+  );
+}
+
+function browserText(state: string, tabs: number) {
+  if (state === 'off') return 'off';
+  return tabs > 0 ? `${tabs} tab${tabs === 1 ? '' : 's'} open` : state;
+}

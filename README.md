@@ -19,20 +19,50 @@ sends anything.
 
 ## Quick start
 
-Coming soon:
+Questr is not useful yet: Phase 1 has the login, the layout and the
+settings. To try it from a clone of this repository:
 
 ```bash
-docker run -p 8080:8080 -v questr-data:/data ghcr.io/<owner>/questr
+docker compose up -d --build
+docker logs questr        # shows the one-time setup code
 ```
+
+Open http://localhost:8080, enter the setup code and choose a password.
+If port 8080 is taken, start with `QUESTR_HOST_PORT=8096 docker compose up -d`.
+
+The web UI controls a browser with your logged-in sessions. Keep it on
+`localhost` or a private network (for example a VPN) and use a strong
+password.
+
+## Development
+
+Requirements: Rust (stable), Node.js 22.
+
+```bash
+# Backend on :8080, with its data in ./data
+cd backend
+QUESTR_DATA_DIR=../data cargo run
+
+# Web app on :5173, forwards /api to the backend
+cd web
+npm install
+npm run dev
+```
+
+- `cargo test` in `backend/` runs the tests and writes the API types for
+  TypeScript to `web/src/api/generated/`. Commit them with the change.
+- `npm run lint` in `web/` runs ESLint and the TypeScript check.
 
 ## Repository layout
 
 | Path | Contents |
 |---|---|
-| `backend/` | Rust API server and job runner |
-| `web/` | Web frontend |
-| `agent/` | Codex CLI configuration, skills and MCP servers |
-| `docker/` | Dockerfile and docker-compose |
+| `backend/` | Rust API server (axum, SQLite) |
+| `web/` | Web app (React, Vite, TypeScript) |
+| `agent/` | Codex skills and MCP server config |
+| `docker/` | Dockerfile, entrypoint and Codex config for the image |
+| `compose.yaml` | docker-compose file |
+| `spikes/` | Phase 0 prototypes, to be removed |
 | `docs/wiki/` | Wiki pages (published to the GitHub Wiki) |
 
 ## Documentation

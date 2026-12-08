@@ -1,0 +1,13 @@
+# Codex config written by Questr on every start. Do not edit it in the
+# container; change docker/codex-config.toml instead.
+
+# The container is the sandbox, and Questr's own approvals decide what
+# needs the user.
+approval_policy = "never"
+sandbox_mode = "danger-full-access"
+
+[features]
+apps = true
+plugins = true
+
+# MCP servers (Questr's own and Playwright) are added with the agent runner.
