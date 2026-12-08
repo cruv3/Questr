@@ -2,22 +2,28 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, 
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Send } from 'lucide-react';
 import { api } from '../api/client';
-import { subscribeStep } from '../api/events';
+import { subscribeStep, subscribeTask } from '../api/events';
 import type { LogEntry } from '../api/generated/LogEntry';
 import { clock } from '../lib/format';
 
+/** A pipeline step or a source task: both have a live log. */
+type Target = { stepId: number; taskId?: undefined } | { taskId: number; stepId?: undefined };
+
 /**
- * The live log of one step: what the agent says, runs and calls. Mount it
- * with `key={stepId}` so its state starts fresh for each step.
+ * The live log of one step or task: what the agent says, runs and calls.
+ * Mount it with a `key` per step or task so its state starts fresh.
  */
-export function Terminal({ stepId }: { stepId: number }) {
-  const log = useQuery({ queryKey: ['stepLog', stepId], queryFn: () => api.stepLog(stepId) });
+export function Terminal(target: Target) {
+  const { stepId, taskId } = target;
+  const log = useQuery({
+    queryKey: taskId !== undefined ? ['taskLog', taskId] : ['stepLog', stepId],
+    queryFn: () => (taskId !== undefined ? api.taskLog(taskId) : api.stepLog(stepId!)),
+  });
   const [live, setLive] = useState<LogEntry[]>([]);
   const [typing, setTyping] = useState<{ itemId: string; text: string } | null>(null);
 
-  useEffect(
-    () =>
-      subscribeStep(stepId, (message) => {
+  useEffect(() => {
+    const listener = (message: Parameters<Parameters<typeof subscribeStep>[1]>[0]) => {
         if (message.type === 'log') {
           setLive((entries) => [...entries, message.entry]);
           if (message.entry.kind === 'message') setTyping(null);
@@ -28,9 +34,9 @@ export function Terminal({ stepId }: { stepId: number }) {
               : { itemId: message.itemId, text: message.delta },
           );
         }
-      }),
-    [stepId],
-  );
+    };
+    return taskId !== undefined ? subscribeTask(taskId, listener) : subscribeStep(stepId!, listener);
+  }, [stepId, taskId]);
 
   // Stored lines plus live ones; a line can be in both while the log loads.
   const entries = useMemo(() => {
@@ -104,11 +110,12 @@ function TermLine({ entry }: { entry: LogEntry }) {
   return <div className={`term-line ${entry.kind}`}>{head}</div>;
 }
 
-/** Sends a message into the running step ("steering"). */
-export function SteerBox({ stepId, disabled }: { stepId: number; disabled: boolean }) {
+/** Sends a message into the running step or task ("steering"). */
+export function SteerBox({ disabled, ...target }: Target & { disabled: boolean }) {
   const [text, setText] = useState('');
   const steer = useMutation({
-    mutationFn: () => api.steer(stepId, text.trim()),
+    mutationFn: () =>
+      target.taskId !== undefined ? api.steerTask(target.taskId, text.trim()) : api.steer(target.stepId!, text.trim()),
     onSuccess: () => setText(''),
   });
 

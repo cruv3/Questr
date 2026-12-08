@@ -18,6 +18,7 @@ use crate::db::now;
 use crate::documents::{self, DocumentKind};
 use crate::jobs::{self, StepKind};
 use crate::profile;
+use crate::sources::{self, tasks};
 
 /// The step a request belongs to.
 struct StepContext {
@@ -26,9 +27,10 @@ struct StepContext {
     kind: StepKind,
 }
 
-/// Who calls: a running pipeline step or an Assistant chat.
+/// Who calls: a running pipeline step, a source task or an Assistant chat.
 enum Caller {
     Step(StepContext),
+    Task(tasks::TaskContext),
     Chat { chat_id: i64 },
 }
 
@@ -46,6 +48,20 @@ async fn caller(app: &AppState, token: &str) -> anyhow::Result<Option<Caller>> {
                 step_id,
                 job_id,
                 kind,
+            })
+        }));
+    }
+    let task: Option<(i64, String, Option<i64>)> =
+        sqlx::query_as("SELECT id, kind, source_id FROM tasks WHERE token = ? AND status = 'running'")
+            .bind(token)
+            .fetch_optional(&app.db)
+            .await?;
+    if let Some((task_id, kind, source_id)) = task {
+        return Ok(tasks::TaskKind::parse(&kind).map(|kind| {
+            Caller::Task(tasks::TaskContext {
+                task_id,
+                kind,
+                source_id,
             })
         }));
     }
@@ -80,6 +96,7 @@ pub async fn post(
         Caller::Step(_) => {
             "Questr's data: the user's profile and the job you work on. Read and save only through these tools."
         }
+        Caller::Task(_) => "Questr's data for this task. Read and save only through these tools.",
         Caller::Chat { .. } => {
             "Questr's data: the user's profile and jobs. Read and change them only through these tools."
         }
@@ -94,10 +111,12 @@ pub async fn post(
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({ "tools": match &caller {
             Caller::Step(ctx) => tools_for(ctx.kind),
+            Caller::Task(ctx) => tasks::tools(ctx.kind),
             Caller::Chat { .. } => assistant::tools::tools(),
         } })),
         "tools/call" => Ok(match &caller {
             Caller::Step(ctx) => call_tool(&app, ctx, &params).await,
+            Caller::Task(ctx) => call_task_tool(&app, ctx, &params).await,
             Caller::Chat { chat_id } => call_chat_tool(&app, *chat_id, &params).await,
         }),
         _ => Err((-32601, format!("method not found: {method}"))),
@@ -234,6 +253,18 @@ async fn call_tool(app: &AppState, ctx: &StepContext, params: &Value) -> Value {
     })
 }
 
+async fn call_task_tool(app: &AppState, ctx: &tasks::TaskContext, params: &Value) -> Value {
+    let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+    let args = params.get("arguments").cloned().unwrap_or(json!({}));
+    tasks::call(app, ctx, name, args).await.unwrap_or_else(|err| {
+        tracing::error!(tool = name, "mcp tool failed: {err:#}");
+        tool_text(
+            "Internal error in Questr. Try again once; if it fails again, stop.",
+            true,
+        )
+    })
+}
+
 async fn call_chat_tool(app: &AppState, chat_id: i64, params: &Value) -> Value {
     let name = params.get("name").and_then(Value::as_str).unwrap_or("");
     let args = params.get("arguments").cloned().unwrap_or(json!({}));
@@ -294,8 +325,10 @@ async fn save_job_details(app: &AppState, ctx: &StepContext, args: Value) -> any
             true,
         ));
     }
+    let key = sources::dedup_key(Some(a.company.trim()), a.title.trim(), a.location.as_deref());
     sqlx::query(
-        "UPDATE jobs SET title = ?, company = ?, location = ?, language = ?, description = ?, updated_at = ?
+        "UPDATE jobs SET title = ?, company = ?, location = ?, language = ?, description = ?,
+             dedup_key = COALESCE(dedup_key, ?), updated_at = ?
          WHERE id = ?",
     )
     .bind(a.title.trim())
@@ -303,6 +336,7 @@ async fn save_job_details(app: &AppState, ctx: &StepContext, args: Value) -> any
     .bind(a.location.as_deref().map(str::trim))
     .bind(a.language.trim().to_lowercase())
     .bind(a.description.trim())
+    .bind(key)
     .bind(now())
     .bind(ctx.job_id)
     .execute(&app.db)
@@ -396,6 +430,16 @@ mod tests {
     fn schemas_have_no_refs() {
         for kind in StepKind::PIPELINE {
             for tool in tools_for(kind) {
+                let s = tool["inputSchema"].to_string();
+                assert!(!s.contains("$ref"), "{}: {s}", tool["name"]);
+            }
+        }
+        for kind in [
+            tasks::TaskKind::Learn,
+            tasks::TaskKind::Search,
+            tasks::TaskKind::Triage,
+        ] {
+            for tool in tasks::tools(kind) {
                 let s = tool["inputSchema"].to_string();
                 assert!(!s.contains("$ref"), "{}: {s}", tool["name"]);
             }

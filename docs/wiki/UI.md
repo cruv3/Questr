@@ -91,13 +91,22 @@ A table of all jobs:
 
 ## Sources
 
-One row per job site:
+What Questr searches for, and where.
 
-- On/off switch, logged in or not (with **Log in** → live view).
-- While scanning: "Now: reading listing 4 of 19", page, new and excluded
-  listings.
-- Otherwise: last scan, next scan, interval, **Scan now**.
-- Search terms shared by all sources, with an override per source.
+- **What to search for** (the search plan): up to 6 search terms (job
+  titles), up to 3 places (a city with a radius, or remote) and words that
+  leave a listing out. Every source runs each term in each place. A button
+  opens the Assistant, which builds the plan from the profile.
+- **Sources**, one card per job site: status (learning, active, failed,
+  paused), how it is read (JSON API, HTML page, feed), the last search
+  ("12 found, 3 new"), the next one, **Search**, **Learn again**, pause and
+  remove. While an agent learns a site, its live log is open on the card.
+- **Add a source** by its address. Known sites (Bundesagentur für Arbeit,
+  Arbeitnow, the web search) are offered with one click.
+- **Sorting new jobs**: the triage runs with their result ("14 kept, 26
+  skipped") and their logs.
+- **Search now** in the header searches all sources at once.
+- Later: logging in to sites through the live browser view.
 
 ## Documents
 

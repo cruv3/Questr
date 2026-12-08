@@ -127,6 +127,37 @@ function SettingsForm({ view }: { view: SettingsView }) {
       </section>
 
       <section className="card">
+        <h2>Job search</h2>
+        <p className="muted">How often Questr searches your sources, and which found jobs get documents.</p>
+        <div className="field-grid">
+          <label>
+            Search every, hours
+            <input
+              type="number"
+              min={0}
+              max={168}
+              value={draft.search.intervalHours}
+              onChange={(e) => set({ search: { ...draft.search, intervalHours: Number(e.target.value) } })}
+            />
+            <small className="muted">0 searches only when you press “Search now” on the Sources page.</small>
+          </label>
+          <label>
+            Cover letter and CV from score
+            <input
+              type="number"
+              min={0}
+              max={100}
+              value={draft.search.minScore}
+              onChange={(e) => set({ search: { ...draft.search, minScore: Number(e.target.value) } })}
+            />
+            <small className="muted">
+              Found jobs below this score are only scored. Jobs you add yourself always get documents.
+            </small>
+          </label>
+        </div>
+      </section>
+
+      <section className="card">
         <h2>Limits</h2>
         <div className="field-grid">
           <label>

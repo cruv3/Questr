@@ -16,6 +16,13 @@ export function JobsPage() {
   const [params, setParams] = useSearchParams();
   const selected = params.get('job') ? Number(params.get('job')) : null;
   const select = (id: number | null) => setParams(id === null ? {} : { job: String(id) });
+  const [showSkipped, setShowSkipped] = useState(false);
+  // Found by the search and not sorted yet, or sorted out: hidden by default.
+  const waiting = jobs.data?.filter((j) => j.status === 'new' || j.status === 'triaging').length ?? 0;
+  const skipped = jobs.data?.filter((j) => j.status === 'skipped').length ?? 0;
+  const shown = jobs.data?.filter(
+    (j) => !(j.status === 'new' || j.status === 'triaging') && (showSkipped || j.status !== 'skipped'),
+  );
 
   return (
     <div className={selected !== null ? 'with-panel' : undefined}>
@@ -25,11 +32,22 @@ export function JobsPage() {
         {jobs.isError && <p className="error">{jobs.error.message}</p>}
         {jobs.data?.length === 0 && (
           <EmptyState icon={Briefcase} title="No jobs yet">
-            Paste the link of a job posting above. Questr reads it, scores it against your profile, and writes a
-            cover letter and a CV for it.
+            Paste the link of a job posting above, or set up the job search on the <Link to="/sources">Sources</Link>{' '}
+            page. Questr reads each job, scores it against your profile, and writes a cover letter and a CV for the
+            good ones.
           </EmptyState>
         )}
-        {jobs.data && jobs.data.length > 0 && (
+        {(waiting > 0 || skipped > 0) && (
+          <p className="muted small list-note">
+            {waiting > 0 && <>{waiting} found by the search wait to be sorted. </>}
+            {skipped > 0 && (
+              <button className="link" onClick={() => setShowSkipped(!showSkipped)}>
+                {showSkipped ? 'Hide' : 'Show'} {skipped} sorted out
+              </button>
+            )}
+          </p>
+        )}
+        {shown && shown.length > 0 && (
           <table className="table">
             <thead>
               <tr>
@@ -40,8 +58,12 @@ export function JobsPage() {
               </tr>
             </thead>
             <tbody>
-              {jobs.data.map((job) => (
-                <tr key={job.id} className={job.id === selected ? 'selected' : ''} onClick={() => select(job.id)}>
+              {shown.map((job) => (
+                <tr
+                  key={job.id}
+                  className={[job.id === selected ? 'selected' : '', job.status === 'skipped' ? 'dim' : ''].join(' ')}
+                  onClick={() => select(job.id)}
+                >
                   <td>
                     <div className="cell-title">{jobTitle(job)}</div>
                     <div className="muted small clamp-2">
@@ -51,7 +73,13 @@ export function JobsPage() {
                   <td>
                     <ScoreBadge job={job} />
                   </td>
-                  <td>{job.lastRunStatus && <RunStatusPill status={job.lastRunStatus} />}</td>
+                  <td>
+                    {job.lastRunStatus ? (
+                      <RunStatusPill status={job.lastRunStatus} />
+                    ) : (
+                      job.status === 'skipped' && <span className="pill">Sorted out</span>
+                    )}
+                  </td>
                   <td className="muted small nowrap">{timeAgo(job.createdAt)}</td>
                 </tr>
               ))}

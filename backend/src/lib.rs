@@ -1,5 +1,6 @@
 //! Questr backend: REST API, web UI hosting and (later) the agent runner.
 
+pub mod agent;
 pub mod assistant;
 pub mod codex;
 pub mod config;
@@ -12,6 +13,7 @@ pub mod mcp;
 pub mod pipeline;
 pub mod profile;
 pub mod settings;
+pub mod sources;
 pub mod system;
 
 use std::sync::Arc;
@@ -29,6 +31,7 @@ use crate::config::Config;
 use crate::error::ApiError;
 use crate::events::Events;
 use crate::pipeline::Pipeline;
+use crate::sources::scanner::Scanner;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -37,6 +40,7 @@ pub struct AppState {
     pub events: Events,
     pub pipeline: Arc<Pipeline>,
     pub assistant: Arc<Assistant>,
+    pub scanner: Arc<Scanner>,
 }
 
 impl AppState {
@@ -50,19 +54,22 @@ impl AppState {
             home: config.codex_home(),
         }));
         let pipeline = Pipeline::new(db.clone(), config.clone(), events.clone(), codex.clone());
-        let assistant = Assistant::new(db.clone(), config.clone(), events.clone(), codex);
+        let assistant = Assistant::new(db.clone(), config.clone(), events.clone(), codex.clone());
+        let scanner = Scanner::new(db.clone(), config.clone(), events.clone(), codex);
         Ok(Self {
             db,
             config,
             events,
             pipeline,
             assistant,
+            scanner,
         })
     }
 
-    /// Starts background work: the pipeline scheduler.
+    /// Starts background work: the pipeline and the job search.
     pub async fn start(&self) -> anyhow::Result<()> {
-        self.pipeline.start().await
+        self.pipeline.start().await?;
+        self.scanner.start().await
     }
 }
 
@@ -86,6 +93,17 @@ pub fn router(state: AppState) -> Router {
         .route("/steps/{id}/log", get(jobs::step_log))
         .route("/steps/{id}/steer", post(jobs::steer))
         .route("/documents/{id}/pdf", get(jobs::document_pdf))
+        .route("/sources", get(sources::get).post(sources::add))
+        .route("/sources/plan", axum::routing::put(sources::put_plan))
+        .route("/sources/scan", post(sources::scan_now))
+        .route(
+            "/sources/{id}",
+            axum::routing::patch(sources::update).delete(sources::delete),
+        )
+        .route("/sources/{id}/learn", post(sources::learn))
+        .route("/tasks/{id}/log", get(sources::task_log))
+        .route("/tasks/{id}/stop", post(sources::stop_task))
+        .route("/tasks/{id}/steer", post(sources::steer_task))
         .route("/assistant", get(assistant::get))
         .route("/assistant/chats", post(assistant::new_chat))
         .route(

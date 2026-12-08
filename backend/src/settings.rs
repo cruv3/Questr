@@ -66,6 +66,27 @@ pub struct ResourceOverrides {
     pub browser_slots: Option<u32>,
 }
 
+/// The job search.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(default, rename_all = "camelCase")]
+#[ts(export)]
+pub struct SearchSettings {
+    /// Hours between scans of each source; 0 = only when asked.
+    pub interval_hours: u32,
+    /// Jobs found by the search get a cover letter and CV only from this
+    /// score on. Jobs the user adds always get them.
+    pub min_score: u32,
+}
+
+impl Default for SearchSettings {
+    fn default() -> Self {
+        Self {
+            interval_hours: 6,
+            min_score: 70,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(default, rename_all = "camelCase")]
 #[ts(export)]
@@ -75,6 +96,7 @@ pub struct Settings {
     /// only when another step needs its browser slot.
     pub waiting_tab_minutes: u32,
     pub approvals: Approvals,
+    pub search: SearchSettings,
 }
 
 impl Default for Settings {
@@ -83,6 +105,7 @@ impl Default for Settings {
             resources: ResourceOverrides::default(),
             waiting_tab_minutes: 30,
             approvals: Approvals::default(),
+            search: SearchSettings::default(),
         }
     }
 }
@@ -170,6 +193,8 @@ fn validate(s: &Settings) -> ApiResult<()> {
     range("Parallel steps", s.resources.parallel_steps, 1, 4)?;
     range("Browser slots", s.resources.browser_slots, 1, 8)?;
     range("Waiting tab minutes", Some(s.waiting_tab_minutes), 5, 24 * 60)?;
+    range("Search interval", Some(s.search.interval_hours), 0, 7 * 24)?;
+    range("Minimum score", Some(s.search.min_score), 0, 100)?;
     Ok(())
 }
 
@@ -194,6 +219,7 @@ pub async fn put(
 ) -> ApiResult<Json<SettingsView>> {
     validate(&settings)?;
     save(&app.db, &settings).await?;
+    app.scanner.wake();
     Ok(Json(view(settings).await))
 }
 

@@ -25,13 +25,14 @@ use tokio::sync::Notify;
 use ts_rs::TS;
 
 use crate::AppState;
+use crate::agent::interrupt;
 use crate::codex::{AppServer, Codex, Notification, text_input};
 use crate::config::Config;
 use crate::db::now;
 use crate::error::{ApiError, ApiResult};
 use crate::events::{Event, Events};
 use crate::jobs::LogKind;
-use crate::pipeline::{activity_of, interrupt, log_of};
+use crate::pipeline::{activity_of, log_of};
 use crate::profile::{self, Profile};
 
 /// A turn that takes longer than this is stopped.

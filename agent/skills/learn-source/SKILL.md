@@ -1,0 +1,77 @@
+---
+name: learn-source
+description: Find out how Questr can read a job site by itself, and save that as a recipe that Questr checks.
+---
+
+# Learn a job site
+
+The user wants Questr to search a job site. Questr will search it on its
+own every few hours, without you, with a **recipe**: the address of one
+result page plus where the listings are in the answer. Your job is to find
+a recipe that works. Questr runs it when you save it and accepts it only if
+it finds listings.
+
+## 1. Look at the site
+
+- `curl -sL --max-time 30 -A "Mozilla/5.0" "<address>"` and read what comes
+  back. Note the size: a page of a few KB with an empty `<div id="root">` or
+  similar needs JavaScript, and the listings come from an API.
+- Run a search on the site in your head: what does the address look like
+  for "Softwareentwickler in Dresden"? Many sites put the search in the
+  address (`/jobs?q=...&l=...`, `/jobs/<term>/in-<city>`).
+
+## 2. Find the best way in, in this order
+
+1. **A JSON API.** Best by far: stable, complete and small.
+   - Look in the HTML and its JavaScript files for `fetch(`, `/api/`,
+     `graphql`, `rest.`, `search?` and API keys the web app sends in a
+     header (for example `X-API-Key`). Download the JS bundles the page
+     loads and `grep` them.
+   - Look for embedded data: `__NEXT_DATA__`, `window.__INITIAL_STATE__`,
+     `application/ld+json`.
+   - A web search for "<site> API" or "<site> jobsuche api" often finds a
+     public API and its documentation (for example on GitHub or
+     bund.dev).
+   - Try the API with curl until you get JSON with listings for a search.
+2. **An HTML page** whose listings are plain links in the HTML (server
+   rendered). Then the recipe is the results address plus a regular
+   expression that matches every listing link and nothing else.
+3. Neither works (only with JavaScript, behind a login, a bot check that
+   blocks curl): call `report_blocked` with what you found, and end. Do not
+   try to get around bot checks or logins.
+
+## 3. Save the recipe
+
+Call `get_search_plan` for real terms and places, then `save_source_recipe`.
+
+- `url` takes `{query}` (one search term), `{location}` (a city),
+  `{radius}` (km) and `{page}`. Parameters left empty are dropped, so a
+  remote search simply leaves out the location. A site without search (a
+  feed of all postings) has no `{query}`; Questr then filters by title.
+- Prefer the newest postings first and a limit to recent ones, if the
+  site has such parameters. Leave out filters the user did not ask for.
+- `remoteUrl`: only if the site has a filter for remote work (a feed may
+  have one too). Otherwise map the site's remote flag to `fields.remote`,
+  if it has one.
+- Narrow by place whenever the site can: a nationwide feed of thousands of
+  postings is a poor recipe when the user searches in one city. If the site
+  wants coordinates or an id instead of a city name, put the plan's values
+  in the address and say so in `notes` ("coordinates of Dresden"); the
+  user learns the site again after changing places.
+- JSON: `items` is the dot path to the list (`data.jobs`); each field is a
+  template with `{path}` pieces from one item: `"{title}"`,
+  `"{company.name}"`, `"{locations.0.city}"`,
+  `"https://example.com/job/{id}"`. `url` must give a link to the posting
+  page a person can open, not an API address. Fill in `company`,
+  `location`, `posted`, `id` and `remote` whenever the item has them, and
+  `description` only if the item carries the full text.
+- `headers`: only what the site's own web app sends without a login (for
+  example a public API key). Never cookies or personal tokens.
+- `notes`: one or two sentences for the next person: which API, what the
+  parameters do.
+
+Questr answers with the listings it found, or with what went wrong (the
+HTTP status, the keys of the answer, links on the page). Fix and save
+again; you have 8 checks. When it passes, open one listing link with curl to
+see that it shows the posting. Then end with one line: what the recipe uses
+and how many listings it found.

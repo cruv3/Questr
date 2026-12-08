@@ -1,0 +1,692 @@
+//! A recipe says how Questr reads a job site by itself: which address gives
+//! the results of one search, and how to find the listings in the answer.
+//! An agent learns it once per site ("learning a source"); after that the
+//! backend searches without the agent and without tokens.
+//!
+//! Every recipe is checked by running it: it counts only when it finds
+//! listings.
+
+use std::collections::BTreeMap;
+use std::sync::LazyLock;
+use std::time::Duration;
+
+use regex::Regex;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// Result pages read per search, at most.
+pub const MAX_PAGES: u32 = 5;
+const DEFAULT_PAGES: u32 = 2;
+const MAX_BYTES: usize = 8 * 1024 * 1024;
+const USER_AGENT: &str =
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Format {
+    /// A JSON API: `items` and `fields` say where the listings are.
+    #[default]
+    Json,
+    /// An HTML page: links that match `linkPattern` are the listings.
+    Html,
+}
+
+/// Where a listing's values are in one JSON item. Each value is a template:
+/// `{path}` is replaced by the value at that dot path in the item
+/// (`{company.name}`, `{locations.0.city}`); other text stays as it is, so
+/// `https://example.com/jobs/{id}` builds a link from an id.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+pub struct Fields {
+    /// The link to the posting. Required.
+    pub url: String,
+    /// The job title. Required.
+    pub title: String,
+    pub company: Option<String>,
+    /// City or region.
+    pub location: Option<String>,
+    /// The posting text, if the results carry it.
+    pub description: Option<String>,
+    /// When it was published.
+    pub posted: Option<String>,
+    /// The site's own id for the posting.
+    pub id: Option<String>,
+    /// Whether remote work is possible: "true"/"false" (or yes/no, 1/0).
+    pub remote: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Recipe {
+    /// The address of one result page. Placeholders: {query} (one search
+    /// term), {location} (a city, empty for remote searches), {radius}
+    /// (km) and {page}. Query parameters left empty are dropped. Without
+    /// {query} the address is a feed: Questr keeps the listings whose title
+    /// matches a search term.
+    pub url: String,
+    /// The address for remote searches, with the same placeholders, if the
+    /// site has a remote filter. Without it remote searches use `url` with
+    /// an empty {location} and keep listings whose `remote` field is true.
+    #[serde(default)]
+    pub remote_url: Option<String>,
+    /// HTTP headers the site needs, for example an API key it publishes in
+    /// its own web app. Never cookies or personal logins.
+    #[serde(default)]
+    pub headers: BTreeMap<String, String>,
+    #[serde(default)]
+    pub format: Format,
+    /// JSON: dot path to the array of listings ("" when the answer is the
+    /// array itself).
+    #[serde(default)]
+    pub items: String,
+    /// JSON: where each listing's values are.
+    #[serde(default)]
+    pub fields: Fields,
+    /// HTML: a regular expression that the absolute link of every listing
+    /// matches, and no other link on the page.
+    #[serde(default)]
+    pub link_pattern: Option<String>,
+    /// The number {page} has on the first page: 0 or 1.
+    #[serde(default = "one")]
+    pub first_page: u32,
+    /// Result pages to read per search, 1 to 5. Default 2.
+    #[serde(default)]
+    pub max_pages: Option<u32>,
+    /// Anything worth knowing about the site, in English.
+    #[serde(default)]
+    pub notes: String,
+}
+
+fn one() -> u32 {
+    1
+}
+
+/// One posting as a source lists it.
+#[derive(Serialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Listing {
+    pub url: String,
+    pub title: String,
+    pub company: Option<String>,
+    pub location: Option<String>,
+    #[serde(skip_serializing)]
+    pub description: Option<String>,
+    pub posted: Option<String>,
+    pub external_id: Option<String>,
+    pub remote: Option<bool>,
+}
+
+/// One search: a term in one place.
+#[derive(Clone, Debug, Default)]
+pub struct Search {
+    pub query: String,
+    pub location: String,
+    pub radius_km: u32,
+    pub remote: bool,
+}
+
+impl Recipe {
+    /// Checks the shape before anything is fetched.
+    pub fn validate(&self) -> Result<(), String> {
+        for (name, template) in [("url", Some(&self.url)), ("remoteUrl", self.remote_url.as_ref())] {
+            let Some(template) = template else { continue };
+            let sample = fill(template, &Search::default(), 1);
+            let parsed =
+                reqwest::Url::parse(&sample).map_err(|e| format!("{name} is not a valid address: {e}"))?;
+            if !matches!(parsed.scheme(), "http" | "https") {
+                return Err(format!("{name} must start with https://"));
+            }
+            if !parsed.username().is_empty() || parsed.password().is_some() {
+                return Err(format!("{name} must not contain a login"));
+            }
+        }
+        let has_query = |t: &str| t.contains("{query}");
+        if let Some(remote) = &self.remote_url
+            && has_query(remote) != has_query(&self.url)
+        {
+            return Err("url and remoteUrl must both have {query}, or both be feeds without it.".into());
+        }
+        for key in self.headers.keys() {
+            let k = key.to_ascii_lowercase();
+            if k == "cookie" || k == "authorization" {
+                return Err(format!("The header {key} is not allowed: recipes use no logins."));
+            }
+        }
+        match self.format {
+            Format::Json => {
+                if self.fields.url.trim().is_empty() || self.fields.title.trim().is_empty() {
+                    return Err("fields.url and fields.title are required for JSON.".into());
+                }
+            }
+            Format::Html => {
+                let Some(pattern) = &self.link_pattern else {
+                    return Err("linkPattern is required for HTML.".into());
+                };
+                Regex::new(pattern)
+                    .map_err(|e| format!("linkPattern is not a valid regular expression: {e}"))?;
+            }
+        }
+        if self.first_page > 1 {
+            return Err("firstPage must be 0 or 1.".into());
+        }
+        if self.max_pages.is_some_and(|p| p == 0 || p > MAX_PAGES) {
+            return Err(format!("maxPages must be between 1 and {MAX_PAGES}."));
+        }
+        Ok(())
+    }
+
+    pub fn is_feed(&self) -> bool {
+        !self.url.contains("{query}")
+    }
+
+    pub fn pages(&self) -> u32 {
+        if !self.url.contains("{page}") && !self.remote_url.as_deref().is_some_and(|u| u.contains("{page}")) {
+            return 1;
+        }
+        self.max_pages.unwrap_or(DEFAULT_PAGES).clamp(1, MAX_PAGES)
+    }
+
+    /// The address of one result page. `page` counts from 0.
+    pub fn address(&self, search: &Search, page: u32) -> String {
+        let template = match (&self.remote_url, search.remote) {
+            (Some(remote), true) => remote,
+            _ => &self.url,
+        };
+        let location_search = Search {
+            location: if search.remote && self.remote_url.is_none() {
+                String::new()
+            } else {
+                search.location.clone()
+            },
+            ..search.clone()
+        };
+        drop_empty_params(&fill(template, &location_search, page + self.first_page))
+    }
+}
+
+pub fn client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .user_agent(USER_AGENT)
+        .timeout(Duration::from_secs(30))
+        .connect_timeout(Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::limited(5))
+        // Some sites stall a reused connection; a scan makes few requests.
+        .pool_max_idle_per_host(0)
+        .build()
+        .expect("HTTP client")
+}
+
+/// Fetches one result page and reads its listings.
+pub async fn fetch_page(
+    client: &reqwest::Client,
+    recipe: &Recipe,
+    address: &str,
+) -> Result<Vec<Listing>, String> {
+    let mut request = client.get(address);
+    for (key, value) in &recipe.headers {
+        request = request.header(key, value);
+    }
+    request = request.header(
+        "Accept",
+        match recipe.format {
+            Format::Json => "application/json",
+            Format::Html => "text/html,application/xhtml+xml",
+        },
+    );
+    let response = request.send().await.map_err(|e| format!("{address}: {e}"))?;
+    let status = response.status();
+    let final_url = response.url().clone();
+    let body = response.bytes().await.map_err(|e| format!("{address}: {e}"))?;
+    if body.len() > MAX_BYTES {
+        return Err(format!("{address}: the answer is larger than 8 MB"));
+    }
+    let text = String::from_utf8_lossy(&body);
+    if !status.is_success() {
+        return Err(format!(
+            "{address}: HTTP {status}. Start of the answer: {}",
+            snippet(&text, 300)
+        ));
+    }
+    match recipe.format {
+        Format::Json => {
+            let value: Value = serde_json::from_str(&text).map_err(|e| {
+                format!(
+                    "{address}: the answer is not JSON ({e}). Start: {}",
+                    snippet(&text, 300)
+                )
+            })?;
+            parse_json(recipe, &value)
+        }
+        Format::Html => parse_html(recipe, &final_url, &text),
+    }
+}
+
+/// Reads the listings of a JSON answer.
+pub fn parse_json(recipe: &Recipe, value: &Value) -> Result<Vec<Listing>, String> {
+    let empty = Value::Array(Vec::new());
+    let items = match lookup(value, &recipe.items) {
+        Some(items) => items,
+        // Many APIs leave out the list when nothing matched: the object
+        // that would hold it is there, only the last key is missing.
+        None if parent_is_object(value, &recipe.items) => &empty,
+        None => {
+            return Err(format!(
+                "items \"{}\" is not in the answer. Top-level keys: {}",
+                recipe.items,
+                keys_of(value)
+            ));
+        }
+    };
+    let Some(items) = items.as_array() else {
+        return Err(format!(
+            "items \"{}\" is not an array. Its keys: {}",
+            recipe.items,
+            keys_of(items)
+        ));
+    };
+    let f = &recipe.fields;
+    let opt = |template: &Option<String>, item: &Value| {
+        template
+            .as_deref()
+            .map(|t| render(t, item))
+            .filter(|v| !v.is_empty())
+    };
+    let mut listings = Vec::new();
+    for item in items {
+        let url = render_complete(&f.url, item).unwrap_or_default();
+        let title = render(&f.title, item);
+        if !url.starts_with("http") || title.is_empty() {
+            continue;
+        }
+        listings.push(Listing {
+            url,
+            title: clip(&title, 300),
+            company: opt(&f.company, item).map(|v| clip(&v, 200)),
+            location: opt(&f.location, item).map(|v| clip(&v, 200)),
+            description: opt(&f.description, item).map(|v| html_text(&v)),
+            posted: opt(&f.posted, item).map(|v| clip(&v, 40)),
+            external_id: opt(&f.id, item).map(|v| clip(&v, 120)),
+            remote: opt(&f.remote, item).and_then(|v| truthy(&v)),
+        });
+    }
+    if listings.is_empty() && !items.is_empty() {
+        return Err(format!(
+            "The answer has {} items, but none has both a link (fields.url must give an absolute http(s) link) and a title. Keys of the first item: {}",
+            items.len(),
+            keys_of(&items[0])
+        ));
+    }
+    Ok(listings)
+}
+
+static ANCHOR: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?is)<a\s[^>]*?href\s*=\s*["']([^"'#]+)["'][^>]*>(.*?)</a>"#).unwrap());
+
+/// Reads the listings of an HTML page: links that match the pattern, with
+/// their text as the title.
+pub fn parse_html(recipe: &Recipe, base: &reqwest::Url, html: &str) -> Result<Vec<Listing>, String> {
+    let pattern = Regex::new(recipe.link_pattern.as_deref().unwrap_or("")).map_err(|e| e.to_string())?;
+    let mut seen = std::collections::HashSet::new();
+    let mut listings: Vec<Listing> = Vec::new();
+    let mut other = Vec::new();
+    for cap in ANCHOR.captures_iter(html) {
+        let Ok(url) = base.join(&decode_entities(&cap[1])) else {
+            continue;
+        };
+        let url = url.to_string();
+        let title = html_text(&cap[2]);
+        if !pattern.is_match(&url) {
+            if other.len() < 20 && !other.contains(&url) {
+                other.push(url);
+            }
+            continue;
+        }
+        if title.is_empty() {
+            continue;
+        }
+        if seen.insert(url.clone()) {
+            listings.push(Listing {
+                url,
+                title: clip(title.lines().next().unwrap_or(&title), 300),
+                ..Default::default()
+            });
+        } else if let Some(l) = listings.iter_mut().find(|l| l.url == url)
+            && l.title.len() < 4
+        {
+            l.title = clip(&title, 300);
+        }
+    }
+    if listings.is_empty() {
+        return Err(format!(
+            "No link on the page matches linkPattern. The page may need JavaScript; look for the API it calls. Some links on the page: {}",
+            other.join(" ")
+        ));
+    }
+    Ok(listings)
+}
+
+// ---------------------------------------------------------------- helpers
+
+static PLACEHOLDER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{([A-Za-z0-9_.\-]*)\}").unwrap());
+
+/// Fills the search placeholders of an address template.
+fn fill(template: &str, search: &Search, page: u32) -> String {
+    PLACEHOLDER
+        .replace_all(template, |c: &regex::Captures| match &c[1] {
+            "query" => encode(&search.query),
+            "location" => encode(&search.location),
+            "radius" => search.radius_km.to_string(),
+            "page" => page.to_string(),
+            other => format!("{{{other}}}"),
+        })
+        .into_owned()
+}
+
+/// Drops `name=` query parameters with no value, so an empty location does
+/// not become an empty filter.
+fn drop_empty_params(address: &str) -> String {
+    let Some((base, query)) = address.split_once('?') else {
+        return address.to_string();
+    };
+    let kept: Vec<&str> = query
+        .split('&')
+        .filter(|p| !p.is_empty() && !p.ends_with('='))
+        .collect();
+    if kept.is_empty() {
+        base.to_string()
+    } else {
+        format!("{base}?{}", kept.join("&"))
+    }
+}
+
+/// Percent-encodes everything but unreserved characters.
+fn encode(text: &str) -> String {
+    let mut out = String::new();
+    for b in text.trim().bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+/// The value at a dot path; "" is the value itself.
+fn lookup<'a>(value: &'a Value, path: &str) -> Option<&'a Value> {
+    let mut current = value;
+    for part in path.split('.').filter(|p| !p.is_empty()) {
+        current = match current {
+            Value::Object(map) => map.get(part)?,
+            Value::Array(list) => list.get(part.parse::<usize>().ok()?)?,
+            _ => return None,
+        };
+    }
+    Some(current)
+}
+
+/// Whether everything but the last part of a dot path leads to an object.
+fn parent_is_object(value: &Value, path: &str) -> bool {
+    let parts: Vec<&str> = path.split('.').filter(|p| !p.is_empty()).collect();
+    let Some((_, parent)) = parts.split_last() else {
+        return false;
+    };
+    lookup(value, &parent.join(".")).is_some_and(Value::is_object)
+}
+
+/// Fills `{path}` pieces from one JSON item. A missing value is empty.
+fn render(template: &str, item: &Value) -> String {
+    let out = PLACEHOLDER.replace_all(template, |c: &regex::Captures| match lookup(item, &c[1]) {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Number(n)) => n.to_string(),
+        Some(Value::Bool(b)) => b.to_string(),
+        Some(Value::Array(list)) => list
+            .iter()
+            .filter_map(|v| match v {
+                Value::String(s) => Some(s.clone()),
+                Value::Number(n) => Some(n.to_string()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join(", "),
+        _ => String::new(),
+    });
+    let out = out.trim();
+    // A template made only of empty values leaves just separators.
+    if out.chars().all(|c| !c.is_alphanumeric()) {
+        String::new()
+    } else {
+        out.trim_matches([',', ' ']).to_string()
+    }
+}
+
+/// Like [`render`], but nothing when any `{path}` is missing: a link with a
+/// missing id would point at the wrong page.
+fn render_complete(template: &str, item: &Value) -> Option<String> {
+    let complete = PLACEHOLDER
+        .captures_iter(template)
+        .all(|c| !render(&c[0], item).is_empty());
+    complete.then(|| render(template, item))
+}
+
+fn truthy(value: &str) -> Option<bool> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "true" | "yes" | "1" | "ja" => Some(true),
+        "false" | "no" | "0" | "nein" => Some(false),
+        _ => None,
+    }
+}
+
+fn keys_of(value: &Value) -> String {
+    match value {
+        Value::Object(map) => map.keys().take(40).cloned().collect::<Vec<_>>().join(", "),
+        Value::Array(list) => format!("(an array of {})", list.len()),
+        other => format!("(a {})", type_name(other)),
+    }
+}
+
+fn type_name(value: &Value) -> &'static str {
+    match value {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    }
+}
+
+static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)<[^>]*>").unwrap());
+static SPACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[ \t\u{a0}]+").unwrap());
+static BLANK_LINES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\n\s*\n\s*(\n\s*)+").unwrap());
+static BLOCK_END: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)<(br|/p|/div|/li|/h[1-6]|/tr)\b[^>]*>").unwrap());
+
+/// Plain text from a bit of HTML (or plain text, which stays as it is).
+pub fn html_text(html: &str) -> String {
+    let text = BLOCK_END.replace_all(html, "$0\n");
+    let text = TAG.replace_all(&text, " ");
+    let text = decode_entities(&text);
+    let text = SPACE.replace_all(&text, " ");
+    let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    BLANK_LINES
+        .replace_all(lines.join("\n").trim(), "\n\n")
+        .into_owned()
+}
+
+fn decode_entities(text: &str) -> String {
+    text.replace("&nbsp;", " ")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&#x27;", "'")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&")
+}
+
+fn clip(text: &str, max: usize) -> String {
+    let text = text.trim();
+    if text.chars().count() <= max {
+        text.to_string()
+    } else {
+        format!("{}…", text.chars().take(max).collect::<String>())
+    }
+}
+
+pub fn snippet(text: &str, max: usize) -> String {
+    clip(&text.split_whitespace().collect::<Vec<_>>().join(" "), max)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn ba() -> Recipe {
+        super::super::presets::bundesagentur().recipe.unwrap()
+    }
+
+    #[test]
+    fn presets_are_valid() {
+        for preset in super::super::presets::all() {
+            if let Some(recipe) = preset.recipe {
+                recipe.validate().unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn addresses_are_filled() {
+        let r = ba();
+        let search = Search {
+            query: "Rust Entwickler".into(),
+            location: "Dresden".into(),
+            radius_km: 30,
+            remote: false,
+        };
+        let a = r.address(&search, 0);
+        assert!(a.contains("was=Rust%20Entwickler"), "{a}");
+        assert!(a.contains("wo=Dresden"), "{a}");
+        assert!(a.contains("umkreis=30"), "{a}");
+        assert!(a.contains("page=1"), "{a}");
+        // A remote search without a remote address drops the location.
+        let remote = Search {
+            remote: true,
+            ..search
+        };
+        let a = r.address(&remote, 1);
+        assert!(!a.contains("wo="), "{a}");
+        assert!(a.contains("page=2"), "{a}");
+    }
+
+    #[test]
+    fn json_listings_are_read() {
+        let answer = json!({
+            "ergebnisliste": [
+                { "stellenangebotsTitel": "Rust Developer (m/w/d)", "firma": "Acme GmbH",
+                  "referenznummer": "123-ABC-S", "homeofficemoeglich": true,
+                  "stellenlokationen": [{ "adresse": { "ort": "Dresden", "region": "SACHSEN" } }],
+                  "datumErsteVeroeffentlichung": "2026-12-01" },
+                { "stellenangebotsTitel": "No id" }
+            ]
+        });
+        let listings = parse_json(&ba(), &answer).unwrap();
+        assert_eq!(listings.len(), 1);
+        let l = &listings[0];
+        assert_eq!(
+            l.url,
+            "https://www.arbeitsagentur.de/jobsuche/jobdetail/123-ABC-S"
+        );
+        assert_eq!(l.company.as_deref(), Some("Acme GmbH"));
+        assert_eq!(l.location.as_deref(), Some("Dresden"));
+        assert_eq!(l.remote, Some(true));
+        assert_eq!(l.external_id.as_deref(), Some("123-ABC-S"));
+    }
+
+    #[test]
+    fn json_errors_explain_the_answer() {
+        // No list at all: the answer has the object, only the list is left out.
+        assert_eq!(parse_json(&ba(), &json!({ "maxErgebnisse": 0 })).unwrap(), vec![]);
+        let mut nested = ba();
+        nested.items = "data.jobs".into();
+        let err = parse_json(&nested, &json!({ "results": [] })).unwrap_err();
+        assert!(err.contains("results"), "{err}");
+    }
+
+    #[test]
+    fn html_links_are_read() {
+        let recipe = Recipe {
+            url: "https://jobs.example.com/search?q={query}".into(),
+            format: Format::Html,
+            link_pattern: Some(r"/job/\d+".into()),
+            ..Default::default()
+        };
+        let base = reqwest::Url::parse("https://jobs.example.com/search?q=x").unwrap();
+        let html = r#"<a href="/about">About</a>
+            <a class="x" href="/job/17?ref=list"><span>Rust &amp; Go Engineer</span></a>
+            <a href="https://jobs.example.com/job/17?ref=list">Rust &amp; Go Engineer</a>"#;
+        let listings = parse_html(&recipe, &base, html).unwrap();
+        assert_eq!(listings.len(), 1);
+        assert_eq!(listings[0].title, "Rust & Go Engineer");
+        assert_eq!(listings[0].url, "https://jobs.example.com/job/17?ref=list");
+        let err = parse_html(&recipe, &base, r#"<a href="/x">X</a>"#).unwrap_err();
+        assert!(err.contains("https://jobs.example.com/x"), "{err}");
+    }
+
+    #[test]
+    fn logins_are_refused() {
+        let mut r = ba();
+        r.headers.insert("Cookie".into(), "a=b".into());
+        assert!(r.validate().is_err());
+    }
+
+    #[test]
+    fn html_becomes_text() {
+        assert_eq!(html_text("<p>One &amp; two</p><p>Three</p>"), "One & two\nThree");
+    }
+}
+
+/// Live checks against the real sites: `cargo test live_ -- --ignored`.
+#[cfg(test)]
+mod live {
+    use super::*;
+
+    async fn first_page(recipe: &Recipe, search: Search) -> Vec<Listing> {
+        let address = recipe.address(&search, 0);
+        let listings = fetch_page(&client(), recipe, &address).await.unwrap();
+        println!("{address}: {} listings", listings.len());
+        for l in listings.iter().take(3) {
+            println!("  {l:?}");
+        }
+        listings
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn live_presets_find_listings() {
+        for preset in super::super::presets::all() {
+            let Some(recipe) = preset.recipe else { continue };
+            let city = Search {
+                query: "Softwareentwickler".into(),
+                location: "Dresden".into(),
+                radius_km: 30,
+                remote: false,
+            };
+            assert!(
+                !first_page(&recipe, city.clone()).await.is_empty(),
+                "{}",
+                preset.name
+            );
+            if !recipe.is_feed() {
+                let remote = Search {
+                    remote: true,
+                    location: String::new(),
+                    ..city
+                };
+                let listings = first_page(&recipe, remote).await;
+                assert!(listings.iter().any(|l| l.remote == Some(true)), "{}", preset.name);
+            }
+        }
+    }
+}

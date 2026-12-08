@@ -15,13 +15,14 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use anyhow::{Context, anyhow, bail};
-use serde_json::{Value, json};
+use anyhow::{Context, bail};
+use serde_json::Value;
 use sqlx::SqlitePool;
 use tokio::sync::{Notify, watch};
 use tokio::task::JoinSet;
 
-use crate::codex::{AppServer, Codex, Notification, text_input};
+use crate::agent::{self, LiveTurn, Sink, Turn, TurnEnd};
+use crate::codex::Codex;
 use crate::config::Config;
 use crate::db::now;
 use crate::events::{Event, Events};
@@ -30,17 +31,8 @@ use crate::settings;
 
 /// A step that takes longer than this is stopped.
 const STEP_TIMEOUT: Duration = Duration::from_secs(20 * 60);
-/// How long a stopped turn may take to wind down.
-const INTERRUPT_GRACE: Duration = Duration::from_secs(30);
 /// Command output and tool results kept in the log, per entry.
 const LOG_DETAIL_MAX: usize = 4000;
-
-/// A step whose Codex turn is running.
-struct LiveStep {
-    server: Arc<AppServer>,
-    thread_id: String,
-    turn_id: String,
-}
 
 pub struct Pipeline {
     db: SqlitePool,
@@ -50,7 +42,7 @@ pub struct Pipeline {
     wake: Notify,
     /// Running runs and the switch that stops them.
     runs: Mutex<HashMap<i64, watch::Sender<bool>>>,
-    live: Mutex<HashMap<i64, LiveStep>>,
+    live: Mutex<HashMap<i64, LiveTurn>>,
 }
 
 enum Outcome {
@@ -163,7 +155,14 @@ impl Pipeline {
         let parallel = settings::resources(&self.db).await?.parallel_steps.max(1) as usize;
         let mut tasks = JoinSet::new();
         let mut active: HashSet<i64> = HashSet::new();
+        let min_score: Option<i64> = sqlx::query_scalar("SELECT min_score FROM runs WHERE id = ?")
+            .bind(run_id)
+            .fetch_one(&self.db)
+            .await?;
         loop {
+            if let Some(min) = min_score {
+                skip_below(&self.db, run_id, job_id, min).await?;
+            }
             let steps = jobs::steps_of_run(&self.db, run_id).await?;
             let stopped = *stop.borrow();
             let blocked = steps
@@ -201,7 +200,10 @@ impl Pipeline {
             }
             if tasks.is_empty() {
                 let steps = jobs::steps_of_run(&self.db, run_id).await?;
-                if steps.iter().all(|s| s.status == StepStatus::Done) {
+                if steps
+                    .iter()
+                    .all(|s| matches!(s.status, StepStatus::Done | StepStatus::Skipped))
+                {
                     return Ok(RunStatus::Done);
                 }
                 if stopped {
@@ -294,170 +296,27 @@ impl Pipeline {
         kind: StepKind,
         job_id: i64,
         token: &str,
-        mut stop: watch::Receiver<bool>,
+        stop: watch::Receiver<bool>,
     ) -> anyhow::Result<Outcome> {
-        let instructions = self.instructions(kind)?;
-        let cwd = self.config.data_dir.join("work").join(format!("step-{step_id}"));
-        std::fs::create_dir_all(&cwd).with_context(|| format!("cannot create {}", cwd.display()))?;
-        let mcp_url = format!("http://127.0.0.1:{}/mcp/{token}", self.config.port);
-
-        let server = self.codex.server().await?;
-        let thread = server
-            .request(
-                "thread/start",
-                json!({
-                    "cwd": cwd,
-                    "developerInstructions": instructions,
-                    "config": {
-                        "mcp_servers": { "questr": { "url": mcp_url } },
-                        // Text-only steps need no apps (Gmail) and no plugins.
-                        "features": { "apps": false, "plugins": false },
-                    },
-                }),
-            )
-            .await?;
-        let thread_id = thread["thread"]["id"]
-            .as_str()
-            .ok_or_else(|| anyhow!("thread/start returned no thread id"))?
-            .to_string();
-        sqlx::query("UPDATE steps SET thread_id = ? WHERE id = ?")
-            .bind(&thread_id)
-            .bind(step_id)
-            .execute(&self.db)
-            .await?;
-
-        let mut events = server.subscribe(&thread_id);
-        let result = async {
-            let turn = server
-                .request(
-                    "turn/start",
-                    json!({ "threadId": thread_id, "input": text_input(&prompt(kind, step_id, job_id, &self.db).await?) }),
-                )
-                .await?;
-            let turn_id = turn["turn"]["id"]
-                .as_str()
-                .ok_or_else(|| anyhow!("turn/start returned no turn id"))?
-                .to_string();
-            self.live.lock().unwrap().insert(
-                step_id,
-                LiveStep {
-                    server: server.clone(),
-                    thread_id: thread_id.clone(),
-                    turn_id: turn_id.clone(),
-                },
-            );
-
-            let timeout = tokio::time::sleep(STEP_TIMEOUT);
-            tokio::pin!(timeout);
-            let mut interrupted_at: Option<tokio::time::Instant> = None;
-            let mut timed_out = false;
-            loop {
-                let grace = async {
-                    match interrupted_at {
-                        Some(at) => tokio::time::sleep_until(at + INTERRUPT_GRACE).await,
-                        None => std::future::pending().await,
-                    }
-                };
-                tokio::select! {
-                    n = events.recv() => {
-                        let Some(n) = n else { bail!("Codex stopped during the step") };
-                        if let Some(turn) = self.handle(step_id, job_id, n).await {
-                            return Ok((turn, timed_out));
-                        }
-                    }
-                    Ok(()) = stop.changed(), if interrupted_at.is_none() => {
-                        if *stop.borrow() {
-                            interrupt(&server, &thread_id, &turn_id).await;
-                            interrupted_at = Some(tokio::time::Instant::now());
-                        }
-                    }
-                    _ = &mut timeout, if interrupted_at.is_none() => {
-                        timed_out = true;
-                        interrupt(&server, &thread_id, &turn_id).await;
-                        interrupted_at = Some(tokio::time::Instant::now());
-                    }
-                    _ = grace => bail!("Codex did not stop the turn"),
-                }
-            }
-        }
-        .await;
-        server.unsubscribe(&thread_id);
-        // Frees the thread in the app-server; the transcript stays on disk.
-        let _ = server
-            .request("thread/unsubscribe", json!({ "threadId": thread_id }))
-            .await;
-
-        let (turn, timed_out) = result?;
-        let status = turn["status"].as_str().unwrap_or("");
-        match status {
-            "completed" => {
+        let turn = Turn {
+            cwd: self.config.data_dir.join("work").join(format!("step-{step_id}")),
+            instructions: agent::instructions(&self.config.agent_dir, kind.skill())?,
+            prompt: prompt(kind, step_id, job_id, &self.db).await?,
+            mcp_url: format!("http://127.0.0.1:{}/mcp/{token}", self.config.port),
+            timeout: STEP_TIMEOUT,
+        };
+        let sink = StepSink {
+            pipeline: self,
+            step_id,
+            job_id,
+        };
+        match agent::run_turn(&self.codex, &sink, turn, stop).await? {
+            TurnEnd::Completed => {
                 verify_result(&self.db, step_id, kind, job_id).await?;
                 Ok(Outcome::Done)
             }
-            "interrupted" if timed_out => bail!(
-                "The step took longer than {} minutes",
-                STEP_TIMEOUT.as_secs() / 60
-            ),
-            "interrupted" => Ok(Outcome::Cancelled),
-            _ => {
-                let message = turn["error"]["message"].as_str().unwrap_or("The agent failed");
-                bail!("{message}")
-            }
+            TurnEnd::Cancelled => Ok(Outcome::Cancelled),
         }
-    }
-
-    /// Handles one Codex event. Returns the turn once it has ended.
-    async fn handle(&self, step_id: i64, job_id: i64, n: Notification) -> Option<Value> {
-        let p = &n.params;
-        match n.method.as_str() {
-            "turn/completed" => return Some(p["turn"].clone()),
-            "item/started" => {
-                if let Some(activity) = activity_of(&p["item"]) {
-                    let _ = sqlx::query("UPDATE steps SET activity = ? WHERE id = ?")
-                        .bind(&activity)
-                        .bind(step_id)
-                        .execute(&self.db)
-                        .await;
-                    self.events.job_changed(job_id);
-                }
-            }
-            "item/completed" => {
-                if let Some((kind, text, detail)) = log_of(&p["item"]) {
-                    self.log(step_id, kind, &text, detail.as_deref()).await;
-                }
-            }
-            "item/agentMessage/delta" => {
-                self.events.send(Event::StepDelta {
-                    step_id,
-                    item_id: p["itemId"].as_str().unwrap_or("").to_string(),
-                    delta: p["delta"].as_str().unwrap_or("").to_string(),
-                });
-            }
-            "thread/tokenUsage/updated" => {
-                let total = &p["tokenUsage"]["total"];
-                let _ = sqlx::query(
-                    "UPDATE steps SET input_tokens = ?, cached_input_tokens = ?, output_tokens = ? WHERE id = ?",
-                )
-                .bind(total["inputTokens"].as_i64().unwrap_or(0))
-                .bind(total["cachedInputTokens"].as_i64().unwrap_or(0))
-                .bind(total["outputTokens"].as_i64().unwrap_or(0))
-                .bind(step_id)
-                .execute(&self.db)
-                .await;
-            }
-            "error" => {
-                let message = p["error"]["message"].as_str().unwrap_or("error");
-                let retry = if p["willRetry"].as_bool() == Some(true) {
-                    " (retrying)"
-                } else {
-                    ""
-                };
-                self.log(step_id, LogKind::Error, &format!("{message}{retry}"), None)
-                    .await;
-            }
-            _ => {}
-        }
-        None
     }
 
     async fn log(&self, step_id: i64, kind: LogKind, text: &str, detail: Option<&str>) {
@@ -467,34 +326,16 @@ impl Pipeline {
         }
     }
 
-    /// Developer instructions for a step: the shared rules plus its skill.
-    fn instructions(&self, kind: StepKind) -> anyhow::Result<String> {
-        let dir = &self.config.agent_dir;
-        let base = std::fs::read_to_string(dir.join("instructions.md"))
-            .with_context(|| format!("cannot read {}", dir.join("instructions.md").display()))?;
-        let skill_path = dir.join("skills").join(kind.skill()).join("SKILL.md");
-        let skill = std::fs::read_to_string(&skill_path)
-            .with_context(|| format!("cannot read {}", skill_path.display()))?;
-        Ok(format!(
-            "{}\n\n{}",
-            base.trim(),
-            strip_front_matter(&skill).trim()
-        ))
-    }
-
     /// Sends a message into a running step.
     pub async fn steer(&self, step_id: i64, text: &str) -> anyhow::Result<()> {
-        let (server, thread_id, turn_id) = {
-            let live = self.live.lock().unwrap();
-            let step = live.get(&step_id).context("This step is not running.")?;
-            (step.server.clone(), step.thread_id.clone(), step.turn_id.clone())
-        };
-        server
-            .request(
-                "turn/steer",
-                json!({ "threadId": thread_id, "expectedTurnId": turn_id, "input": text_input(text) }),
-            )
-            .await?;
+        let live = self
+            .live
+            .lock()
+            .unwrap()
+            .get(&step_id)
+            .cloned()
+            .context("This step is not running.")?;
+        live.steer(text).await?;
         self.log(step_id, LogKind::User, text, None).await;
         Ok(())
     }
@@ -552,16 +393,84 @@ impl Pipeline {
     }
 }
 
-pub(crate) async fn interrupt(server: &AppServer, thread_id: &str, turn_id: &str) {
-    if let Err(err) = server
-        .request(
-            "turn/interrupt",
-            json!({ "threadId": thread_id, "turnId": turn_id }),
-        )
-        .await
-    {
-        tracing::warn!("turn/interrupt failed: {err:#}");
+/// Sends a step's events to its log, its row and the live UI.
+struct StepSink<'a> {
+    pipeline: &'a Pipeline,
+    step_id: i64,
+    job_id: i64,
+}
+
+impl Sink for StepSink<'_> {
+    async fn thread_started(&self, thread_id: &str) -> anyhow::Result<()> {
+        sqlx::query("UPDATE steps SET thread_id = ? WHERE id = ?")
+            .bind(thread_id)
+            .bind(self.step_id)
+            .execute(&self.pipeline.db)
+            .await?;
+        Ok(())
     }
+
+    fn turn_started(&self, live: LiveTurn) {
+        self.pipeline.live.lock().unwrap().insert(self.step_id, live);
+    }
+
+    async fn activity(&self, text: String) {
+        let _ = sqlx::query("UPDATE steps SET activity = ? WHERE id = ?")
+            .bind(&text)
+            .bind(self.step_id)
+            .execute(&self.pipeline.db)
+            .await;
+        self.pipeline.events.job_changed(self.job_id);
+    }
+
+    async fn log(&self, kind: LogKind, text: &str, detail: Option<&str>) {
+        self.pipeline.log(self.step_id, kind, text, detail).await;
+    }
+
+    async fn tokens(&self, input: i64, cached: i64, output: i64) {
+        let _ = sqlx::query(
+            "UPDATE steps SET input_tokens = ?, cached_input_tokens = ?, output_tokens = ? WHERE id = ?",
+        )
+        .bind(input)
+        .bind(cached)
+        .bind(output)
+        .bind(self.step_id)
+        .execute(&self.pipeline.db)
+        .await;
+    }
+
+    fn delta(&self, item_id: String, delta: String) {
+        self.pipeline.events.send(Event::StepDelta {
+            step_id: self.step_id,
+            item_id,
+            delta,
+        });
+    }
+}
+
+/// Once the job is scored below `min`, the steps that write documents are
+/// skipped: they would cost tokens for a job not worth applying to.
+async fn skip_below(db: &SqlitePool, run_id: i64, job_id: i64, min: i64) -> anyhow::Result<()> {
+    let score: Option<i64> = sqlx::query_scalar("SELECT score FROM jobs WHERE id = ?")
+        .bind(job_id)
+        .fetch_one(db)
+        .await?;
+    let scored_here: bool = sqlx::query_scalar(
+        "SELECT NOT EXISTS (SELECT 1 FROM steps WHERE run_id = ? AND kind = 'score' AND status != 'done')",
+    )
+    .bind(run_id)
+    .fetch_one(db)
+    .await?;
+    if scored_here && score.is_some_and(|s| s < min) {
+        sqlx::query(
+            "UPDATE steps SET status = 'skipped', activity = ? WHERE run_id = ? AND status = 'pending' AND kind != 'score'",
+        )
+        .bind(format!("Skipped: the score is below {min}"))
+        .bind(run_id)
+        .execute(db)
+        .await?;
+    }
+    Ok(())
 }
 
 /// The user message that starts a step.
@@ -612,16 +521,6 @@ async fn verify_result(db: &SqlitePool, step_id: i64, kind: StepKind, job_id: i6
         bail!("The agent finished without saving {what}. See its last message in the log.");
     }
     Ok(())
-}
-
-fn strip_front_matter(text: &str) -> &str {
-    let Some(rest) = text.strip_prefix("---") else {
-        return text;
-    };
-    match rest.find("\n---") {
-        Some(end) => rest[end + 4..].trim_start_matches(['\r', '\n']),
-        None => text,
-    }
 }
 
 /// The "Now" line for an item that just started.
@@ -749,12 +648,7 @@ pub(crate) fn truncate(text: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn front_matter_is_removed() {
-        assert_eq!(strip_front_matter("---\nname: x\n---\nBody"), "Body");
-        assert_eq!(strip_front_matter("Body"), "Body");
-    }
+    use serde_json::json;
 
     #[test]
     fn commands_are_unwrapped() {

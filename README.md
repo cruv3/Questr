@@ -5,9 +5,11 @@ how well they match you, writes tailored applications and emails, and fills
 in application forms for you. You stay in control: Questr asks before it
 sends anything.
 
-> **Status:** early development. You can paste a job link and get a score,
-> a cover letter and a tailored CV as PDFs. Job search, the browser and Gmail
-> come next.
+> **Status:** early development. Questr searches job sites on a schedule
+> (the Bundesagentur für Arbeit, Arbeitnow, the web, and any site you add:
+> an agent learns how to read it), sorts out what does not fit, scores the
+> rest, and writes a cover letter and a tailored CV as PDFs for the good
+> ones. You can also paste a job link. The browser and Gmail come next.
 
 ## Planned features
 

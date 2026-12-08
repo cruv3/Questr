@@ -69,6 +69,8 @@ pub enum StepStatus {
     Done,
     Failed,
     Cancelled,
+    /// Not needed: the job scored below the run's minimum score.
+    Skipped,
 }
 
 impl StepStatus {
@@ -79,6 +81,7 @@ impl StepStatus {
             Self::Done => "done",
             Self::Failed => "failed",
             Self::Cancelled => "cancelled",
+            Self::Skipped => "skipped",
         }
     }
 
@@ -88,6 +91,7 @@ impl StepStatus {
             "done" => Self::Done,
             "failed" => Self::Failed,
             "cancelled" => Self::Cancelled,
+            "skipped" => Self::Skipped,
             _ => Self::Pending,
         }
     }

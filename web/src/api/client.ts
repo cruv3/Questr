@@ -12,7 +12,9 @@ import type { Profile } from './generated/Profile';
 import type { RunCard } from './generated/RunCard';
 import type { RunView } from './generated/RunView';
 import type { Settings } from './generated/Settings';
+import type { SearchPlan } from './generated/SearchPlan';
 import type { SettingsView } from './generated/SettingsView';
+import type { SourcesView } from './generated/SourcesView';
 import type { SystemStatus } from './generated/SystemStatus';
 
 export class ApiError extends Error {
@@ -59,6 +61,19 @@ export const api = {
   retryRun: (id: number) => request<Ok>('POST', `/runs/${id}/retry`),
   stepLog: (id: number) => request<LogEntry[]>('GET', `/steps/${id}/log`),
   steer: (id: number, text: string) => request<Ok>('POST', `/steps/${id}/steer`, { text }),
+
+  sources: () => request<SourcesView>('GET', '/sources'),
+  saveSearchPlan: (plan: SearchPlan) => request<SearchPlan>('PUT', '/sources/plan', plan),
+  addSource: (body: { url?: string; preset?: string }) =>
+    request<{ id: number; duplicate: boolean }>('POST', '/sources', body),
+  updateSource: (id: number, body: { enabled?: boolean; name?: string }) =>
+    request<Ok>('PATCH', `/sources/${id}`, body),
+  deleteSource: (id: number) => request<Ok>('DELETE', `/sources/${id}`),
+  learnSource: (id: number) => request<Ok>('POST', `/sources/${id}/learn`),
+  scanNow: (sourceId?: number) => request<Ok>('POST', '/sources/scan', sourceId === undefined ? {} : { sourceId }),
+  taskLog: (id: number) => request<LogEntry[]>('GET', `/tasks/${id}/log`),
+  stopTask: (id: number) => request<Ok>('POST', `/tasks/${id}/stop`),
+  steerTask: (id: number, text: string) => request<Ok>('POST', `/tasks/${id}/steer`, { text }),
 
   assistant: () => request<ChatView>('GET', '/assistant'),
   newChat: () => request<ChatView>('POST', '/assistant/chats'),

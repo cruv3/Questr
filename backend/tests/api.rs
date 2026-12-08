@@ -579,3 +579,174 @@ async fn assistant_saves_a_general_cv() {
         .unwrap();
     assert_eq!(doc["link"], cvs[1]["url"]);
 }
+
+#[tokio::test]
+async fn sources_plan_presets_and_learning() {
+    let (app, state) = app().await;
+
+    let (_, view) = call(&app, "GET", "/api/sources", None).await;
+    assert_eq!(view["sources"], json!([]));
+    assert!(view["presets"].as_array().unwrap().len() >= 3);
+
+    // Scanning needs search terms.
+    let (status, _) = call(&app, "POST", "/api/sources/scan", Some(json!({}))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let plan = json!({
+        "terms": ["Rust Entwickler", " "],
+        "places": [{ "location": "Dresden", "radiusKm": 30, "remote": false }, { "location": "", "radiusKm": 0, "remote": true }],
+        "exclude": ["Praktikum"],
+    });
+    let (status, saved) = call(&app, "PUT", "/api/sources/plan", Some(plan)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(saved["terms"], json!(["Rust Entwickler"]));
+
+    // A known site is ready at once; its address finds the preset too.
+    let (_, added) = call(
+        &app,
+        "POST",
+        "/api/sources",
+        Some(json!({ "preset": "bundesagentur" })),
+    )
+    .await;
+    let (_, again) = call(
+        &app,
+        "POST",
+        "/api/sources",
+        Some(json!({ "url": "https://www.arbeitsagentur.de/jobsuche/suche?was=x" })),
+    )
+    .await;
+    assert_eq!(added["id"], again["id"]);
+    assert_eq!(again["duplicate"], true);
+
+    // Any other site is learned first, by an agent task.
+    let (status, learned) = call(
+        &app,
+        "POST",
+        "/api/sources",
+        Some(json!({ "url": "https://jobs.example.com/" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, view) = call(&app, "GET", "/api/sources", None).await;
+    let sources = view["sources"].as_array().unwrap();
+    assert_eq!(sources.len(), 2);
+    assert_eq!(sources[0]["status"], "active");
+    assert_eq!(sources[0]["method"], "JSON API");
+    let learning = sources.iter().find(|s| s["id"] == learned["id"]).unwrap();
+    assert_eq!(learning["status"], "learning");
+    assert_eq!(learning["task"]["kind"], "learn");
+
+    // Its task can be stopped while it waits; the source then failed.
+    let task_id = learning["task"]["id"].as_i64().unwrap();
+    let (status, _) = call(&app, "POST", &format!("/api/tasks/{task_id}/stop"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    let row = questr::sources::source(&state.db, learned["id"].as_i64().unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.status, "failed");
+}
+
+#[tokio::test]
+async fn triage_keeps_and_skips() {
+    let (app, state) = app().await;
+    let db = &state.db;
+    let plan = questr::sources::SearchPlan {
+        terms: vec!["Rust".into()],
+        ..Default::default()
+    };
+    let (_, added) = call(
+        &app,
+        "POST",
+        "/api/sources",
+        Some(json!({ "preset": "arbeitnow" })),
+    )
+    .await;
+    let source_id = added["id"].as_i64().unwrap();
+    let listing = |url: &str, title: &str| questr::sources::recipe::Listing {
+        url: url.into(),
+        title: title.into(),
+        company: Some("Acme GmbH".into()),
+        location: Some("Dresden".into()),
+        ..Default::default()
+    };
+    use questr::sources::{Recorded, record_listing};
+    let Recorded::New(keep) = record_listing(
+        db,
+        source_id,
+        &listing("https://a.example/1", "Rust Developer"),
+        &plan,
+    )
+    .await
+    .unwrap() else {
+        panic!()
+    };
+    let Recorded::New(skip) = record_listing(
+        db,
+        source_id,
+        &listing("https://a.example/2", "Koch (m/w/d)"),
+        &plan,
+    )
+    .await
+    .unwrap() else {
+        panic!()
+    };
+    // The same job under another link is known.
+    assert_eq!(
+        record_listing(
+            db,
+            source_id,
+            &listing("https://b.example/9", "Rust Developer (m/w/d)"),
+            &plan
+        )
+        .await
+        .unwrap(),
+        Recorded::Known
+    );
+
+    sqlx::query("UPDATE jobs SET status = 'triaging'")
+        .execute(db)
+        .await
+        .unwrap();
+    let task_id = questr::sources::tasks::create(
+        db,
+        questr::sources::tasks::TaskKind::Triage,
+        None,
+        Some(json!({ "jobIds": [keep, skip] })),
+    )
+    .await
+    .unwrap();
+    sqlx::query("UPDATE tasks SET status = 'running', token = 'tri' WHERE id = ?")
+        .bind(task_id)
+        .execute(db)
+        .await
+        .unwrap();
+
+    let (err, text) = tool(&app, "tri", "get_listings", json!({})).await;
+    assert!(!err && text.contains("Rust Developer"), "{text}");
+    let (err, text) = tool(
+        &app,
+        "tri",
+        "save_triage",
+        json!({ "decisions": [
+            { "jobId": keep, "keep": true, "reason": "fits" },
+            { "jobId": skip, "keep": false, "reason": "cook" },
+        ] }),
+    )
+    .await;
+    assert!(!err && text.contains("1 kept, 1 skipped"), "{text}");
+
+    let status: String = sqlx::query_scalar("SELECT status FROM jobs WHERE id = ?")
+        .bind(skip)
+        .fetch_one(db)
+        .await
+        .unwrap();
+    assert_eq!(status, "skipped");
+    let min_score: Option<i64> = sqlx::query_scalar("SELECT min_score FROM runs WHERE job_id = ?")
+        .bind(keep)
+        .fetch_one(db)
+        .await
+        .unwrap();
+    assert_eq!(min_score, Some(70));
+}

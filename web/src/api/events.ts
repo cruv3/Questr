@@ -14,7 +14,7 @@ type Delta = { type: 'delta'; itemId: string; delta: string };
 export type StepMessage = { type: 'log'; entry: LogEntry } | Delta;
 export type ChatMessage = { type: 'log'; entry: ChatEntry } | Delta;
 
-// Listeners by channel: `step:12`, `chat:3`.
+// Listeners by channel: `step:12`, `task:5`, `chat:3`.
 const listeners = new Map<string, Set<(message: never) => void>>();
 
 function subscribe(channel: string, listener: (message: never) => void): () => void {
@@ -39,6 +39,11 @@ export function subscribeStep(stepId: number, listener: (message: StepMessage) =
   return subscribe(`step:${stepId}`, listener);
 }
 
+/** Listens for live log lines of one source task. */
+export function subscribeTask(taskId: number, listener: (message: StepMessage) => void): () => void {
+  return subscribe(`task:${taskId}`, listener);
+}
+
 /** Listens for live entries of one Assistant chat. */
 export function subscribeChat(chatId: number, listener: (message: ChatMessage) => void): () => void {
   return subscribe(`chat:${chatId}`, listener);
@@ -54,13 +59,16 @@ export function useLiveEvents() {
     const source = new EventSource('/api/events');
     const changedJobs = new Set<number>();
     let all = false;
+    let sources = false;
     let timer: number | undefined;
 
     const flush = () => {
       timer = undefined;
       refresh(queryClient, all ? null : [...changedJobs]);
+      if (all || sources) queryClient.invalidateQueries({ queryKey: ['sources'] });
       changedJobs.clear();
       all = false;
+      sources = false;
     };
     const schedule = () => {
       timer ??= window.setTimeout(flush, FLUSH_MS);
@@ -90,6 +98,16 @@ export function useLiveEvents() {
           break;
         case 'chatChanged':
           queryClient.invalidateQueries({ queryKey: ['assistant'] });
+          break;
+        case 'sourcesChanged':
+          sources = true;
+          schedule();
+          break;
+        case 'taskLog':
+          emit(`task:${event.taskId}`, { type: 'log', entry: event.entry });
+          break;
+        case 'taskDelta':
+          emit(`task:${event.taskId}`, { type: 'delta', itemId: event.itemId, delta: event.delta });
           break;
       }
     };

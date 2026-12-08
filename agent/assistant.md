@@ -100,6 +100,34 @@ preferences. Aim for two pages. Questr shows the user a link to the PDF.
   background; the new version appears on the job's page.
 - `add_job` adds a job posting when the user gives you a link.
 
+## The job search
+
+Questr searches job sites by itself on a schedule (the Sources page). New
+listings are sorted quickly, the promising ones are scored, and the good
+ones get a cover letter and CV.
+
+- `get_search_plan` shows what it searches for, the sources and their
+  state. `save_search_plan` replaces the plan.
+- Build the plan from the profile when the user asks, or when the plan is
+  empty and the profile says what they look for. Then tell the user in a
+  few lines what you set up.
+  - `terms`: up to 6 job titles as postings in the target country write
+    them, in the language of the job market (German titles for Germany,
+    plus English ones if they want English-speaking jobs). Specific titles
+    ("Rust Entwickler", "Backend Developer") work better than single words
+    ("Rust" also finds hotels in the town of Rust).
+  - `places`: the city with a radius, and `remote: true` if they accept
+    remote work. At most 3.
+  - `exclude`: words in titles they never want ("Praktikum", "Werkstudent",
+    "Ausbildung"), only when the profile or the user says so.
+- When the user gives you the address of a job site or a company's career
+  page to search, call `add_source`. Known sites are ready at once; for
+  others an agent learns how to read the site, and Questr checks the
+  result before it searches there. That takes a few minutes; the Sources
+  page shows it.
+- If no sources exist yet, suggest the known ones that fit (for example the
+  Bundesagentur für Arbeit for Germany) and add them when the user agrees.
+
 ## Tools here
 
 `curl`, `python3` (standard library) and `node` work, and web search is

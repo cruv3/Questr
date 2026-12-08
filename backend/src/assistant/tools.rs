@@ -10,6 +10,7 @@ use crate::documents::{self, DocumentKind};
 use crate::jobs::{self, LogKind, StepKind};
 use crate::mcp::{empty_schema, parse_args, schema_of, tool_text};
 use crate::profile;
+use crate::sources;
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -61,6 +62,13 @@ pub struct RewriteArgs {
     note: Option<String>,
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AddSourceArgs {
+    /// The address of a job site or a company's career page.
+    url: String,
+}
+
 pub fn tools() -> Vec<Value> {
     vec![
         json!({
@@ -98,6 +106,21 @@ pub fn tools() -> Vec<Value> {
             "description": "Have Questr write the cover letter and/or CV of a job again, as a new version. Update the profile first if the user's wish should hold for all jobs (for example the writing style); use the note for this job only.",
             "inputSchema": schema_of::<RewriteArgs>(),
         }),
+        json!({
+            "name": "get_search_plan",
+            "description": "What Questr's job search looks for: search terms, places and exclusions, plus the sources (job sites) it searches and their state.",
+            "inputSchema": empty_schema(),
+        }),
+        json!({
+            "name": "save_search_plan",
+            "description": "Replace the search plan. Every source runs each term in each place, on a schedule. The user sees the plan on the Sources page.",
+            "inputSchema": schema_of::<sources::SearchPlan>(),
+        }),
+        json!({
+            "name": "add_source",
+            "description": "Add a job site to search, by its address. Questr knows some sites (Bundesagentur für Arbeit, Arbeitnow); for any other an agent first learns how to read it, and Questr checks the result before it searches there. The Sources page shows the progress.",
+            "inputSchema": schema_of::<AddSourceArgs>(),
+        }),
     ]
 }
 
@@ -110,6 +133,9 @@ pub async fn call(app: &AppState, chat_id: i64, name: &str, args: Value) -> anyh
         "add_job" => add_job(app, args).await,
         "rewrite_documents" => rewrite_documents(app, args).await,
         "save_general_cv" => save_general_cv(app, chat_id, args).await,
+        "get_search_plan" => get_search_plan(app).await,
+        "save_search_plan" => save_search_plan(app, args).await,
+        "add_source" => add_source(app, args).await,
         _ => Ok(tool_text(format!("Unknown tool: {name}"), true)),
     }
 }
@@ -361,4 +387,80 @@ async fn save_general_cv(app: &AppState, chat_id: i64, args: Value) -> anyhow::R
         )
     };
     Ok(tool_text(text, false))
+}
+
+async fn get_search_plan(app: &AppState) -> anyhow::Result<Value> {
+    let view = sources::view(app).await?;
+    let list: Vec<Value> = view
+        .sources
+        .iter()
+        .map(|s| {
+            json!({
+                "name": s.name,
+                "url": s.url,
+                "status": s.status,
+                "statusDetail": s.status_detail,
+                "enabled": s.enabled,
+                "jobsFound": s.jobs,
+            })
+        })
+        .collect();
+    let known: Vec<Value> = view
+        .presets
+        .iter()
+        .map(|p| json!({ "name": p.name, "url": p.url, "description": p.description }))
+        .collect();
+    Ok(tool_text(
+        serde_json::to_string_pretty(&json!({
+            "plan": view.plan,
+            "sources": list,
+            "knownSitesNotAdded": known,
+            "scanEveryHours": view.interval_hours,
+            "documentsFromScore": view.min_score,
+        }))?,
+        false,
+    ))
+}
+
+async fn save_search_plan(app: &AppState, args: Value) -> anyhow::Result<Value> {
+    let mut plan: sources::SearchPlan = match parse_args(args) {
+        Ok(a) => a,
+        Err(e) => return Ok(e),
+    };
+    if let Err(message) = plan.validate() {
+        return Ok(tool_text(message, true));
+    }
+    sources::save_plan(&app.db, &plan).await?;
+    app.events.send(crate::events::Event::SourcesChanged);
+    app.scanner.wake();
+    let searches = plan.terms.len() * plan.places.len().max(1);
+    Ok(tool_text(
+        format!(
+            "Saved: {searches} searches per source. Questr searches on its schedule; the Sources page has a button to search now."
+        ),
+        false,
+    ))
+}
+
+async fn add_source(app: &AppState, args: Value) -> anyhow::Result<Value> {
+    let a: AddSourceArgs = match parse_args(args) {
+        Ok(a) => a,
+        Err(e) => return Ok(e),
+    };
+    match sources::add_source(app, None, Some(&a.url)).await {
+        Err(message) => Ok(tool_text(message, true)),
+        Ok((_, true)) => Ok(tool_text("This source is already there.", false)),
+        Ok((id, false)) => {
+            let row = sources::source(&app.db, id).await?;
+            let learning = row.is_some_and(|r| r.status == "learning");
+            Ok(tool_text(
+                if learning {
+                    "Added. An agent now learns how to read this site, which takes a few minutes; the Sources page shows the progress. Questr searches it once the check passed."
+                } else {
+                    "Added. Questr knows this site and searches it right away."
+                },
+                false,
+            ))
+        }
+    }
 }

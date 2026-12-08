@@ -275,7 +275,8 @@ then has to parse.
   step ends.
 - Each step sees only the tools it needs. In Phase 2: `get_profile` and
   `get_job` for all; `save_job_details` and `save_score` for scoring;
-  `save_cover_letter` or `save_cv` for the documents.
+  `save_cover_letter` or `save_cv` for the documents. Source tasks have
+  their own (see "Job search").
 - Tool input schemas come from the Rust types (`schemars`), with all
   sub-schemas inlined.
 
@@ -420,12 +421,73 @@ edited in the profile.
   and in the run history. Older versions of a job's documents are one click
   away.
 
+### Job search
+
+The backend searches job sites on its own. Agents only help where judgment
+is needed, so a normal search costs no tokens.
+
+```
+search plan ──► scan each source ──► new listings ──► triage ──► pipeline
+(terms ×        (HTTP, no agent;      (deduplicated,   (agent,     (score; letter
+ places)         web search: agent)    status "new")    in batches) and CV from
+                                                                    the minimum score)
+```
+
+- **Search plan:** up to 6 terms (job titles) and up to 3 places (a city
+  with a radius, or remote), plus words that leave a listing out. Every
+  source runs each term in each place. The Assistant builds it from the
+  profile (`save_search_plan`); the Sources page edits it.
+- **Recipes:** a source is read with a recipe, data instead of code per
+  site: the address of one result page with `{query}`, `{location}`,
+  `{radius}` and `{page}`, the format (JSON API or HTML page), and where the
+  listings are (a dot path to the list and a template per field, or a
+  regular expression for listing links). Recipes use no logins and no
+  cookies. A recipe without `{query}` is a feed; Questr then keeps listings
+  whose title matches a term.
+- **Known sites** come with a recipe (`sources/presets.rs`): the
+  Bundesagentur für Arbeit (its public API, without private recruitment
+  agencies, postings of the last 14 days) and Arbeitnow (a feed).
+- **Learning a site:** for any other address, a `learn` task asks an agent
+  to find a way in: a JSON API first (in the page's scripts, embedded data,
+  or documentation found by web search), then server-rendered HTML. The
+  agent saves the recipe with `save_source_recipe`; Questr runs a test
+  search with it at once and saves it only when it finds listings. The
+  answer shows the agent the listings, or why nothing was found (the HTTP
+  status, the keys of the answer, links on the page), so it can fix the
+  recipe; 8 checks per task. A site that needs a browser or a login is
+  reported with `report_blocked`, and the source shows why. This idea comes
+  from AutoJob's source trials.
+- **Web search source:** an agent searches the web for postings on
+  companies' own career pages, once a day, and reports them with
+  `report_jobs`.
+- **Scans:** every few hours (a setting; 0 = only on request), one source
+  after the other, with a short pause between requests. Each search reads
+  up to 5 result pages and stops at a page with nothing new; one scan takes
+  at most 150 new listings. A remote search keeps only listings that say
+  remote work is possible, when the site says it at all.
+- **Duplicates** are dropped before they cost anything: same link, same id
+  on the same site, or the same company, title and place (normalised:
+  gender tags and legal forms removed). A job the user adds gets the same
+  key once it is scored.
+- **Triage:** new listings wait as `new`. A `triage` task gets up to 40 at
+  a time with title, company, place and the start of the text, and keeps
+  or skips each with a short reason (`save_triage`). Kept jobs go into the
+  pipeline, skipped ones stay in the job list (hidden by default) so they
+  are not found again.
+- **Minimum score:** a run started by the search writes a cover letter and
+  CV only when the score reaches the minimum (a setting, 70 by default);
+  otherwise those steps are `skipped`. Jobs the user adds always get them.
+- **Agent tasks** (`learn`, `search`, `triage`) are like pipeline steps:
+  one Codex turn each, their own MCP token and tools, a live log, stop and
+  steer. At most two run at once, learning first.
+
 ### Job tracking
 
-- Each job has a status: found, scored, rejected, ready for approval,
-  applied, interview, offer, declined.
-- Duplicates are dropped: the same job found again (same URL, or same
-  company, title and place) is ignored.
+- Each job has a status: new (found by the search, waiting for triage),
+  skipped (sorted out in triage), found, scored, rejected, ready for
+  approval, applied, interview, offer, declined.
+- Duplicates are dropped: the same job found again (same URL, same id on
+  the same site, or same company, title and place) is ignored.
 
 ### Run history and costs
 

@@ -49,6 +49,18 @@ pub enum Event {
     /// A chat started or stopped working, or an entry changed (undo).
     #[serde(rename_all = "camelCase")]
     ChatChanged { chat_id: i64 },
+    /// The search plan, a source, a scan or a source task changed.
+    SourcesChanged,
+    /// A new line in a source task's log.
+    #[serde(rename_all = "camelCase")]
+    TaskLog { task_id: i64, entry: LogEntry },
+    /// Text a source task's agent is writing right now. Not stored.
+    #[serde(rename_all = "camelCase")]
+    TaskDelta {
+        task_id: i64,
+        item_id: String,
+        delta: String,
+    },
 }
 
 #[derive(Clone)]
