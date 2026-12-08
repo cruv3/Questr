@@ -5,12 +5,24 @@ import {
   useMemo,
   useRef,
   useState,
+  type DragEvent,
   type FormEvent,
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Briefcase, ExternalLink, FileText, LoaderCircle, MessageSquarePlus, Paperclip, Send, Square, Undo2, X } from 'lucide-react';
+import {
+  Briefcase,
+  ExternalLink,
+  FileText,
+  LoaderCircle,
+  MessageSquarePlus,
+  Paperclip,
+  Send,
+  Square,
+  Undo2,
+  X,
+} from 'lucide-react';
 import { useSearchParams } from 'react-router';
 import { api } from '../api/client';
 import { subscribeChat } from '../api/events';
@@ -56,6 +68,30 @@ type Block = { type: 'entry'; entry: ChatEntry } | { type: 'work'; entries: Chat
 
 function Chat({ view }: { view: ChatView }) {
   const [live, setLive] = useState<ChatEntry[]>([]);
+  const [file, setFile] = useState<File | null>(null);
+  const [dragging, setDragging] = useState(false);
+  // dragenter and dragleave also fire for child elements.
+  const dragDepth = useRef(0);
+  const hasFiles = (e: DragEvent) => e.dataTransfer.types.includes('Files');
+  const onDragEnter = (e: DragEvent) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    dragDepth.current += 1;
+    setDragging(true);
+  };
+  const onDragLeave = (e: DragEvent) => {
+    if (!hasFiles(e)) return;
+    dragDepth.current = Math.max(0, dragDepth.current - 1);
+    if (dragDepth.current === 0) setDragging(false);
+  };
+  const onDrop = (e: DragEvent) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    dragDepth.current = 0;
+    setDragging(false);
+    const dropped = e.dataTransfer.files[0];
+    if (dropped) setFile(dropped);
+  };
   const [typing, setTyping] = useState<{ itemId: string; text: string } | null>(null);
 
   useEffect(
@@ -105,7 +141,19 @@ function Chat({ view }: { view: ChatView }) {
   };
 
   return (
-    <div className="chat">
+    <div
+      className="chat"
+      onDragEnter={onDragEnter}
+      onDragLeave={onDragLeave}
+      onDragOver={(e) => hasFiles(e) && e.preventDefault()}
+      onDrop={onDrop}
+    >
+      {dragging && (
+        <div className="chat-drop">
+          <FileText size={28} />
+          Drop your CV here (PDF or text)
+        </div>
+      )}
       <div className="chat-log" ref={box} onScroll={onScroll}>
         {blocks.length === 0 && !view.busy && <Welcome />}
         {blocks.map((block) =>
@@ -127,7 +175,13 @@ function Chat({ view }: { view: ChatView }) {
           </div>
         )}
       </div>
-      <Composer chatId={view.id} busy={view.busy} onSent={() => (stick.current = true)} />
+      <Composer
+        chatId={view.id}
+        busy={view.busy}
+        file={file}
+        setFile={setFile}
+        onSent={() => (stick.current = true)}
+      />
     </div>
   );
 }
@@ -137,7 +191,7 @@ function Welcome() {
     <div className="chat-welcome">
       <h2>What can I do for you?</h2>
       <p className="muted">
-        Upload your CV with the paperclip and I fill in your profile. Then just tell me what changes, for example:
+        Drop your CV here (or use the paperclip) and I fill in your profile. No CV? Just tell me about your work, your company and your projects, and send links. Later, tell me what changes, for example:
       </p>
       <ul className="muted">
         <li>"I now also speak Spanish, about B2."</li>
@@ -268,15 +322,37 @@ function RichText({ text }: { text: string }) {
   return <>{parts.map((p, i) => (typeof p === 'string' ? <Fragment key={`t${i}`}>{p}</Fragment> : p))}</>;
 }
 
-function Composer({ chatId, busy, onSent }: { chatId: number; busy: boolean; onSent: () => void }) {
+const ACCEPT = '.pdf,.txt,.md,application/pdf,text/plain,text/markdown';
+
+function Composer({
+  chatId,
+  busy,
+  file,
+  setFile,
+  onSent,
+}: {
+  chatId: number;
+  busy: boolean;
+  file: File | null;
+  setFile: (file: File | null) => void;
+  onSent: () => void;
+}) {
   const [params, setParams] = useSearchParams();
   const jobId = params.get('job') ? Number(params.get('job')) : null;
   const job = useQuery({ queryKey: ['job', jobId], queryFn: () => api.job(jobId!), enabled: jobId !== null });
   const clearJob = () => setParams({});
 
   const [text, setText] = useState('');
-  const [file, setFile] = useState<File | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+
+  // Grows with the text, up to a limit.
+  useLayoutEffect(() => {
+    const el = input.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
+  }, [text]);
 
   const send = useMutation({
     mutationFn: () => api.sendMessage(chatId, { text: text.trim(), jobId, file }),
@@ -302,60 +378,70 @@ function Composer({ chatId, busy, onSent }: { chatId: number; busy: boolean; onS
 
   return (
     <form className="composer" onSubmit={submit}>
-      {(jobId !== null || file) && (
-        <div className="composer-chips">
-          {jobId !== null && (
-            <span className="chip" title="The Assistant gets this job as context">
-              <Briefcase size={13} /> {job.data ? jobTitle(job.data.job) : `Job ${jobId}`}
-              <button type="button" className="quiet icon" onClick={clearJob} title="Remove">
-                <X size={12} />
-              </button>
-            </span>
-          )}
-          {file && (
-            <span className="chip">
-              <FileText size={13} /> {file.name}
-              <button type="button" className="quiet icon" onClick={() => setFile(null)} title="Remove">
-                <X size={12} />
-              </button>
-            </span>
-          )}
-        </div>
-      )}
-      <div className="composer-row">
-        <button
-          type="button"
-          className="quiet icon"
-          title="Attach your CV (PDF or text)"
-          onClick={() => fileInput.current?.click()}
-        >
-          <Paperclip size={17} />
-        </button>
-        <input
-          ref={fileInput}
-          type="file"
-          accept=".pdf,.txt,.md,application/pdf,text/plain,text/markdown"
-          hidden
-          onChange={(e) => {
-            setFile(e.target.files?.[0] ?? null);
-            e.target.value = '';
-          }}
-        />
+      <div className="composer-box" onClick={() => input.current?.focus()}>
+        {(jobId !== null || file) && (
+          <div className="composer-chips">
+            {jobId !== null && (
+              <span className="chip" title="The Assistant gets this job as context">
+                <Briefcase size={13} /> {job.data ? jobTitle(job.data.job) : `Job ${jobId}`}
+                <button type="button" className="quiet icon" onClick={clearJob} title="Remove">
+                  <X size={12} />
+                </button>
+              </span>
+            )}
+            {file && (
+              <span className="chip">
+                <FileText size={13} /> {file.name}
+                <button type="button" className="quiet icon" onClick={() => setFile(null)} title="Remove">
+                  <X size={12} />
+                </button>
+              </span>
+            )}
+          </div>
+        )}
         <textarea
-          rows={2}
+          ref={input}
+          rows={1}
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={onKeyDown}
-          placeholder={busy ? 'Add something while it works…' : 'Write a message…'}
+          placeholder={busy ? 'Add something while it works…' : 'Write a message, or drop your CV here…'}
         />
-        {busy && (
-          <button type="button" onClick={() => stop.mutate()} disabled={stop.isPending} title="Stop">
-            <Square size={14} /> Stop
+        <div className="composer-tools">
+          <button
+            type="button"
+            className="quiet icon"
+            title="Attach your CV (PDF or text)"
+            onClick={() => fileInput.current?.click()}
+          >
+            <Paperclip size={17} />
           </button>
-        )}
-        <button className="primary" type="submit" disabled={!canSend}>
-          <Send size={15} /> Send
-        </button>
+          <input
+            ref={fileInput}
+            type="file"
+            accept={ACCEPT}
+            hidden
+            onChange={(e) => {
+              setFile(e.target.files?.[0] ?? null);
+              e.target.value = '';
+            }}
+          />
+          <span className="composer-spacer" />
+          {busy && (
+            <button
+              type="button"
+              className="quiet icon"
+              onClick={() => stop.mutate()}
+              disabled={stop.isPending}
+              title="Stop"
+            >
+              <Square size={15} />
+            </button>
+          )}
+          <button className="primary icon round" type="submit" disabled={!canSend} title="Send (Enter)">
+            <Send size={15} />
+          </button>
+        </div>
       </div>
       {(send.error || stop.error) && <p className="error small">{(send.error ?? stop.error)?.message}</p>}
     </form>
