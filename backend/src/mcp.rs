@@ -13,6 +13,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::AppState;
+use crate::apply;
 use crate::assistant;
 use crate::db::now;
 use crate::documents::{self, DocumentKind};
@@ -93,6 +94,9 @@ pub async fn post(
     let params = msg.get("params").cloned().unwrap_or(Value::Null);
 
     let instructions = match &caller {
+        Caller::Step(ctx) if ctx.kind == StepKind::Apply => {
+            "Questr's data for this application: the profile, the job, the documents to upload, saved answers and site notes. Ask the user and report the result only through these tools."
+        }
         Caller::Step(_) => {
             "Questr's data: the user's profile and the job you work on. Read and save only through these tools."
         }
@@ -218,6 +222,7 @@ fn tools_for(kind: StepKind) -> Vec<Value> {
             "description": "Save the tailored CV. Questr renders it as a PDF and replies with the page count. It should fit on two pages; if it does not, shorten it and save again.",
             "inputSchema": schema_of::<documents::Cv>(),
         })),
+        StepKind::Apply => tools.extend(apply::tools()),
     }
     tools
 }
@@ -242,6 +247,7 @@ async fn call_tool(app: &AppState, ctx: &StepContext, params: &Value) -> Value {
         "save_score" => save_score(app, ctx, args).await,
         "save_cover_letter" => save_document(app, ctx, DocumentKind::CoverLetter, args).await,
         "save_cv" => save_document(app, ctx, DocumentKind::Cv, args).await,
+        name if apply::is_tool(name) => apply::call(app, ctx.step_id, ctx.job_id, name, args).await,
         _ => Ok(tool_text(format!("Unknown tool: {name}"), true)),
     };
     result.unwrap_or_else(|err| {

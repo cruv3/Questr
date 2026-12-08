@@ -59,6 +59,42 @@ pub struct Turn {
     pub prompt: String,
     pub mcp_url: String,
     pub timeout: Duration,
+    /// For browser steps: Playwright MCP, and how long a Questr tool call
+    /// may take (`ask_user` waits for the user).
+    pub browser: Option<BrowserTurn>,
+}
+
+pub struct BrowserTurn {
+    /// Chrome's DevTools address.
+    pub cdp_endpoint: String,
+    pub questr_tool_timeout: Duration,
+}
+
+/// The MCP servers of a turn, as Codex config.
+fn mcp_servers(turn: &Turn) -> Value {
+    let mut servers = json!({ "questr": { "url": turn.mcp_url } });
+    if let Some(b) = &turn.browser {
+        servers["questr"]["tool_timeout_sec"] = json!(b.questr_tool_timeout.as_secs());
+        // Playwright MCP reads upload files only from its workspace root,
+        // which is the folder it starts in (the step's folder).
+        let cwd = turn.cwd.display().to_string();
+        let script = format!(
+            "cd {} && exec playwright-mcp --cdp-endpoint {} --ignore-roots --output-dir . --file-paths absolute --image-responses omit",
+            shell_quote(&cwd),
+            shell_quote(&b.cdp_endpoint),
+        );
+        servers["playwright"] = json!({
+            "command": "sh",
+            "args": ["-c", script],
+            "startup_timeout_sec": 60,
+            "tool_timeout_sec": 120,
+        });
+    }
+    servers
+}
+
+fn shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
 }
 
 pub enum TurnEnd {
@@ -83,7 +119,7 @@ pub async fn run_turn(
                 "cwd": turn.cwd,
                 "developerInstructions": turn.instructions,
                 "config": {
-                    "mcp_servers": { "questr": { "url": turn.mcp_url } },
+                    "mcp_servers": mcp_servers(&turn),
                     // Text-only work needs no apps (Gmail) and no plugins.
                     "features": { "apps": false, "plugins": false },
                 },
@@ -252,6 +288,12 @@ fn strip_front_matter(text: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shell_quotes_are_safe() {
+        assert_eq!(shell_quote("/data/work/step-1"), "'/data/work/step-1'");
+        assert_eq!(shell_quote("a'b"), "'a'\\''b'");
+    }
 
     #[test]
     fn front_matter_is_removed() {

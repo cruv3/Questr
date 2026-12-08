@@ -3,6 +3,7 @@ import {
   Activity,
   Bell,
   Briefcase,
+  Globe,
   Lightbulb,
   MessageSquare,
   Radar,
@@ -23,6 +24,7 @@ const NAV: { to: string; label: string; icon: LucideIcon; attention?: boolean }[
   { to: '/activity', label: 'Activity', icon: Activity },
   { to: '/jobs', label: 'Jobs', icon: Briefcase },
   { to: '/sources', label: 'Sources', icon: Radar },
+  { to: '/browser', label: 'Browser', icon: Globe },
   { to: '/assistant', label: 'Assistant', icon: MessageSquare },
   { to: '/ideas', label: 'Ideas', icon: Lightbulb },
   { to: '/profile', label: 'Profile', icon: User },
@@ -34,9 +36,12 @@ export function AppLayout() {
   const activity = useQuery({ queryKey: ['activity'], queryFn: api.activity });
   const setup = useQuery({ queryKey: ['setup'], queryFn: api.setup });
   const ideas = useQuery({ queryKey: ['ideas'], queryFn: api.ideas });
+  const requests = useQuery({ queryKey: ['requests'], queryFn: api.requests });
+  const waiting = requests.data?.length ?? 0;
   const openIdeas = ideas.data?.ideas.filter((i) => i.status === 'open').length ?? 0;
   const running = activity.data?.running.length ?? 0;
   const badges: Record<string, string | undefined> = {
+    '/needs-you': waiting > 0 ? `${waiting}` : undefined,
     '/setup': setup.data && !setup.data.finished ? 'to do' : undefined,
     '/activity': running > 0 ? `${running} running` : undefined,
     '/ideas': openIdeas > 0 ? `${openIdeas}` : undefined,

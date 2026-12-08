@@ -1,7 +1,9 @@
 //! Questr backend: REST API, web UI hosting and (later) the agent runner.
 
 pub mod agent;
+pub mod apply;
 pub mod assistant;
+pub mod browser;
 pub mod codex;
 pub mod config;
 pub mod db;
@@ -27,7 +29,9 @@ use sqlx::SqlitePool;
 use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
 
+use crate::apply::Requests;
 use crate::assistant::Assistant;
+use crate::browser::Browser;
 use crate::codex::{Codex, CodexConfig};
 use crate::config::Config;
 use crate::error::ApiError;
@@ -43,6 +47,8 @@ pub struct AppState {
     pub pipeline: Arc<Pipeline>,
     pub assistant: Arc<Assistant>,
     pub scanner: Arc<Scanner>,
+    pub browser: Arc<Browser>,
+    pub requests: Arc<Requests>,
 }
 
 impl AppState {
@@ -55,7 +61,16 @@ impl AppState {
             bin: config.codex_bin.clone(),
             home: config.codex_home(),
         }));
-        let pipeline = Pipeline::new(db.clone(), config.clone(), events.clone(), codex.clone());
+        let browser = Browser::new(&config);
+        let requests = Arc::new(Requests::default());
+        let pipeline = Pipeline::new(
+            db.clone(),
+            config.clone(),
+            events.clone(),
+            codex.clone(),
+            browser.clone(),
+            requests.clone(),
+        );
         let assistant = Assistant::new(db.clone(), config.clone(), events.clone(), codex.clone());
         let scanner = Scanner::new(db.clone(), config.clone(), events.clone(), codex);
         Ok(Self {
@@ -65,11 +80,15 @@ impl AppState {
             pipeline,
             assistant,
             scanner,
+            browser,
+            requests,
         })
     }
 
     /// Starts background work: the pipeline and the job search.
     pub async fn start(&self) -> anyhow::Result<()> {
+        Requests::expire_all(&self.db).await?;
+        self.browser.start_idle_watch();
         self.pipeline.start().await?;
         self.scanner.start().await
     }
@@ -93,6 +112,17 @@ pub fn router(state: AppState) -> Router {
         .route("/jobs/{id}/runs", post(jobs::rerun))
         .route("/jobs/{id}/mark", post(jobs::mark))
         .route("/jobs/{id}/prepare", post(jobs::prepare))
+        .route("/jobs/{id}/apply", post(apply::start))
+        .route("/requests", get(apply::list_requests))
+        .route("/requests/{id}/answer", post(apply::answer))
+        .route("/answers", get(apply::list_answers))
+        .route(
+            "/answers/{id}",
+            axum::routing::put(apply::update_answer).delete(apply::delete_answer),
+        )
+        .route("/browser", get(browser::get))
+        .route("/browser/tabs", post(browser::open))
+        .route("/browser/live", get(browser::live::upgrade))
         .route("/runs/{id}", get(jobs::get_run))
         .route("/runs/{id}/stop", post(jobs::stop_run))
         .route("/runs/{id}/retry", post(jobs::retry_run))

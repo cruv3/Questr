@@ -53,6 +53,8 @@ pub enum Event {
     SourcesChanged,
     /// Ideas or the latest review changed.
     IdeasChanged,
+    /// A step asks the user for something, or a request was answered.
+    RequestsChanged,
     /// A new line in a source task's log.
     #[serde(rename_all = "camelCase")]
     TaskLog { task_id: i64, entry: LogEntry },

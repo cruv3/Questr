@@ -121,6 +121,49 @@ Known risk: some sites detect headless Chrome and block it. If an important
 site does, we can add an option to run the same Chrome headful under Xvfb.
 The live view stays the same because it uses CDP in both cases.
 
+### Applying: how it works today
+
+Code: `backend/src/browser/` (Chrome, CDP, live view) and
+`backend/src/apply.rs` (the apply step's tools and requests). Skill:
+`agent/skills/fill-application-form`.
+
+- **Chrome** starts on first use (a browser step or an open live view)
+  with the flags above, a desktop user agent (headless Chrome says
+  "HeadlessChrome", which some sites block) and
+  `--disable-blink-features=AutomationControlled`. Stale profile locks are
+  removed first: a new container has a new host name. Chrome stops after 5
+  minutes without a step or a viewer, and starts again when it died.
+- **Live view:** `GET /api/browser/live` (WebSocket) as described above;
+  `GET /api/browser` lists the tabs, `POST /api/browser/tabs` opens one.
+- **Starting:** `POST /api/jobs/{id}/apply` with mode `submit` or
+  `fill_only` creates a run with an `apply` step (plus cover letter and CV
+  if the job has none; `apply` needs both). The click in the UI is the
+  approval. With the approval setting "Never", the mode is always
+  `fill_only`. A job marked applied cannot be started.
+- **One form at a time:** apply steps share one slot, whatever the browser
+  slot setting says. All steps share the profile and its logins, and two
+  agents in one account at once confuse sites.
+- **The step's tools:** Playwright MCP, started by Codex per step in the
+  step's folder (`--cdp-endpoint` to the shared Chrome, `--ignore-roots`, so
+  it reads upload files only from that folder), and Questr's
+  `get_application` (mode, job, CV and cover letter written to the step's
+  folder as `Lebenslauf_<Name>.pdf` and so on, the letter as text, saved
+  answers, site notes, checkpoint, earlier attempts), `get_site_notes`,
+  `add_site_note`, `save_progress`, `ask_user` and `report_result`.
+- **Waiting for the user:** `ask_user` blocks until the user answers in the
+  web UI (Needs you, Browser) or the "waiting tab" time runs out. The turn
+  and its tab stay as they are, which is simpler than resuming the thread
+  later. Questr's MCP server gets a longer tool timeout for these steps, and
+  the step's time limit is 40 minutes plus twice the waiting time. A login
+  or captcha request needs a checkpoint from the last 10 minutes, unless
+  nothing was filled in yet. Open requests expire on restart.
+- **Result:** `report_result` once per step: `submitted`,
+  `maybe_submitted` (no clear confirmation; never retried), `filled` or
+  `not_possible`. A sent application marks the job applied. In fill-only
+  mode `submitted` is accepted only after a `check` request the user
+  answered. The step is done only with a result.
+- **Tabs:** tabs that appeared during the step are closed when it ends.
+
 ### Gmail: through the Codex plugin, not through Questr
 
 Questr itself never touches email. Codex reads mail and writes drafts with

@@ -22,7 +22,9 @@ use sqlx::SqlitePool;
 use tokio::sync::{Notify, watch};
 use tokio::task::JoinSet;
 
-use crate::agent::{self, LiveTurn, Sink, Turn, TurnEnd};
+use crate::agent::{self, BrowserTurn, LiveTurn, Sink, Turn, TurnEnd};
+use crate::apply::{self, Requests};
+use crate::browser::{self, Browser};
 use crate::codex::Codex;
 use crate::config::Config;
 use crate::db::now;
@@ -32,6 +34,9 @@ use crate::settings;
 
 /// A step that takes longer than this is stopped.
 const STEP_TIMEOUT: Duration = Duration::from_secs(20 * 60);
+/// A browser step's own work may take this long; time spent waiting for
+/// the user comes on top.
+const BROWSER_STEP_TIMEOUT: Duration = Duration::from_secs(40 * 60);
 /// Command output and tool results kept in the log, per entry.
 const LOG_DETAIL_MAX: usize = 4000;
 
@@ -40,6 +45,8 @@ pub struct Pipeline {
     config: Arc<Config>,
     codex: Arc<Codex>,
     events: Events,
+    browser: Arc<Browser>,
+    requests: Arc<Requests>,
     wake: Notify,
     /// Running runs and the switch that stops them.
     runs: Mutex<HashMap<i64, watch::Sender<bool>>>,
@@ -52,12 +59,21 @@ enum Outcome {
 }
 
 impl Pipeline {
-    pub fn new(db: SqlitePool, config: Arc<Config>, events: Events, codex: Arc<Codex>) -> Arc<Self> {
+    pub fn new(
+        db: SqlitePool,
+        config: Arc<Config>,
+        events: Events,
+        codex: Arc<Codex>,
+        browser: Arc<Browser>,
+        requests: Arc<Requests>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             db,
             config,
             codex,
             events,
+            browser,
+            requests,
             wake: Notify::new(),
             runs: Mutex::new(HashMap::new()),
             live: Mutex::new(HashMap::new()),
@@ -254,6 +270,7 @@ impl Pipeline {
 
         let result = self.drive_step(step_id, kind, job_id, &token, stop).await;
         self.live.lock().unwrap().remove(&step_id);
+        self.requests.close_for_step(&self.db, step_id).await;
         let (status, error) = match result {
             Ok(Outcome::Done) => (StepStatus::Done, None),
             Ok(Outcome::Cancelled) => (StepStatus::Cancelled, None),
@@ -287,21 +304,61 @@ impl Pipeline {
         kind: StepKind,
         job_id: i64,
         token: &str,
-        stop: watch::Receiver<bool>,
+        mut stop: watch::Receiver<bool>,
     ) -> anyhow::Result<Outcome> {
-        let turn = Turn {
-            cwd: self.config.data_dir.join("work").join(format!("step-{step_id}")),
+        let cwd = apply::step_dir(&self.config.data_dir, step_id);
+        let mut turn = Turn {
+            cwd,
             instructions: agent::instructions(&self.config.agent_dir, kind.skill())?,
             prompt: prompt(kind, step_id, job_id, &self.db).await?,
             mcp_url: format!("http://127.0.0.1:{}/mcp/{token}", self.config.port),
             timeout: STEP_TIMEOUT,
+            browser: None,
         };
         let sink = StepSink {
             pipeline: self,
             step_id,
             job_id,
         };
-        match agent::run_turn(&self.codex, &sink, turn, stop).await? {
+
+        // Browser steps: one form at a time, Chrome running, and the tabs
+        // the step opened closed afterwards.
+        let mut browser_guard = None;
+        if kind.uses_browser() {
+            sink.activity("Waiting for the browser".to_string()).await;
+            let permit = tokio::select! {
+                permit = self.browser.form_slot.acquire() => permit?,
+                _ = stop.wait_for(|s| *s) => return Ok(Outcome::Cancelled),
+            };
+            let lease = self.browser.lease();
+            sink.activity("Starting the browser".to_string()).await;
+            self.browser.ensure().await.context("Chrome did not start")?;
+            let tabs_before = browser::tab_ids(&self.browser.tabs());
+            let wait = settings::load(&self.db).await?.waiting_tab_minutes as u64;
+            turn.timeout = BROWSER_STEP_TIMEOUT + Duration::from_secs(wait * 60 * 2);
+            turn.browser = Some(BrowserTurn {
+                cdp_endpoint: self.browser.cdp_endpoint(),
+                questr_tool_timeout: Duration::from_secs(wait * 60 + 120),
+            });
+            browser_guard = Some((permit, lease, tabs_before));
+        }
+
+        let result = agent::run_turn(&self.codex, &sink, turn, stop).await;
+
+        if let Some((_permit, _lease, before)) = browser_guard {
+            let left: Vec<String> = self
+                .browser
+                .tabs()
+                .into_iter()
+                .map(|t| t.target_id)
+                .filter(|id| !before.contains(id))
+                .collect();
+            if !left.is_empty() {
+                self.browser.close_tabs(&left).await;
+            }
+        }
+
+        match result? {
             TurnEnd::Completed => {
                 verify_result(&self.db, step_id, kind, job_id).await?;
                 Ok(Outcome::Done)
@@ -465,6 +522,7 @@ async fn prompt(kind: StepKind, step_id: i64, job_id: i64, db: &SqlitePool) -> a
         StepKind::Score => format!("Read and score this job posting: {url}"),
         StepKind::CoverLetter => format!("Write the cover letter for the job at {url}."),
         StepKind::Cv => format!("Tailor the CV for the job at {url}."),
+        StepKind::Apply => apply::prompt(db, step_id, &url).await?,
     };
     let note = match note.as_deref().map(str::trim) {
         Some(note) if !note.is_empty() => format!("\n\nA note from the user for this run: {note}"),
@@ -488,12 +546,14 @@ async fn verify_result(db: &SqlitePool, step_id: i64, kind: StepKind, job_id: i6
                 .fetch_one(db)
                 .await?
         }
+        StepKind::Apply => apply::has_result(db, step_id).await?,
     };
     if !ok {
         let what = match kind {
             StepKind::Score => "a score",
             StepKind::CoverLetter => "a cover letter",
             StepKind::Cv => "a CV",
+            StepKind::Apply => "the result of the application",
         };
         bail!("The agent finished without saving {what}. See its last message in the log.");
     }

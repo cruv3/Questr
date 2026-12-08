@@ -55,8 +55,8 @@ pub async fn status(State(app): State<AppState>) -> ApiResult<Json<SystemStatus>
     Ok(Json(SystemStatus {
         version: env!("CARGO_PKG_VERSION").to_string(),
         codex_logged_in,
-        browser: BrowserState::Off,
-        open_tabs: 0,
+        browser: app.browser.state(),
+        open_tabs: app.browser.tabs().len() as u32,
         memory_used_bytes: memory_used_bytes().await,
         memory_limit_bytes: memory_limit_bytes().await,
     }))

@@ -417,6 +417,7 @@ impl Scanner {
                 prompt: tasks::prompt(&self.db, &row).await?,
                 mcp_url: format!("http://127.0.0.1:{}/mcp/{token}", self.config.port),
                 timeout: kind.timeout(),
+                browser: None,
             };
             agent::run_turn(&self.codex, &sink, turn, stop).await
         }

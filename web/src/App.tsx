@@ -2,6 +2,7 @@ import { Navigate, Route, Routes } from 'react-router';
 import { AppLayout } from './layout/AppLayout';
 import { ActivityPage } from './pages/ActivityPage';
 import { AssistantPage } from './pages/AssistantPage';
+import { BrowserPage } from './pages/BrowserPage';
 import { IdeasPage } from './pages/IdeasPage';
 import { JobsPage } from './pages/JobsPage';
 import { NeedsYouPage } from './pages/NeedsYouPage';
@@ -22,6 +23,7 @@ export function App() {
         <Route path="activity/:runId" element={<WorkerPage />} />
         <Route path="jobs" element={<JobsPage />} />
         <Route path="sources" element={<SourcesPage />} />
+        <Route path="browser" element={<BrowserPage />} />
         <Route path="assistant" element={<AssistantPage />} />
         <Route path="ideas" element={<IdeasPage />} />
         <Route path="calibration" element={<Navigate to="/setup" replace />} />

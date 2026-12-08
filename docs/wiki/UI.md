@@ -22,6 +22,7 @@ Sidebar:
 | **Activity**   | "3 running"                            |
 | **Jobs**       | number of new jobs                     |
 | **Sources**    | "2 scanning"                           |
+| **Browser**    |                                        |
 | **Assistant**  |                                        |
 | **Ideas**      | number of open ideas                   |
 | **Profile**    |                                        |
@@ -66,14 +67,26 @@ Below the cards:
 
 ## Needs you
 
-Everything that waits for the user, oldest first:
+Everything that waits for the user, oldest first. Today these are the
+requests of a running application (`ask_user`), each with the job, what the
+agent needs and until when it waits:
 
-- Applications to approve: job, score, cover letter and CV preview, planned
-  answers. Buttons: **Approve**, **Edit**, **Reject**.
-- Questions from `ask_user` ("What is your notice period?"). The answer is
-  saved for later forms.
-- Logins and captchas: opens the live view on the waiting tab.
-- Failed steps: reason, **Retry**, **Skip**.
+- **Log in** and **Solve a captcha:** **Open the browser** shows the live
+  view on the waiting tab; **I'm logged in, continue** lets the agent go on.
+- **Question** ("What is your notice period?"): an answer field. The answer
+  is saved for later forms (Profile → Saved answers).
+- **Check the form** (fill-only mode): the user checks the form in the live
+  view, submits it there or not, and clicks **Done**.
+- Every request has **Cancel application**: nothing is submitted.
+
+Planned: failed steps with **Retry**.
+
+## Browser
+
+Questr's Chrome, live: a tab bar, an address bar (back, reload) and the page.
+Clicks, typing, scrolling and pasting go to the page. Users log in to job
+sites here once; the agent then uses the session. Open requests are shown
+above the view, and the view selects the tab the agent waits on.
 
 ## Jobs
 
@@ -89,6 +102,12 @@ A table of all jobs:
   of all steps, and a quick preview of the cover letter and CV of every run.
   Feedback buttons ("doesn't fit" plus a reason) go to the same path as the
   chat.
+- In the side panel of a scored job: **Apply with Questr** (fill in and
+  submit) and **Fill in only** (the user submits). Each asks for a short
+  confirmation: that click approves the package. Cover letter and CV are
+  written first if the job has none. While it runs, **Watch in the
+  browser** opens the live view. The results of all attempts are listed
+  under "Applications".
 
 ## Assistant
 

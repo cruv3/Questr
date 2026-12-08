@@ -1095,7 +1095,7 @@ function writingKinds(d: JobDetail): Set<DocumentKind> {
   for (const run of d.runs) {
     if (run.status !== 'queued' && run.status !== 'running') continue;
     for (const step of run.steps) {
-      if (step.kind !== 'score' && (step.status === 'pending' || step.status === 'running')) out.add(step.kind);
+      if ((step.kind === 'cover_letter' || step.kind === 'cv') && (step.status === 'pending' || step.status === 'running')) out.add(step.kind);
     }
   }
   return out;

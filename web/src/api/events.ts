@@ -69,6 +69,7 @@ export function useLiveEvents() {
       // Reviews are tasks too: their progress comes with sourcesChanged.
       if (all || sources) queryClient.invalidateQueries({ queryKey: ['ideas'] });
       if (all) queryClient.invalidateQueries({ queryKey: ['chat'] });
+      if (all) queryClient.invalidateQueries({ queryKey: ['requests'] });
       changedJobs.clear();
       all = false;
       sources = false;
@@ -107,6 +108,9 @@ export function useLiveEvents() {
         case 'sourcesChanged':
           sources = true;
           schedule();
+          break;
+        case 'requestsChanged':
+          queryClient.invalidateQueries({ queryKey: ['requests'] });
           break;
         case 'ideasChanged':
           queryClient.invalidateQueries({ queryKey: ['ideas'] });

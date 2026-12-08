@@ -4,6 +4,10 @@
 import type { Activity } from './generated/Activity';
 import type { ChatView } from './generated/ChatView';
 import type { AddJobResponse } from './generated/AddJobResponse';
+import type { ApplyMode } from './generated/ApplyMode';
+import type { BrowserView } from './generated/BrowserView';
+import type { SavedAnswer } from './generated/SavedAnswer';
+import type { UserRequest } from './generated/UserRequest';
 import type { DiscussResponse } from './generated/DiscussResponse';
 import type { GeneralCv } from './generated/GeneralCv';
 import type { IdeasView } from './generated/IdeasView';
@@ -64,6 +68,7 @@ export const api = {
   deleteJob: (id: number) => request<Ok>('DELETE', `/jobs/${id}`),
   rerunJob: (id: number) => request<RunView>('POST', `/jobs/${id}/runs`),
   prepareJob: (id: number) => request<RunView>('POST', `/jobs/${id}/prepare`),
+  applyJob: (id: number, mode: ApplyMode) => request<RunView>('POST', `/jobs/${id}/apply`, { mode }),
   markJob: (id: number, mark: JobMark) => request<JobSummary>('POST', `/jobs/${id}/mark`, { mark }),
   stopAll: () => request<Ok>('POST', '/activity/stop'),
   resume: () => request<Ok>('POST', '/activity/resume'),
@@ -73,6 +78,15 @@ export const api = {
   retryRun: (id: number) => request<Ok>('POST', `/runs/${id}/retry`),
   stepLog: (id: number) => request<LogEntry[]>('GET', `/steps/${id}/log`),
   steer: (id: number, text: string) => request<Ok>('POST', `/steps/${id}/steer`, { text }),
+
+  requests: () => request<UserRequest[]>('GET', '/requests'),
+  answerRequest: (id: number, body: { text?: string; cancel?: boolean }) =>
+    request<Ok>('POST', `/requests/${id}/answer`, body),
+  answers: () => request<SavedAnswer[]>('GET', '/answers'),
+  updateAnswer: (id: number, answer: string) => request<SavedAnswer[]>('PUT', `/answers/${id}`, { answer }),
+  deleteAnswer: (id: number) => request<SavedAnswer[]>('DELETE', `/answers/${id}`),
+  browser: () => request<BrowserView>('GET', '/browser'),
+  openTab: (url: string) => request<{ targetId: string }>('POST', '/browser/tabs', { url }),
 
   sources: () => request<SourcesView>('GET', '/sources'),
   saveSearchPlan: (plan: SearchPlan) => request<SearchPlan>('PUT', '/sources/plan', plan),

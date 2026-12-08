@@ -24,17 +24,25 @@ pub enum StepKind {
     Score,
     CoverLetter,
     Cv,
+    /// Fill in (and submit) the application form in the browser.
+    Apply,
 }
 
 impl StepKind {
     /// The steps of a pipeline run, in order.
-    pub const PIPELINE: [StepKind; 3] = [StepKind::Score, StepKind::CoverLetter, StepKind::Cv];
+    pub const PIPELINE: [StepKind; 4] = [
+        StepKind::Score,
+        StepKind::CoverLetter,
+        StepKind::Cv,
+        StepKind::Apply,
+    ];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Score => "score",
             Self::CoverLetter => "cover_letter",
             Self::Cv => "cv",
+            Self::Apply => "apply",
         }
     }
 
@@ -47,6 +55,7 @@ impl StepKind {
         match self {
             Self::Score => &[],
             Self::CoverLetter | Self::Cv => &[StepKind::Score],
+            Self::Apply => &[StepKind::CoverLetter, StepKind::Cv],
         }
     }
 
@@ -56,7 +65,13 @@ impl StepKind {
             Self::Score => "score-job",
             Self::CoverLetter => "write-cover-letter",
             Self::Cv => "tailor-cv",
+            Self::Apply => "fill-application-form",
         }
+    }
+
+    /// Steps that need the browser.
+    pub fn uses_browser(self) -> bool {
+        self == Self::Apply
     }
 }
 
@@ -209,6 +224,8 @@ pub struct JobDetail {
     pub runs: Vec<RunView>,
     /// Newest first.
     pub documents: Vec<DocumentInfo>,
+    /// Attempts to apply through the browser, newest first.
+    pub applications: Vec<crate::apply::ApplicationInfo>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
@@ -468,7 +485,9 @@ pub async fn job_detail(db: &SqlitePool, job_id: i64) -> anyhow::Result<Option<J
     .bind(job_id)
     .fetch_all(db)
     .await?;
+    let applications = crate::apply::applications_of(db, job_id).await?;
     Ok(Some(JobDetail {
+        applications,
         pros: list("pros"),
         cons: list("cons"),
         job,

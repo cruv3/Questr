@@ -1,5 +1,7 @@
 import type { DocumentKind } from '../api/generated/DocumentKind';
 import type { JobSummary } from '../api/generated/JobSummary';
+import type { Outcome } from '../api/generated/Outcome';
+import type { RequestKind } from '../api/generated/RequestKind';
 import type { RunStatus } from '../api/generated/RunStatus';
 import type { StepKind } from '../api/generated/StepKind';
 
@@ -7,11 +9,26 @@ export const STEP_LABEL: Record<StepKind, string> = {
   score: 'Score',
   cover_letter: 'Cover letter',
   cv: 'CV',
+  apply: 'Apply',
 };
 
 export const DOCUMENT_LABEL: Record<DocumentKind, string> = {
   cover_letter: 'Cover letter',
   cv: 'CV',
+};
+
+export const OUTCOME_LABEL: Record<Outcome, string> = {
+  submitted: 'Submitted',
+  maybe_submitted: 'Probably submitted',
+  filled: 'Filled in, not submitted',
+  not_possible: 'Not possible',
+};
+
+export const REQUEST_LABEL: Record<RequestKind, string> = {
+  login: 'Log in',
+  captcha: 'Solve a captcha',
+  question: 'Question',
+  check: 'Check the form',
 };
 
 export const RUN_LABEL: Record<RunStatus, string> = {

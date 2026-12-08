@@ -22,7 +22,82 @@ export function ProfilePage() {
       />
       {profile.isError && <p className="error">{profile.error.message}</p>}
       {profile.data && <ProfileForm initial={profile.data} />}
+      <SavedAnswers />
     </>
+  );
+}
+
+/** Answers to form questions the agent asked while applying. */
+function SavedAnswers() {
+  const queryClient = useQueryClient();
+  const answers = useQuery({ queryKey: ['answers'], queryFn: api.answers });
+  const [editing, setEditing] = useState<{ id: number; text: string } | null>(null);
+  const done = (list: Awaited<ReturnType<typeof api.answers>>) => {
+    queryClient.setQueryData(['answers'], list);
+    setEditing(null);
+  };
+  const update = useMutation({
+    mutationFn: ({ id, text }: { id: number; text: string }) => api.updateAnswer(id, text),
+    onSuccess: done,
+  });
+  const remove = useMutation({ mutationFn: api.deleteAnswer, onSuccess: done });
+  const list = answers.data ?? [];
+
+  return (
+    <section className="card">
+      <h2>Saved answers</h2>
+      <p className="muted">
+        Answers to application form questions that are not in your profile, such as notice period or salary. The
+        agent asked them once and uses them for later forms.
+      </p>
+      {list.length === 0 ? (
+        <p className="muted small">None yet.</p>
+      ) : (
+        <div className="saved-answers">
+          {list.map((a) => (
+            <div key={a.id} className="saved-answer">
+              <div className="muted small">{a.question}</div>
+              {editing?.id === a.id ? (
+                <form
+                  className="request-actions"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    update.mutate(editing);
+                  }}
+                >
+                  <input
+                    autoFocus
+                    value={editing.text}
+                    onChange={(e) => setEditing({ id: a.id, text: e.target.value })}
+                  />
+                  <button className="primary" type="submit" disabled={update.isPending || !editing.text.trim()}>
+                    Save
+                  </button>
+                  <button type="button" className="quiet" onClick={() => setEditing(null)}>
+                    Cancel
+                  </button>
+                </form>
+              ) : (
+                <div className="saved-answer-row">
+                  <span>{a.answer}</span>
+                  <button className="quiet small-button" onClick={() => setEditing({ id: a.id, text: a.answer })}>
+                    Edit
+                  </button>
+                  <button
+                    className="quiet danger small-button"
+                    disabled={remove.isPending}
+                    onClick={() => window.confirm('Delete this answer?') && remove.mutate(a.id)}
+                  >
+                    Delete
+                  </button>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+      {(update.error || remove.error) && <p className="error">{(update.error ?? remove.error)?.message}</p>}
+    </section>
   );
 }
 

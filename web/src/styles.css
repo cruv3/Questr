@@ -801,3 +801,53 @@ button.learn { width: 100%; display: inline-flex; justify-content: center; align
 .closed-ideas { display: flex; flex-direction: column; gap: 8px; }
 .closed-idea { cursor: default; }
 .idea-toggle .pill { flex: none; width: 130px; text-align: center; justify-content: center; }
+
+/* ---- Live browser ---- */
+.live-browser {
+  display: flex; flex-direction: column;
+  border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--surface); overflow: hidden;
+}
+.live-tabs { display: flex; gap: 2px; padding: 6px 6px 0; background: var(--surface-2); overflow-x: auto; align-items: center; }
+.live-tab {
+  display: flex; align-items: center; gap: 4px; max-width: 220px; padding: 5px 4px 5px 10px;
+  background: var(--surface); border-radius: 6px 6px 0 0; cursor: pointer; white-space: nowrap; color: var(--muted);
+}
+.live-tab.active { background: var(--bg); color: var(--text); }
+.live-tab span { overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
+.live-tab button { padding: 2px; }
+.live-bar { display: flex; gap: 6px; padding: 6px; align-items: center; background: var(--bg); border-bottom: 1px solid var(--border); }
+.live-bar input { padding: 5px 10px; }
+.live-status { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.live-status.open { color: var(--ok); }
+.live-error { margin: 6px 10px 0; }
+.live-stage { position: relative; display: flex; justify-content: center; padding: 8px; background: #0f1013; min-height: 420px; }
+.live-stage canvas { max-width: 100%; height: auto; background: #fff; outline: none; }
+.live-stage canvas:focus { box-shadow: 0 0 0 2px var(--accent); }
+.live-empty { position: absolute; top: 40%; }
+
+/* ---- Requests from agents ---- */
+.request-list { display: flex; flex-direction: column; gap: 10px; margin-bottom: 16px; }
+.request-card {
+  padding: 14px 16px; background: var(--surface); border: 1px solid var(--border);
+  border-left: 3px solid var(--warn); border-radius: var(--radius);
+}
+.request-card.question { border-left-color: var(--accent); }
+.request-head { display: flex; align-items: center; gap: 8px; }
+.request-until { margin-left: auto; }
+.request-actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; align-items: center; }
+.request-actions input { flex: 1; min-width: 200px; width: auto; }
+
+/* ---- Application outcomes on a job ---- */
+.applications { margin: 14px 0; }
+.applications h3 { margin-bottom: 6px; }
+.application { padding: 8px 10px; margin-bottom: 6px; border-radius: 8px; background: var(--surface-2); border-left: 3px solid var(--border); }
+.application.submitted { border-left-color: var(--ok); }
+.application.maybe_submitted, .application.filled { border-left-color: var(--warn); }
+.application.not_possible { border-left-color: var(--error); }
+.application p { margin: 2px 0; }
+.saved-answers { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+.saved-answer { padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+.saved-answer:last-child { border-bottom: 0; padding-bottom: 0; }
+.saved-answer-row { display: flex; gap: 8px; align-items: center; }
+.saved-answer-row span { flex: 1; }

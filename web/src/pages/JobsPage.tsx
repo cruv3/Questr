@@ -1,8 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Briefcase, ExternalLink, FileText, MessageSquare, Plus, RotateCcw, Trash2, X } from 'lucide-react';
+import { Briefcase, ExternalLink, FileText, Globe, MessageSquare, Plus, RotateCcw, Send, SquarePen, Trash2, X } from 'lucide-react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { api, pdfUrl } from '../api/client';
+import type { ApplyMode } from '../api/generated/ApplyMode';
 import type { DocumentInfo } from '../api/generated/DocumentInfo';
 import type { DocumentKind } from '../api/generated/DocumentKind';
 import type { JobDetail } from '../api/generated/JobDetail';
@@ -11,7 +12,7 @@ import { JobMarks } from '../components/JobMarks';
 import { EmptyState, PageHeader } from '../components/Page';
 import { RunStatusPill, ScoreBadge, StepChips } from '../components/Pipeline';
 import { timeAgo } from '../lib/format';
-import { DOCUMENT_LABEL, jobTitle, shortUrl } from '../lib/labels';
+import { DOCUMENT_LABEL, OUTCOME_LABEL, jobTitle, shortUrl } from '../lib/labels';
 
 type Tab = 'matches' | 'below' | 'unscored' | 'applied' | 'dismissed';
 type Sort = 'score' | 'newest';
@@ -224,6 +225,10 @@ function JobPanel({ jobId, onClose }: { jobId: number; onClose: () => void }) {
     mutationFn: () => api.prepareJob(jobId),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['job', jobId] }),
   });
+  const apply = useMutation({
+    mutationFn: (mode: ApplyMode) => api.applyJob(jobId, mode),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['job', jobId] }),
+  });
   const remove = useMutation({
     mutationFn: () => api.deleteJob(jobId),
     onSuccess: () => {
@@ -234,6 +239,16 @@ function JobPanel({ jobId, onClose }: { jobId: number; onClose: () => void }) {
 
   const d = detail.data;
   const active = d?.runs.some((r) => r.status === 'running' || r.status === 'queued');
+  const applying = d?.runs.some(
+    (r) => (r.status === 'running' || r.status === 'queued') && r.steps.some((s) => s.kind === 'apply'),
+  );
+  const startApply = (mode: ApplyMode) => {
+    const text =
+      mode === 'submit'
+        ? 'Questr fills in the application form with your profile, the newest cover letter and CV, and submits it. Go ahead?'
+        : 'Questr fills in the application form but does not submit it. You check and submit it in the browser. Go ahead?';
+    if (window.confirm(text)) apply.mutate(mode);
+  };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
@@ -277,6 +292,31 @@ function JobPanel({ jobId, onClose }: { jobId: number; onClose: () => void }) {
               )}
               <JobMarks job={d.job} />
             </div>
+            {d.job.score != null && d.job.status !== 'applied' && (
+              <div className="panel-actions">
+                <button
+                  className={d.documents.length > 0 ? 'primary' : ''}
+                  onClick={() => startApply('submit')}
+                  disabled={active || apply.isPending}
+                  title="Fill in the application form and submit it. Writes cover letter and CV first if needed."
+                >
+                  <Send size={14} /> Apply with Questr
+                </button>
+                <button
+                  onClick={() => startApply('fill_only')}
+                  disabled={active || apply.isPending}
+                  title="Fill in the form; you check and submit it in the browser"
+                >
+                  <SquarePen size={14} /> Fill in only
+                </button>
+                {applying && (
+                  <Link className="button quiet" to="/browser">
+                    <Globe size={14} /> Watch in the browser
+                  </Link>
+                )}
+                {apply.error && <p className="error">{apply.error.message}</p>}
+              </div>
+            )}
             <div className="panel-actions">
               <button className="quiet" onClick={() => rerun.mutate()} disabled={active || rerun.isPending}>
                 <RotateCcw size={14} /> Score again
@@ -298,6 +338,23 @@ function JobPanel({ jobId, onClose }: { jobId: number; onClose: () => void }) {
                 <p className="error">{(rerun.error ?? remove.error ?? prepare.error)?.message}</p>
               )}
             </div>
+            {d.applications.length > 0 && (
+              <section className="applications">
+                <h3>Applications</h3>
+                {d.applications.map((a) => (
+                  <div key={a.id} className={`application ${a.outcome}`}>
+                    <strong>{OUTCOME_LABEL[a.outcome]}</strong>{' '}
+                    <span className="muted small">{timeAgo(a.createdAt)}</span>
+                    <p className="small">{a.details}</p>
+                    {a.url && (
+                      <a href={a.url} target="_blank" rel="noreferrer" className="small">
+                        {shortUrl(a.url)} <ExternalLink size={11} />
+                      </a>
+                    )}
+                  </div>
+                ))}
+              </section>
+            )}
             <ScoreSection detail={d} />
             <Documents documents={d.documents} />
             <Runs detail={d} />
