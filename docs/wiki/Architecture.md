@@ -54,8 +54,7 @@ There is no virtual display (no Xvfb, no VNC). Instead:
     user's clicks and key presses.
   - `Page.javascriptDialogOpening` and `Page.fileChooserOpened` cover
     dialogs that the screencast does not show.
-- The web app shows a tab bar and renders the frames on a canvas. Access
-  needs the web UI login.
+- The web app shows a tab bar and renders the frames on a canvas.
 - The agent's Chrome MCP connects to this same instance (Playwright MCP
   `--cdp-endpoint` or Chrome DevTools MCP `--browser-url`). It does not
   start its own browser. Because the profile is shared, a login the user
@@ -255,23 +254,29 @@ then has to parse. Example tools:
 Every change made through these tools is logged with its old value, so the
 user can see and undo it.
 
+### Web UI access: no login
+
+The web UI has no password and no setup code. Questr is a single-user tool,
+and access is limited by the network instead: `compose.yaml` publishes the
+port on `127.0.0.1` only. Users who want to reach it from other devices put
+it behind a private network such as a VPN. Because the UI controls a browser
+with the user's logged-in sessions, it must never be exposed to the internet.
+
 ### Setup wizard
 
 On first start the web UI runs a setup wizard. Each step can be done again
 later from the settings.
 
-1. **Web UI login:** set a password. The UI controls a logged-in browser, so
-   it is never open without a login.
-2. **Codex login:** device code flow, with the code shown in the UI.
-3. **Gmail:** check that the Codex Gmail plugin works.
-4. **Profile:** upload a CV. An agent reads it and fills in the profile
+1. **Codex login:** device code flow, with the code shown in the UI.
+2. **Gmail:** check that the Codex Gmail plugin works.
+3. **Profile:** upload a CV. An agent reads it and fills in the profile
    (experience, skills, languages, contact data). The user checks and fixes
    it.
-5. **Job preferences:** roles, places, remote or on-site, salary, and
+4. **Job preferences:** roles, places, remote or on-site, salary, and
    exclusions.
-6. **Job sites:** pick the sites to search, and log in to them through the
+5. **Job sites:** pick the sites to search, and log in to them through the
    live browser view.
-7. **Approval mode:** what needs the user's OK before it happens. The default
+6. **Approval mode:** what needs the user's OK before it happens. The default
    is that nothing is submitted or sent without approval.
 8. **Resources:** show the detected memory and the recommended worker
    settings, and let the user change them.
@@ -321,7 +326,6 @@ Safety rules that always apply:
 
 - No second application to the same job. The agent checks before it submits
   and clicks submit only once.
-- A daily limit on submitted applications (setting).
 - The agent never invents facts. When the profile lacks an answer, it asks.
 
 ### Missing facts

@@ -130,17 +130,6 @@ function SettingsForm({ view }: { view: SettingsView }) {
         <h2>Limits</h2>
         <div className="field-grid">
           <label>
-            Applications per day
-            <input
-              type="number"
-              min={0}
-              max={200}
-              value={draft.dailyApplicationLimit}
-              onChange={(e) => set({ dailyApplicationLimit: Number(e.target.value) })}
-            />
-            <small className="muted">The most applications Questr submits in one day.</small>
-          </label>
-          <label>
             Waiting tab, minutes
             <input
               type="number"

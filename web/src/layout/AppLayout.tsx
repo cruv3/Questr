@@ -1,9 +1,8 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import {
   Activity,
   Bell,
   Briefcase,
-  LogOut,
   MessageSquare,
   Radar,
   Settings,
@@ -55,15 +54,7 @@ function navClass(isActive: boolean, attention?: boolean) {
 }
 
 function StatusCard() {
-  const queryClient = useQueryClient();
   const status = useQuery({ queryKey: ['status'], queryFn: api.status, refetchInterval: 5000 });
-  const logout = useMutation({
-    mutationFn: api.logout,
-    onSuccess: (auth) => {
-      queryClient.clear();
-      queryClient.setQueryData(['auth'], auth);
-    },
-  });
 
   const s = status.data;
   const used = s?.memoryUsedBytes ?? null;
@@ -82,9 +73,6 @@ function StatusCard() {
       <div className="meter">
         <div style={{ width: `${percent}%` }} />
       </div>
-      <button className="quiet logout" onClick={() => logout.mutate()}>
-        <LogOut size={14} /> Log out
-      </button>
     </div>
   );
 }

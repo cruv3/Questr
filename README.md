@@ -19,20 +19,19 @@ sends anything.
 
 ## Quick start
 
-Questr is not useful yet: Phase 1 has the login, the layout and the
-settings. To try it from a clone of this repository:
+Questr is not useful yet: Phase 1 has the layout and the settings. To try it from a clone of this repository:
 
 ```bash
 docker compose up -d --build
-docker logs questr        # shows the one-time setup code
 ```
 
-Open http://localhost:8080, enter the setup code and choose a password.
+Open http://localhost:8080.
 If port 8080 is taken, start with `QUESTR_HOST_PORT=8096 docker compose up -d`.
 
-The web UI controls a browser with your logged-in sessions. Keep it on
-`localhost` or a private network (for example a VPN) and use a strong
-password.
+The web UI has no login, and it controls a browser with your logged-in
+sessions. Anyone who can reach the port can use it. Keep it on `localhost`
+(the default in `compose.yaml`) or a private network such as a VPN, and
+never expose it to the internet.
 
 ## Development
 

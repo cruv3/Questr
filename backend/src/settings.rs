@@ -74,8 +74,6 @@ pub struct Settings {
     /// A tab waiting for the user may be closed after this many minutes, but
     /// only when another step needs its browser slot.
     pub waiting_tab_minutes: u32,
-    /// Most applications submitted per day.
-    pub daily_application_limit: u32,
     pub approvals: Approvals,
 }
 
@@ -84,7 +82,6 @@ impl Default for Settings {
         Self {
             resources: ResourceOverrides::default(),
             waiting_tab_minutes: 30,
-            daily_application_limit: 10,
             approvals: Approvals::default(),
         }
     }
@@ -164,7 +161,6 @@ fn validate(s: &Settings) -> ApiResult<()> {
     range("Parallel steps", s.resources.parallel_steps, 1, 4)?;
     range("Browser slots", s.resources.browser_slots, 1, 8)?;
     range("Waiting tab minutes", Some(s.waiting_tab_minutes), 5, 24 * 60)?;
-    range("Daily application limit", Some(s.daily_application_limit), 0, 200)?;
     Ok(())
 }
 
@@ -227,9 +223,9 @@ mod tests {
 
     #[test]
     fn missing_fields_use_defaults() {
-        let s: Settings = serde_json::from_str(r#"{ "dailyApplicationLimit": 3 }"#).unwrap();
-        assert_eq!(s.daily_application_limit, 3);
-        assert_eq!(s.waiting_tab_minutes, 30);
+        let s: Settings = serde_json::from_str(r#"{ "waitingTabMinutes": 45 }"#).unwrap();
+        assert_eq!(s.waiting_tab_minutes, 45);
+        assert_eq!(s.resources, ResourceOverrides::default());
         assert_eq!(s.approvals.submit_applications, ApprovalMode::Ask);
     }
 }

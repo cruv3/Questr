@@ -7,8 +7,4 @@ export type Settings = { resources: ResourceOverrides,
  * A tab waiting for the user may be closed after this many minutes, but
  * only when another step needs its browser slot.
  */
-waitingTabMinutes: number, 
-/**
- * Most applications submitted per day.
- */
-dailyApplicationLimit: number, approvals: Approvals, };
+waitingTabMinutes: number, approvals: Approvals, };
