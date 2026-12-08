@@ -179,6 +179,8 @@ pub struct JobSummary {
     pub score_summary: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
+    /// When the user marked the job applied or dismissed.
+    pub applied_at: Option<i64>,
     pub last_run_status: Option<RunStatus>,
 }
 
@@ -290,6 +292,8 @@ pub struct Activity {
     pub queued: Vec<RunCard>,
     /// Finished runs of the last day, newest first.
     pub recent: Vec<RunCard>,
+    /// The user stopped everything; nothing new starts until they resume.
+    pub paused: bool,
 }
 
 // ---------------------------------------------------------------- rows
@@ -306,6 +310,7 @@ struct JobRow {
     score_summary: Option<String>,
     created_at: i64,
     updated_at: i64,
+    applied_at: Option<i64>,
     last_run_status: Option<String>,
 }
 
@@ -322,13 +327,14 @@ impl From<JobRow> for JobSummary {
             score_summary: r.score_summary,
             created_at: r.created_at,
             updated_at: r.updated_at,
+            applied_at: r.applied_at,
             last_run_status: r.last_run_status.as_deref().map(RunStatus::parse),
         }
     }
 }
 
 const JOB_SELECT: &str = "SELECT j.id, j.url, j.title, j.company, j.location, j.status, j.score,
-        j.score_summary, j.created_at, j.updated_at,
+        j.score_summary, j.created_at, j.updated_at, j.applied_at,
         (SELECT status FROM runs WHERE job_id = j.id ORDER BY id DESC LIMIT 1) AS last_run_status
     FROM jobs j";
 
@@ -481,9 +487,10 @@ pub async fn job_detail(db: &SqlitePool, job_id: i64) -> anyhow::Result<Option<J
     }))
 }
 
-/// Adds a queued run with all pipeline steps.
+/// Adds a queued run that reads and scores a job. Cover letter and CV are
+/// written only when the user wants to apply: see [`prepare`].
 pub async fn create_run(db: &SqlitePool, job_id: i64) -> anyhow::Result<i64> {
-    create_run_with(db, job_id, &StepKind::PIPELINE, None).await
+    create_run_with(db, job_id, &[StepKind::Score], None).await
 }
 
 /// Adds a queued run with some steps and an optional note from the user
@@ -688,11 +695,116 @@ pub async fn activity(State(app): State<AppState>) -> ApiResult<Json<Activity>> 
         recent: activity_cards(
             db,
             "SELECT * FROM runs WHERE status IN ('done', 'failed', 'cancelled') AND finished_at > ?
-             ORDER BY finished_at DESC LIMIT 20",
+             ORDER BY finished_at DESC LIMIT 50",
             Some(now() - 24 * 3600),
         )
         .await?,
+        paused: crate::settings::paused(db).await?,
     }))
+}
+
+/// Stops every run and agent task and pauses Questr: no scan, run or task
+/// starts until the user resumes.
+pub async fn stop_all(State(app): State<AppState>) -> ApiResult<Json<serde_json::Value>> {
+    crate::settings::set_paused(&app.db, true).await?;
+    app.pipeline.stop_all().await?;
+    app.scanner.stop_all().await?;
+    app.events.send(crate::events::Event::SourcesChanged);
+    app.events.job_changed(0);
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+pub async fn resume(State(app): State<AppState>) -> ApiResult<Json<serde_json::Value>> {
+    crate::settings::set_paused(&app.db, false).await?;
+    app.pipeline.wake();
+    app.scanner.wake();
+    app.events.send(crate::events::Event::SourcesChanged);
+    app.events.job_changed(0);
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+#[derive(Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum JobMark {
+    /// The user applied, through Questr or by hand.
+    Applied,
+    /// Not interesting: out of the lists, and its queued work is stopped.
+    Dismissed,
+    /// Back to the open jobs.
+    Open,
+}
+
+#[derive(Deserialize, TS)]
+#[ts(export)]
+pub struct MarkJobRequest {
+    pub mark: JobMark,
+}
+
+/// Marks a job applied or dismissed, or opens it again. Marking stops the
+/// job's pipeline: there is nothing left to do for it.
+pub async fn mark(
+    State(app): State<AppState>,
+    Path(job_id): Path<i64>,
+    Json(req): Json<MarkJobRequest>,
+) -> ApiResult<Json<JobSummary>> {
+    if job_summary(&app.db, job_id).await?.is_none() {
+        return Err(ApiError::not_found("No such job."));
+    }
+    let sql = match req.mark {
+        JobMark::Applied => "UPDATE jobs SET status = 'applied', applied_at = ?1, updated_at = ?1 WHERE id = ?2",
+        JobMark::Dismissed => "UPDATE jobs SET status = 'dismissed', applied_at = ?1, updated_at = ?1 WHERE id = ?2",
+        JobMark::Open => {
+            "UPDATE jobs SET status = CASE WHEN score IS NULL THEN 'found' ELSE 'scored' END,
+                 applied_at = NULL, updated_at = ?1 WHERE id = ?2"
+        }
+    };
+    sqlx::query(sql).bind(now()).bind(job_id).execute(&app.db).await?;
+    if req.mark != JobMark::Open {
+        let runs: Vec<i64> =
+            sqlx::query_scalar("SELECT id FROM runs WHERE job_id = ? AND status IN ('queued', 'running')")
+                .bind(job_id)
+                .fetch_all(&app.db)
+                .await?;
+        for run_id in runs {
+            app.pipeline.stop(run_id).await?;
+        }
+    }
+    app.events.job_changed(job_id);
+    job_summary(&app.db, job_id)
+        .await?
+        .map(Json)
+        .ok_or_else(|| ApiError::not_found("No such job."))
+}
+
+/// Writes cover letter and CV for a scored job: the first step towards
+/// applying.
+pub async fn prepare(State(app): State<AppState>, Path(job_id): Path<i64>) -> ApiResult<Json<RunView>> {
+    let read: Option<bool> = sqlx::query_scalar("SELECT description IS NOT NULL FROM jobs WHERE id = ?")
+        .bind(job_id)
+        .fetch_optional(&app.db)
+        .await?;
+    match read {
+        None => return Err(ApiError::not_found("No such job.")),
+        Some(false) => return Err(ApiError::bad_request("Score this job first.")),
+        Some(true) => {}
+    }
+    let active: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM runs WHERE job_id = ? AND status IN ('queued', 'running'))",
+    )
+    .bind(job_id)
+    .fetch_one(&app.db)
+    .await?;
+    if active {
+        return Err(ApiError::bad_request("This job already has a pipeline running."));
+    }
+    let run_id = create_run_with(&app.db, job_id, &[StepKind::CoverLetter, StepKind::Cv], None).await?;
+    app.events.job_changed(job_id);
+    app.pipeline.wake();
+    run(&app.db, run_id)
+        .await?
+        .map(Json)
+        .ok_or_else(|| ApiError::not_found("No such run."))
 }
 
 pub async fn get_run(State(app): State<AppState>, Path(run_id): Path<i64>) -> ApiResult<Json<RunCard>> {

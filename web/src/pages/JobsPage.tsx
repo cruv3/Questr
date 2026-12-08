@@ -1,94 +1,176 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Briefcase, ExternalLink, MessageSquare, Plus, RotateCcw, Trash2, X } from 'lucide-react';
+import { Briefcase, ExternalLink, FileText, MessageSquare, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { api, pdfUrl } from '../api/client';
 import type { DocumentInfo } from '../api/generated/DocumentInfo';
 import type { DocumentKind } from '../api/generated/DocumentKind';
 import type { JobDetail } from '../api/generated/JobDetail';
+import type { JobSummary } from '../api/generated/JobSummary';
+import { JobMarks } from '../components/JobMarks';
 import { EmptyState, PageHeader } from '../components/Page';
 import { RunStatusPill, ScoreBadge, StepChips } from '../components/Pipeline';
 import { timeAgo } from '../lib/format';
 import { DOCUMENT_LABEL, jobTitle, shortUrl } from '../lib/labels';
 
+type Tab = 'matches' | 'below' | 'unscored' | 'applied' | 'dismissed';
+type Sort = 'score' | 'newest';
+
+const TABS: { key: Tab; label: (min: number) => string }[] = [
+  { key: 'matches', label: (min) => `Matches (${min}+)` },
+  { key: 'below', label: (min) => `Below ${min}` },
+  { key: 'unscored', label: () => 'Not scored yet' },
+  { key: 'applied', label: () => 'Applied' },
+  { key: 'dismissed', label: () => 'Dismissed' },
+];
+
+function tabOf(job: JobSummary, min: number): Tab {
+  switch (job.status) {
+    case 'applied':
+      return 'applied';
+    case 'dismissed':
+    case 'skipped':
+      return 'dismissed';
+    case 'scored':
+      return job.score != null && job.score >= min ? 'matches' : 'below';
+    default:
+      return 'unscored';
+  }
+}
+
 export function JobsPage() {
   const jobs = useQuery({ queryKey: ['jobs'], queryFn: api.jobs });
+  const settings = useQuery({ queryKey: ['settings'], queryFn: api.settings });
+  const min = settings.data?.settings.search.minScore ?? 70;
   const [params, setParams] = useSearchParams();
   const selected = params.get('job') ? Number(params.get('job')) : null;
-  const select = (id: number | null) => setParams(id === null ? {} : { job: String(id) });
-  const [showSkipped, setShowSkipped] = useState(false);
-  // Found by the search and not sorted yet, or sorted out: hidden by default.
-  const waiting = jobs.data?.filter((j) => j.status === 'new' || j.status === 'triaging').length ?? 0;
-  const skipped = jobs.data?.filter((j) => j.status === 'skipped').length ?? 0;
-  const shown = jobs.data?.filter(
-    (j) => !(j.status === 'new' || j.status === 'triaging') && (showSkipped || j.status !== 'skipped'),
-  );
+  const tab = (params.get('tab') as Tab | null) ?? 'matches';
+  const setParam = (key: string, value: string | null) => {
+    const next = new URLSearchParams(params);
+    if (value === null) next.delete(key);
+    else next.set(key, value);
+    setParams(next);
+  };
+  const select = (id: number | null) => setParam('job', id === null ? null : String(id));
+  const [query, setQuery] = useState('');
+  const [sort, setSort] = useState<Sort>('score');
+
+  const counts = new Map<Tab, number>();
+  for (const job of jobs.data ?? []) {
+    const t = tabOf(job, min);
+    counts.set(t, (counts.get(t) ?? 0) + 1);
+  }
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const shown = (jobs.data ?? [])
+    .filter((j) => tabOf(j, min) === tab)
+    .filter((j) => {
+      const text = [j.title, j.company, j.location, j.url].join(' ').toLowerCase();
+      return words.every((w) => text.includes(w));
+    })
+    .sort((a, b) => {
+      if (tab === 'applied' || tab === 'dismissed') return (b.appliedAt ?? b.updatedAt) - (a.appliedAt ?? a.updatedAt);
+      if (sort === 'score' && (a.score ?? -1) !== (b.score ?? -1)) return (b.score ?? -1) - (a.score ?? -1);
+      return b.createdAt - a.createdAt;
+    });
 
   return (
-    <div className={selected !== null ? 'with-panel' : undefined}>
-      <div className="panel-main">
+    <>
+      <div>
         <PageHeader title="Jobs" description="Every job, scored against your profile." />
         <AddJob onAdded={select} />
         {jobs.isError && <p className="error">{jobs.error.message}</p>}
         {jobs.data?.length === 0 && (
           <EmptyState icon={Briefcase} title="No jobs yet">
             Paste the link of a job posting above, or set up the job search on the <Link to="/sources">Sources</Link>{' '}
-            page. Questr reads each job, scores it against your profile, and writes a cover letter and a CV for the
-            good ones.
+            page. Questr reads each job and scores it against your profile. When you want to apply, it writes the cover
+            letter and CV.
           </EmptyState>
         )}
-        {(waiting > 0 || skipped > 0) && (
-          <p className="muted small list-note">
-            {waiting > 0 && <>{waiting} found by the search wait to be sorted. </>}
-            {skipped > 0 && (
-              <button className="link" onClick={() => setShowSkipped(!showSkipped)}>
-                {showSkipped ? 'Hide' : 'Show'} {skipped} sorted out
-              </button>
-            )}
-          </p>
-        )}
-        {shown && shown.length > 0 && (
-          <table className="table">
-            <thead>
-              <tr>
-                <th>Position</th>
-                <th>Score</th>
-                <th>Pipeline</th>
-                <th>Added</th>
-              </tr>
-            </thead>
-            <tbody>
-              {shown.map((job) => (
-                <tr
-                  key={job.id}
-                  className={[job.id === selected ? 'selected' : '', job.status === 'skipped' ? 'dim' : ''].join(' ')}
-                  onClick={() => select(job.id)}
+        {jobs.data && jobs.data.length > 0 && (
+          <>
+            <div className="job-tabs">
+              {TABS.map((t) => (
+                <button
+                  key={t.key}
+                  className={t.key === tab ? 'selected' : ''}
+                  onClick={() => setParam('tab', t.key === 'matches' ? null : t.key)}
                 >
-                  <td>
-                    <div className="cell-title">{jobTitle(job)}</div>
-                    <div className="muted small clamp-2">
-                      {[job.location, job.scoreSummary].filter(Boolean).join(' · ') || shortUrl(job.url)}
-                    </div>
-                  </td>
-                  <td>
-                    <ScoreBadge job={job} />
-                  </td>
-                  <td>
-                    {job.lastRunStatus ? (
-                      <RunStatusPill status={job.lastRunStatus} />
-                    ) : (
-                      job.status === 'skipped' && <span className="pill">Sorted out</span>
-                    )}
-                  </td>
-                  <td className="muted small nowrap">{timeAgo(job.createdAt)}</td>
-                </tr>
+                  {t.label(min)} <span className="count">{counts.get(t.key) ?? 0}</span>
+                </button>
               ))}
-            </tbody>
-          </table>
+            </div>
+            <div className="job-filters">
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Filter by title, company or place…"
+              />
+              {tab !== 'applied' && tab !== 'dismissed' && (
+                <select value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
+                  <option value="score">Best score first</option>
+                  <option value="newest">Newest first</option>
+                </select>
+              )}
+            </div>
+            {shown.length === 0 ? (
+              <p className="muted">{words.length > 0 ? 'No job matches the filter.' : 'Nothing here.'}</p>
+            ) : (
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Position</th>
+                    <th>Score</th>
+                    <th>Status</th>
+                    <th>{tab === 'applied' ? 'Applied' : tab === 'dismissed' ? 'When' : 'Added'}</th>
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {shown.map((job) => (
+                    <tr
+                      key={job.id}
+                      className={[job.id === selected ? 'selected' : '', tab === 'dismissed' ? 'dim' : ''].join(' ')}
+                      onClick={() => select(job.id)}
+                    >
+                      <td>
+                        <div className="cell-title">{jobTitle(job)}</div>
+                        <div className="muted small clamp-2">
+                          {[job.location, job.scoreSummary].filter(Boolean).join(' · ') || shortUrl(job.url)}
+                        </div>
+                      </td>
+                      <td>
+                        <ScoreBadge job={job} />
+                      </td>
+                      <td>
+                        {job.status === 'skipped' ? (
+                          <span className="pill">Sorted out</span>
+                        ) : job.status === 'dismissed' ? (
+                          <span className="pill">Dismissed</span>
+                        ) : job.status === 'applied' ? (
+                          <span className="pill run-done">Applied</span>
+                        ) : (
+                          job.lastRunStatus && <RunStatusPill status={job.lastRunStatus} />
+                        )}
+                      </td>
+                      <td className="muted small nowrap">
+                        {timeAgo(
+                          tab === 'applied' || tab === 'dismissed' ? (job.appliedAt ?? job.updatedAt) : job.createdAt,
+                        )}
+                      </td>
+                      <td className="row-actions">
+                        <JobMarks job={job} compact />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </>
         )}
       </div>
       {selected !== null && <JobPanel jobId={selected} onClose={() => select(null)} />}
-    </div>
+    </>
   );
 }
 
@@ -130,9 +212,16 @@ function AddJob({ onAdded }: { onAdded: (jobId: number) => void }) {
 function JobPanel({ jobId, onClose }: { jobId: number; onClose: () => void }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const detail = useQuery({ queryKey: ['job', jobId], queryFn: () => api.job(jobId) });
+  const detail = useQuery({
+    queryKey: ['job', jobId],
+    queryFn: () => api.job(jobId),
+  });
   const rerun = useMutation({
     mutationFn: () => api.rerunJob(jobId),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['job', jobId] }),
+  });
+  const prepare = useMutation({
+    mutationFn: () => api.prepareJob(jobId),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['job', jobId] }),
   });
   const remove = useMutation({
@@ -146,61 +235,88 @@ function JobPanel({ jobId, onClose }: { jobId: number; onClose: () => void }) {
   const d = detail.data;
   const active = d?.runs.some((r) => r.status === 'running' || r.status === 'queued');
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
   return (
-    <aside className="side-panel">
-      <div className="panel-head">
-        <div>
-          <h2>{d ? jobTitle(d.job) : 'Loading…'}</h2>
-          {d && (
-            <p className="muted small">
-              {d.job.location && `${d.job.location} · `}
-              <a href={d.job.url} target="_blank" rel="noreferrer" className="muted">
-                {shortUrl(d.job.url)} <ExternalLink size={11} />
-              </a>
-            </p>
-          )}
-        </div>
-        <button className="quiet icon" onClick={onClose} title="Close">
-          <X size={16} />
-        </button>
-      </div>
-      {detail.isError && <p className="error">{detail.error.message}</p>}
-      {d && (
-        <>
-          <div className="panel-actions">
-            <button onClick={() => rerun.mutate()} disabled={active || rerun.isPending}>
-              <RotateCcw size={14} /> Run again
-            </button>
-            <button onClick={() => navigate(`/assistant?job=${jobId}`)} title="Talk about this job with the Assistant">
-              <MessageSquare size={14} /> Ask the Assistant
-            </button>
-            <button
-              className="quiet danger"
-              disabled={active || remove.isPending}
-              onClick={() => window.confirm('Delete this job with its documents and history?') && remove.mutate()}
-            >
-              <Trash2 size={14} /> Delete
-            </button>
-            {(rerun.error || remove.error) && <p className="error">{(rerun.error ?? remove.error)?.message}</p>}
+    <>
+      <div className="drawer-backdrop" onClick={onClose} />
+      <aside className="side-panel">
+        <div className="panel-head">
+          <div>
+            <h2>{d ? jobTitle(d.job) : 'Loading…'}</h2>
+            {d && (
+              <p className="muted small">
+                {d.job.location && `${d.job.location} · `}
+                <a href={d.job.url} target="_blank" rel="noreferrer" className="muted">
+                  {shortUrl(d.job.url)} <ExternalLink size={11} />
+                </a>
+              </p>
+            )}
           </div>
-          <ScoreSection detail={d} />
-          <Documents documents={d.documents} />
-          <Runs detail={d} />
-          {d.description && (
-            <details className="posting">
-              <summary>Posting text</summary>
-              <div className="posting-text">{d.description}</div>
-            </details>
-          )}
-        </>
-      )}
-    </aside>
+          <button className="quiet icon" onClick={onClose} title="Close">
+            <X size={16} />
+          </button>
+        </div>
+        {detail.isError && <p className="error">{detail.error.message}</p>}
+        {d && (
+          <>
+            <div className="panel-actions">
+              {d.job.score != null && (
+                <button
+                  className={d.documents.length === 0 ? 'primary' : ''}
+                  onClick={() => prepare.mutate()}
+                  disabled={active || prepare.isPending}
+                  title="Write a cover letter and a CV for this job"
+                >
+                  <FileText size={14} /> {d.documents.length === 0 ? 'Write cover letter and CV' : 'Write them again'}
+                </button>
+              )}
+              <JobMarks job={d.job} />
+            </div>
+            <div className="panel-actions">
+              <button className="quiet" onClick={() => rerun.mutate()} disabled={active || rerun.isPending}>
+                <RotateCcw size={14} /> Score again
+              </button>
+              <button
+                onClick={() => navigate(`/assistant?job=${jobId}`)}
+                title="Talk about this job with the Assistant"
+              >
+                <MessageSquare size={14} /> Ask the Assistant
+              </button>
+              <button
+                className="quiet danger"
+                disabled={active || remove.isPending}
+                onClick={() => window.confirm('Delete this job with its documents and history?') && remove.mutate()}
+              >
+                <Trash2 size={14} /> Delete
+              </button>
+              {(rerun.error || remove.error || prepare.error) && (
+                <p className="error">{(rerun.error ?? remove.error ?? prepare.error)?.message}</p>
+              )}
+            </div>
+            <ScoreSection detail={d} />
+            <Documents documents={d.documents} />
+            <Runs detail={d} />
+            {d.description && (
+              <details className="posting">
+                <summary>Posting text</summary>
+                <div className="posting-text">{d.description}</div>
+              </details>
+            )}
+          </>
+        )}
+      </aside>
+    </>
   );
 }
 
 function ScoreSection({ detail }: { detail: JobDetail }) {
   const { job, pros, cons } = detail;
-  if (job.score == null) return <p className="muted">Not scored yet.</p>;
+  if (job.score == null) return <p className="muted">{job.scoreSummary ?? 'Not scored yet.'}</p>;
   return (
     <section className="panel-section">
       <div className="score-line">

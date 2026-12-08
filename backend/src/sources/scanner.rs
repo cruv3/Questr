@@ -113,6 +113,9 @@ impl Scanner {
     }
 
     async fn tick(self: &Arc<Self>) -> anyhow::Result<()> {
+        if settings::paused(&self.db).await? {
+            return Ok(());
+        }
         let plan = load_plan(&self.db).await?;
         let settings = settings::load(&self.db).await?;
         if !plan.terms.is_empty() {
@@ -459,6 +462,17 @@ impl Scanner {
         .await?;
         self.events.send(Event::SourcesChanged);
         Ok(true)
+    }
+
+    /// Stops every queued and running task: triage, learning, web search.
+    pub async fn stop_all(&self) -> anyhow::Result<()> {
+        let ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM tasks WHERE status IN ('queued', 'running')")
+            .fetch_all(&self.db)
+            .await?;
+        for id in ids {
+            self.stop_task(id).await?;
+        }
+        Ok(())
     }
 
     /// Stops every task of a source, for example before it is deleted.

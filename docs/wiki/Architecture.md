@@ -377,7 +377,7 @@ Each kind of action has its own setting: **Automatic**, **Ask me** or
 | Action                                        | Default   |
 |-----------------------------------------------|-----------|
 | Search and score jobs                         | Automatic |
-| Write cover letter and CV                     | Automatic |
+| Write cover letter and CV                     | When you apply |
 | Gmail draft (Questr never sends mail)         | Automatic |
 | Submit an application                         | Ask me    |
 
@@ -428,9 +428,9 @@ is needed, so a normal search costs no tokens.
 
 ```
 search plan ──► scan each source ──► new listings ──► triage ──► pipeline
-(terms ×        (HTTP, no agent;      (deduplicated,   (agent,     (score; letter
- places)         web search: agent)    status "new")    in batches) and CV from
-                                                                    the minimum score)
+(terms ×        (HTTP, no agent;      (deduplicated,   (agent,     (score only;
+ places)         web search: agent)    status "new")    in batches) documents when
+                                                                    you apply)
 ```
 
 - **Search plan:** up to 6 terms (job titles) and up to 3 places (a city
@@ -474,9 +474,19 @@ search plan ──► scan each source ──► new listings ──► triage �
   or skips each with a short reason (`save_triage`). Kept jobs go into the
   pipeline, skipped ones stay in the job list (hidden by default) so they
   are not found again.
-- **Minimum score:** a run started by the search writes a cover letter and
-  CV only when the score reaches the minimum (a setting, 70 by default);
-  otherwise those steps are `skipped`. Jobs the user adds always get them.
+- **Documents when applying:** a new job's run only reads and scores it.
+  Cover letter and CV are written in a second run when the user wants to
+  apply (the job's "Write cover letter and CV" button, or the Assistant's
+  `rewrite_documents`), so no tokens go into jobs nobody applies to.
+- **Minimum score:** scored jobs from this score on (a setting, 70 by
+  default) are listed under "Matches" on the Jobs page.
+- **Marks:** the user marks a job `applied` (also when they applied by
+  hand) or `dismissed`, or opens it again. Marking stops its queued or
+  running work. Marked jobs stay in the database, so the search does not
+  find them again. Scoring never overwrites a mark.
+- **Stop everything:** the Activity page stops every run and agent task and
+  pauses Questr (a `paused` row in `settings`). While paused, no run, scan
+  or task starts; "Search now" is refused. Resume starts everything again.
 - **Agent tasks** (`learn`, `search`, `triage`) are like pipeline steps:
   one Codex turn each, their own MCP token and tools, a live log, stop and
   steer. At most two run at once, learning first.

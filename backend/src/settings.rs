@@ -73,8 +73,7 @@ pub struct ResourceOverrides {
 pub struct SearchSettings {
     /// Hours between scans of each source; 0 = only when asked.
     pub interval_hours: u32,
-    /// Jobs found by the search get a cover letter and CV only from this
-    /// score on. Jobs the user adds always get them.
+    /// Scored jobs from this score on are listed as matches.
     pub min_score: u32,
 }
 
@@ -263,4 +262,28 @@ mod tests {
         assert_eq!(s.resources, ResourceOverrides::default());
         assert_eq!(s.approvals.submit_applications, ApprovalMode::Ask);
     }
+}
+
+const PAUSED_KEY: &str = "paused";
+
+/// Whether the user stopped all work: no run, scan or agent task starts
+/// until they resume. Kept apart from [`Settings`], so saving the settings
+/// page never resumes by accident.
+pub async fn paused(db: &SqlitePool) -> anyhow::Result<bool> {
+    let value: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = ?")
+        .bind(PAUSED_KEY)
+        .fetch_optional(db)
+        .await?;
+    Ok(value.as_deref() == Some("true"))
+}
+
+pub async fn set_paused(db: &SqlitePool, paused: bool) -> anyhow::Result<()> {
+    sqlx::query(
+        "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+    )
+    .bind(PAUSED_KEY)
+    .bind(if paused { "true" } else { "false" })
+    .execute(db)
+    .await?;
+    Ok(())
 }

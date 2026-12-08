@@ -9,7 +9,6 @@ export type SearchSettings = {
  */
 intervalHours: number, 
 /**
- * Jobs found by the search get a cover letter and CV only from this
- * score on. Jobs the user adds always get them.
+ * Scored jobs from this score on are listed as matches.
  */
 minScore: number, };

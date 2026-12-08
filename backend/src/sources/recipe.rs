@@ -19,6 +19,8 @@ use serde_json::Value;
 pub const MAX_PAGES: u32 = 5;
 const DEFAULT_PAGES: u32 = 2;
 const MAX_BYTES: usize = 8 * 1024 * 1024;
+/// Pauses before trying a failed request again.
+const RETRY_DELAYS: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(5)];
 const USER_AGENT: &str =
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
 
@@ -234,10 +236,34 @@ pub async fn fetch_page(
             Format::Html => "text/html,application/xhtml+xml",
         },
     );
-    let response = request.send().await.map_err(|e| format!("{address}: {e}"))?;
-    let status = response.status();
-    let final_url = response.url().clone();
-    let body = response.bytes().await.map_err(|e| format!("{address}: {e}"))?;
+    // Job sites fail for a moment now and then (an HTTP 500 from the
+    // Bundesagentur, a dropped connection): try again before giving up.
+    let mut attempt = 0;
+    let (status, final_url, body) = loop {
+        let request = request.try_clone().expect("a GET request clones");
+        let result = match request.send().await {
+            Ok(response) => {
+                let status = response.status();
+                let final_url = response.url().clone();
+                match response.bytes().await {
+                    Ok(body) => Ok((status, final_url, body)),
+                    Err(e) => Err(format!("{address}: {e}")),
+                }
+            }
+            Err(e) => Err(format!("{address}: {e}")),
+        };
+        let worth_retrying = match &result {
+            Ok((status, _, _)) => {
+                status.is_server_error() || *status == reqwest::StatusCode::TOO_MANY_REQUESTS
+            }
+            Err(_) => true,
+        };
+        if !worth_retrying || attempt >= RETRY_DELAYS.len() {
+            break result?;
+        }
+        tokio::time::sleep(RETRY_DELAYS[attempt]).await;
+        attempt += 1;
+    };
     if body.len() > MAX_BYTES {
         return Err(format!("{address}: the answer is larger than 8 MB"));
     }

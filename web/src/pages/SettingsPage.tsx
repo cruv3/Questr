@@ -106,7 +106,7 @@ function SettingsForm({ view }: { view: SettingsView }) {
         <p className="muted">What the agent may do on its own, and what needs your OK first.</p>
         <div className="approval-list">
           {APPROVALS.map(({ key, label }) => (
-            <div className="approval-row" key={key}>
+            <div className="approval-row" key={key} id={key === 'gmailDrafts' ? 'gmail-approval' : undefined}>
               <span>{label}</span>
               <div className="segmented" role="radiogroup" aria-label={label}>
                 {MODES.map((mode) => (
@@ -142,7 +142,7 @@ function SettingsForm({ view }: { view: SettingsView }) {
             <small className="muted">0 searches only when you press “Search now” on the Sources page.</small>
           </label>
           <label>
-            Cover letter and CV from score
+            Match from score
             <input
               type="number"
               min={0}
@@ -151,7 +151,7 @@ function SettingsForm({ view }: { view: SettingsView }) {
               onChange={(e) => set({ search: { ...draft.search, minScore: Number(e.target.value) } })}
             />
             <small className="muted">
-              Found jobs below this score are only scored. Jobs you add yourself always get documents.
+              Scored jobs from this score on are listed under Matches on the Jobs page.
             </small>
           </label>
         </div>

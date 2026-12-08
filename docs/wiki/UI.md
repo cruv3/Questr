@@ -98,9 +98,13 @@ What Questr searches for, and where.
   leave a listing out. Every source runs each term in each place. A button
   opens the Assistant, which builds the plan from the profile.
 - **Sources**, one card per job site: status (learning, active, failed,
-  paused), how it is read (JSON API, HTML page, feed), the last search
-  ("12 found, 3 new"), the next one, **Search**, **Learn again**, pause and
-  remove. While an agent learns a site, its live log is open on the card.
+  paused) with an active toggle, how it is read (JSON API, HTML page, feed),
+  the last search ("12 found, 3 new"), the next one, **Search**,
+  **Learn again** and remove. While an agent learns a site, its live log is
+  open on the card.
+- **Email** uses the Gmail plugin in Codex CLI. Its card opens the Assistant
+  to install the plugin and links to the Gmail draft approval setting; Questr
+  does not connect to mail itself.
 - **Add a source** by its address. Known sites (Bundesagentur für Arbeit,
   Arbeitnow, the web search) are offered with one click.
 - **Sorting new jobs**: the triage runs with their result ("14 kept, 26

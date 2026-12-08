@@ -103,7 +103,7 @@ pub fn tools() -> Vec<Value> {
         }),
         json!({
             "name": "rewrite_documents",
-            "description": "Have Questr write the cover letter and/or CV of a job again, as a new version. Update the profile first if the user's wish should hold for all jobs (for example the writing style); use the note for this job only.",
+            "description": "Have Questr write the cover letter and/or CV of a job: the first version when the user wants to apply, or a new version. Update the profile first if the user's wish should hold for all jobs (for example the writing style); use the note for this job only.",
             "inputSchema": schema_of::<RewriteArgs>(),
         }),
         json!({
@@ -279,7 +279,7 @@ async fn add_job(app: &AppState, args: Value) -> anyhow::Result<Value> {
         )),
         Ok((job_id, false)) => Ok(tool_text(
             format!(
-                "Added as job id {job_id}. Questr scores it and writes the documents in the background; this takes a few minutes."
+                "Added as job id {job_id}. Questr reads and scores it in the background; this takes a few minutes. Cover letter and CV are written when the user wants to apply (rewrite_documents)."
             ),
             false,
         )),

@@ -338,6 +338,7 @@ function Composer({
   onSent: () => void;
 }) {
   const [params, setParams] = useSearchParams();
+  const setup = params.get('setup');
   const jobId = params.get('job') ? Number(params.get('job')) : null;
   const job = useQuery({ queryKey: ['job', jobId], queryFn: () => api.job(jobId!), enabled: jobId !== null });
   const clearJob = () => setParams({});
@@ -345,6 +346,13 @@ function Composer({
   const [text, setText] = useState('');
   const fileInput = useRef<HTMLInputElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (setup === 'gmail') {
+      setText('Please install and set up the Gmail plugin for Codex CLI. Keep email access in the plugin; Questr must not handle email directly.');
+      input.current?.focus();
+    }
+  }, [setup]);
 
   // Grows with the text, up to a limit.
   useLayoutEffect(() => {
@@ -359,6 +367,11 @@ function Composer({
     onSuccess: () => {
       setText('');
       setFile(null);
+      if (setup) {
+        const next = new URLSearchParams(params);
+        next.delete('setup');
+        setParams(next);
+      }
       onSent();
     },
   });

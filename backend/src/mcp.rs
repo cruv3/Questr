@@ -362,7 +362,8 @@ async fn save_score(app: &AppState, ctx: &StepContext, args: Value) -> anyhow::R
     }
     let details = json!({ "pros": a.pros, "cons": a.cons });
     sqlx::query(
-        "UPDATE jobs SET score = ?, score_summary = ?, score_details = ?, status = 'scored', updated_at = ?
+        "UPDATE jobs SET score = ?, score_summary = ?, score_details = ?,
+             status = CASE WHEN status IN ('applied', 'dismissed') THEN status ELSE 'scored' END, updated_at = ?
          WHERE id = ?",
     )
     .bind(a.score)

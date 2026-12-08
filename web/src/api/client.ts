@@ -6,6 +6,7 @@ import type { ChatView } from './generated/ChatView';
 import type { AddJobResponse } from './generated/AddJobResponse';
 import type { GeneralCv } from './generated/GeneralCv';
 import type { JobDetail } from './generated/JobDetail';
+import type { JobMark } from './generated/JobMark';
 import type { JobSummary } from './generated/JobSummary';
 import type { LogEntry } from './generated/LogEntry';
 import type { Profile } from './generated/Profile';
@@ -55,6 +56,10 @@ export const api = {
   addJob: (url: string) => request<AddJobResponse>('POST', '/jobs', { url }),
   deleteJob: (id: number) => request<Ok>('DELETE', `/jobs/${id}`),
   rerunJob: (id: number) => request<RunView>('POST', `/jobs/${id}/runs`),
+  prepareJob: (id: number) => request<RunView>('POST', `/jobs/${id}/prepare`),
+  markJob: (id: number, mark: JobMark) => request<JobSummary>('POST', `/jobs/${id}/mark`, { mark }),
+  stopAll: () => request<Ok>('POST', '/activity/stop'),
+  resume: () => request<Ok>('POST', '/activity/resume'),
 
   run: (id: number) => request<RunCard>('GET', `/runs/${id}`),
   stopRun: (id: number) => request<Ok>('POST', `/runs/${id}/stop`),

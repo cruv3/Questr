@@ -2,8 +2,9 @@
 //!
 //! - The scheduler starts queued runs while fewer than `workers` run.
 //! - A run starts every step whose prerequisites are done, at most
-//!   `parallel steps` at once (score first, then cover letter and CV
-//!   together).
+//!   `parallel steps` at once. A new job's run only scores it; cover letter
+//!   and CV come in a later run, when the user wants to apply.
+//! - While Questr is paused, no queued run starts.
 //! - A step is one Codex thread with one turn. Its events go to the step log
 //!   and the live UI. The step must save its result through Questr's MCP
 //!   server, or it fails.
@@ -98,6 +99,9 @@ impl Pipeline {
 
     /// Starts queued runs while there are free workers.
     async fn fill(self: &Arc<Self>) -> anyhow::Result<()> {
+        if settings::paused(&self.db).await? {
+            return Ok(());
+        }
         let workers = settings::resources(&self.db).await?.workers as usize;
         let running = self.runs.lock().unwrap().len();
         if running >= workers {
@@ -155,14 +159,7 @@ impl Pipeline {
         let parallel = settings::resources(&self.db).await?.parallel_steps.max(1) as usize;
         let mut tasks = JoinSet::new();
         let mut active: HashSet<i64> = HashSet::new();
-        let min_score: Option<i64> = sqlx::query_scalar("SELECT min_score FROM runs WHERE id = ?")
-            .bind(run_id)
-            .fetch_one(&self.db)
-            .await?;
         loop {
-            if let Some(min) = min_score {
-                skip_below(&self.db, run_id, job_id, min).await?;
-            }
             let steps = jobs::steps_of_run(&self.db, run_id).await?;
             let stopped = *stop.borrow();
             let blocked = steps
@@ -366,6 +363,17 @@ impl Pipeline {
         Ok(cancelled)
     }
 
+    /// Stops every running and queued run.
+    pub async fn stop_all(&self) -> anyhow::Result<()> {
+        let ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM runs WHERE status IN ('queued', 'running')")
+            .fetch_all(&self.db)
+            .await?;
+        for id in ids {
+            self.stop(id).await?;
+        }
+        Ok(())
+    }
+
     /// Queues a failed or stopped run again. Steps that are done stay done.
     pub async fn retry(&self, run_id: i64) -> anyhow::Result<bool> {
         let mut tx = self.db.begin().await?;
@@ -446,31 +454,6 @@ impl Sink for StepSink<'_> {
             delta,
         });
     }
-}
-
-/// Once the job is scored below `min`, the steps that write documents are
-/// skipped: they would cost tokens for a job not worth applying to.
-async fn skip_below(db: &SqlitePool, run_id: i64, job_id: i64, min: i64) -> anyhow::Result<()> {
-    let score: Option<i64> = sqlx::query_scalar("SELECT score FROM jobs WHERE id = ?")
-        .bind(job_id)
-        .fetch_one(db)
-        .await?;
-    let scored_here: bool = sqlx::query_scalar(
-        "SELECT NOT EXISTS (SELECT 1 FROM steps WHERE run_id = ? AND kind = 'score' AND status != 'done')",
-    )
-    .bind(run_id)
-    .fetch_one(db)
-    .await?;
-    if scored_here && score.is_some_and(|s| s < min) {
-        sqlx::query(
-            "UPDATE steps SET status = 'skipped', activity = ? WHERE run_id = ? AND status = 'pending' AND kind != 'score'",
-        )
-        .bind(format!("Skipped: the score is below {min}"))
-        .bind(run_id)
-        .execute(db)
-        .await?;
-    }
-    Ok(())
 }
 
 /// The user message that starts a step.

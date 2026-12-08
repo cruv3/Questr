@@ -3,9 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ExternalLink,
   LoaderCircle,
+  Mail,
   MessageSquare,
-  Pause,
-  Play,
   Plus,
   Radar,
   RefreshCw,
@@ -37,7 +36,7 @@ export function SourcesPage() {
     <>
       <PageHeader
         title="Sources"
-        description="What Questr searches for, and where. New jobs are sorted, scored and get documents on their own."
+        description="What Questr searches for, and where. New jobs are sorted and scored automatically; matches are ready when you want to apply."
         actions={
           <button className="primary" disabled={!canScan || v?.scanning || scan.isPending} onClick={() => scan.mutate()}>
             {v?.scanning ? <LoaderCircle size={15} className="spin" /> : <Search size={15} />}
@@ -82,7 +81,7 @@ function PlanEditor({ view }: { view: SourcesView }) {
             Every source runs each term in each place
             {searches > 0 && <>: {searches} searches</>}.{' '}
             {view.intervalHours > 0 ? <>Every {view.intervalHours} h</> : <>Only when you press “Search now”</>},
-            documents from score {view.minScore} (<Link to="/settings">Settings</Link>).
+            matches from score {view.minScore} (<Link to="/settings">Settings</Link>).
           </p>
         </div>
         <Link className="button quiet" to="/assistant" title="The Assistant builds the search from your profile">
@@ -247,8 +246,10 @@ function SourceList({ view }: { view: SourcesView }) {
           {view.sources.map((s) => (
             <SourceCard key={s.id} source={s} hasTerms={view.plan.terms.length > 0} />
           ))}
+          <EmailSource />
         </div>
       )}
+      {view.sources.length === 0 && <div className="source-list"><EmailSource /></div>}
       <AddSource view={view} />
     </section>
   );
@@ -280,6 +281,18 @@ function SourceCard({ source: s, hasTerms }: { source: SourceView; hasTerms: boo
               {s.status === 'learning' && <LoaderCircle size={11} className="spin" />}
               {s.enabled ? STATUS_LABEL[s.status] : 'Paused'}
             </span>
+            <button
+              className="source-toggle"
+              type="button"
+              role="switch"
+              aria-checked={s.enabled}
+              aria-label={`${s.name}: ${s.enabled ? 'active' : 'paused'}`}
+              title={s.enabled ? 'Pause source' : 'Activate source'}
+              disabled={toggle.isPending}
+              onClick={() => toggle.mutate()}
+            >
+              <span />
+            </button>
             {s.jobs > 0 && <span className="muted small">{s.jobs} jobs</span>}
           </div>
           <span className="muted small">
@@ -304,9 +317,6 @@ function SourceCard({ source: s, hasTerms }: { source: SourceView; hasTerms: boo
               <Wand2 size={14} /> Learn again
             </button>
           )}
-          <button className="quiet icon" onClick={() => toggle.mutate()} title={s.enabled ? 'Pause' : 'Resume'}>
-            {s.enabled ? <Pause size={14} /> : <Play size={14} />}
-          </button>
           <button
             className="quiet icon danger"
             title="Remove"
@@ -350,6 +360,33 @@ function SourceCard({ source: s, hasTerms }: { source: SourceView; hasTerms: boo
       )}
       {error && <p className="error small">{error.message}</p>}
       {task && showLog && <TaskLog task={task} />}
+    </article>
+  );
+}
+
+/** Gmail stays a Codex CLI plugin; Questr only links to its setup and approval settings. */
+function EmailSource() {
+  return (
+    <article className="card source-card email-source">
+      <div className="source-head">
+        <div className="list-main">
+          <div className="source-title">
+            <strong>Email</strong>
+            <span className="pill">Codex CLI plugin</span>
+          </div>
+          <span className="muted small">
+            <Mail size={12} /> Gmail access and drafts use Codex CLI's plugin. Questr does not connect to mail itself.
+          </span>
+        </div>
+        <div className="source-actions">
+          <Link className="quiet button" to="/assistant?setup=gmail">
+            <Wand2 size={14} /> Set up with Assistant
+          </Link>
+          <Link className="quiet button" to="/settings#gmail-approval">
+            Configure draft approval
+          </Link>
+        </div>
+      </div>
     </article>
   );
 }

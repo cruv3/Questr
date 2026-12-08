@@ -124,7 +124,8 @@ async fn adding_a_job_queues_a_run() {
         .iter()
         .map(|s| s["kind"].as_str().unwrap())
         .collect();
-    assert_eq!(kinds, ["score", "cover_letter", "cv"]);
+    // A new job is only scored; documents wait until the user applies.
+    assert_eq!(kinds, ["score"]);
 
     // A queued run can be stopped, and then retried.
     let run_id = queued[0]["run"]["id"].as_i64().unwrap();
@@ -136,6 +137,48 @@ async fn adding_a_job_queues_a_run() {
     assert_eq!(status, StatusCode::OK);
     let (_, job) = call(&app, "GET", &format!("/api/jobs/{job_id}"), None).await;
     assert_eq!(job["runs"][0]["steps"][0]["status"], "pending");
+
+    // Documents need a scored job.
+    let (status, _) = call(&app, "POST", &format!("/api/jobs/{job_id}/prepare"), None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Marking a job applied stops its queued run; opening it again clears the mark.
+    let (status, job) = call(
+        &app,
+        "POST",
+        &format!("/api/jobs/{job_id}/mark"),
+        Some(json!({ "mark": "applied" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(job["status"], "applied");
+    assert!(job["appliedAt"].is_i64());
+    assert_eq!(job["lastRunStatus"], "cancelled");
+    let (_, job) = call(
+        &app,
+        "POST",
+        &format!("/api/jobs/{job_id}/mark"),
+        Some(json!({ "mark": "open" })),
+    )
+    .await;
+    assert_eq!(job["status"], "found");
+    assert!(job["appliedAt"].is_null());
+}
+
+#[tokio::test]
+async fn stop_all_pauses_until_resumed() {
+    let (app, _) = app().await;
+    call(&app, "POST", "/api/jobs", Some(json!({ "url": "https://example.com/jobs/9" }))).await;
+    let (status, _) = call(&app, "POST", "/api/activity/stop", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, activity) = call(&app, "GET", "/api/activity", None).await;
+    assert_eq!(activity["paused"], true);
+    assert_eq!(activity["queued"].as_array().unwrap().len(), 0);
+    let (status, _) = call(&app, "POST", "/api/sources/scan", Some(json!({}))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    call(&app, "POST", "/api/activity/resume", None).await;
+    let (_, activity) = call(&app, "GET", "/api/activity", None).await;
+    assert_eq!(activity["paused"], false);
 }
 
 #[tokio::test]
@@ -266,6 +309,11 @@ async fn mcp_document_step_renders_a_pdf() {
     )
     .await;
     let job_id = body["jobId"].as_i64().unwrap();
+    sqlx::query("INSERT INTO steps (run_id, kind, status) SELECT id, 'cover_letter', 'pending' FROM runs WHERE job_id = ?")
+        .bind(job_id)
+        .execute(&state.db)
+        .await
+        .unwrap();
     start_step(&state, job_id, "cover_letter", "tok-letter").await;
 
     let (is_error, text) = tool(
@@ -743,10 +791,12 @@ async fn triage_keeps_and_skips() {
         .await
         .unwrap();
     assert_eq!(status, "skipped");
-    let min_score: Option<i64> = sqlx::query_scalar("SELECT min_score FROM runs WHERE job_id = ?")
-        .bind(keep)
-        .fetch_one(db)
-        .await
-        .unwrap();
-    assert_eq!(min_score, Some(70));
+    let kinds: Vec<String> = sqlx::query_scalar(
+        "SELECT s.kind FROM steps s JOIN runs r ON r.id = s.run_id WHERE r.job_id = ?",
+    )
+    .bind(keep)
+    .fetch_all(db)
+    .await
+    .unwrap();
+    assert_eq!(kinds, ["score"]);
 }

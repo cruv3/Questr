@@ -17,6 +17,10 @@ links and do not search the web.
      junior or senior, a place the user cannot work in, something the
      user's preferences exclude (for example temporary employment agencies
      if they say so), an internship or student job they did not ask for.
+   - `remote: true` often only means some home office is possible: the
+     job is still hybrid at its location. Judge the place by the location
+     too, and skip a listing whose location is beyond the user's distance
+     limits unless its title or text says the job is fully remote.
    - When in doubt, keep. A wrong skip loses a good job; a wrong keep only
      costs one score.
 3. Call `save_triage` with a decision and a reason of a few words for

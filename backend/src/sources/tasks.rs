@@ -24,7 +24,7 @@ use crate::AppState;
 use crate::agent::TurnEnd;
 use crate::db::now;
 use crate::events::Event;
-use crate::jobs::{self, LogEntry, LogKind, StepKind};
+use crate::jobs::{self, LogEntry, LogKind};
 use crate::mcp::{empty_schema, parse_args, schema_of, tool_text};
 
 /// Listings one triage task sorts.
@@ -689,7 +689,6 @@ async fn save_triage(app: &AppState, ctx: &TaskContext, args: Value) -> anyhow::
         return Ok(tool_text("The task no longer exists.", true));
     };
     let ids = row.job_ids();
-    let min_score = crate::settings::load(&app.db).await?.search.min_score as i64;
     let (mut kept, mut skipped, mut unknown) = (0, 0, Vec::new());
     for d in &a.decisions {
         if !ids.contains(&d.job_id) {
@@ -707,12 +706,7 @@ async fn save_triage(app: &AppState, ctx: &TaskContext, args: Value) -> anyhow::
             .await?
             .rows_affected();
             if changed > 0 {
-                let run_id = jobs::create_run_with(&app.db, d.job_id, &StepKind::PIPELINE, None).await?;
-                sqlx::query("UPDATE runs SET min_score = ? WHERE id = ?")
-                    .bind(min_score)
-                    .bind(run_id)
-                    .execute(&app.db)
-                    .await?;
+                jobs::create_run(&app.db, d.job_id).await?;
                 kept += 1;
             }
         } else {

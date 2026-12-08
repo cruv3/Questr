@@ -741,6 +741,11 @@ pub async fn scan_now(
     State(app): State<AppState>,
     Json(req): Json<ScanRequest>,
 ) -> ApiResult<Json<serde_json::Value>> {
+    if crate::settings::paused(&app.db).await? {
+        return Err(ApiError::bad_request(
+            "Questr is paused. Resume it on the Activity page first.",
+        ));
+    }
     let plan = load_plan(&app.db).await?;
     if plan.terms.is_empty() {
         return Err(ApiError::bad_request(
