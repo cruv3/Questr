@@ -62,7 +62,7 @@ export function AssistantPage() {
 }
 
 /** Entries that show what the agent did, folded into one line. */
-const WORK_KINDS: ChatEntry['kind'][] = ['reasoning', 'command', 'tool', 'search'];
+const WORK_KINDS: ChatEntry['kind'][] = ['reasoning', 'command', 'tool', 'skill', 'search'];
 
 type Block = { type: 'entry'; entry: ChatEntry } | { type: 'work'; entries: ChatEntry[] };
 
@@ -170,7 +170,7 @@ function Chat({ view }: { view: ChatView }) {
           </div>
         )}
         {view.busy && !typing && (
-          <div className="chat-activity muted small">
+          <div className="chat-activity muted small" role="status" aria-live="polite">
             <LoaderCircle size={14} className="spin" /> {view.activity ?? 'Working'}…
           </div>
         )}
@@ -243,15 +243,35 @@ function Entry({ entry }: { entry: ChatEntry }) {
 }
 
 function WorkLines({ entries }: { entries: ChatEntry[] }) {
-  const label = entries.length === 1 ? workLabel(entries[0]) : `${entries.length} steps`;
+  const toolCalls = entries.filter((entry) => entry.kind === 'tool').length;
+  const skills = entries.filter((entry) => entry.kind === 'skill').length;
+  const otherActions = entries.length - toolCalls - skills;
   return (
-    <details className="chat-work">
-      <summary className="muted small">{label}</summary>
+    <details className="chat-work" open>
+      <summary className="muted small">
+        <span>Assistant activity</span>
+        {toolCalls > 0 && (
+          <span className="chat-work-count">
+            {toolCalls} tool {toolCalls === 1 ? 'call' : 'calls'}
+          </span>
+        )}
+        {skills > 0 && (
+          <span className="chat-work-count">
+            {skills} skill{skills === 1 ? '' : 's'} loaded
+          </span>
+        )}
+        {otherActions > 0 && (
+          <span className="chat-work-count">
+            {otherActions} other {otherActions === 1 ? 'step' : 'steps'}
+          </span>
+        )}
+      </summary>
       <div className="chat-work-lines">
         {entries.map((e) => (
-          <details key={e.id} className="chat-work-line">
+          <details key={e.id} className={`chat-work-line ${e.kind}`}>
             <summary>
-              <span className="term-time">{clock(e.at)}</span> {workLabel(e)}
+              <span className="term-time">{clock(e.at)}</span>
+              <span className="chat-work-label">{workLabel(e)}</span>
             </summary>
             {(e.detail || e.kind === 'reasoning') && <pre className="term-detail">{e.detail ?? e.text}</pre>}
           </details>
@@ -268,7 +288,9 @@ function workLabel(entry: ChatEntry): string {
     case 'command':
       return `Ran ${entry.text.split('\n')[0].slice(0, 80)}`;
     case 'tool':
-      return `Used ${entry.text.replace(/^questr\./, '').replaceAll('_', ' ')}`;
+      return `Tool call · ${entry.text.replace(/^questr\./, '')}`;
+    case 'skill':
+      return `Loaded skill · ${entry.text}`;
     case 'search':
       return `Searched "${entry.text}"`;
     default:

@@ -89,6 +89,14 @@ A table of all jobs:
   Feedback buttons ("doesn't fit" plus a reason) go to the same path as the
   chat.
 
+## Assistant
+
+The conversation shows an activity list alongside its answers. Tool calls,
+loaded skills, commands and web searches can be expanded to inspect their
+details. The current action is shown while the Assistant is working. Job run
+logs show the workflow skill used for each step and label tool calls and
+skill reads separately.
+
 ## Sources
 
 What Questr searches for, and where.

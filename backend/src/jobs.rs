@@ -220,6 +220,8 @@ pub enum LogKind {
     Reasoning,
     Command,
     Tool,
+    /// A named workflow skill loaded for the agent.
+    Skill,
     Search,
     /// A steering message from the user.
     User,
@@ -239,6 +241,7 @@ impl LogKind {
             Self::Reasoning => "reasoning",
             Self::Command => "command",
             Self::Tool => "tool",
+            Self::Skill => "skill",
             Self::Search => "search",
             Self::User => "user",
             Self::Error => "error",
@@ -254,6 +257,7 @@ impl LogKind {
             "reasoning" => Self::Reasoning,
             "command" => Self::Command,
             "tool" => Self::Tool,
+            "skill" => Self::Skill,
             "search" => Self::Search,
             "user" => Self::User,
             "error" => Self::Error,

@@ -250,13 +250,7 @@ impl Pipeline {
             return;
         }
         self.events.job_changed(job_id);
-        self.log(
-            step_id,
-            LogKind::Info,
-            &format!("Step started ({})", kind.skill()),
-            None,
-        )
-        .await;
+        self.log(step_id, LogKind::Skill, kind.skill(), None).await;
 
         let result = self.drive_step(step_id, kind, job_id, &token, stop).await;
         self.live.lock().unwrap().remove(&step_id);
@@ -509,7 +503,14 @@ async fn verify_result(db: &SqlitePool, step_id: i64, kind: StepKind, job_id: i6
 /// The "Now" line for an item that just started.
 pub(crate) fn activity_of(item: &Value) -> Option<String> {
     Some(match item["type"].as_str()? {
-        "commandExecution" => format!("Running {}", short(&clean_command(item["command"].as_str()?), 80)),
+        "commandExecution" => {
+            let command = clean_command(item["command"].as_str()?);
+            if let Some(skill) = skill_name_from_command(&command) {
+                format!("Loading skill {skill}")
+            } else {
+                format!("Running {}", short(&command, 80))
+            }
+        }
         "mcpToolCall" => format!("Calling {}", item["tool"].as_str()?.replace('_', " ")),
         "webSearch" => "Searching the web".to_string(),
         "agentMessage" => "Writing".to_string(),
@@ -537,6 +538,7 @@ pub(crate) fn log_of(item: &Value) -> Option<(LogKind, String, Option<String>)> 
         }
         "commandExecution" => {
             let command = clean_command(item["command"].as_str()?);
+            let skill = skill_name_from_command(&command);
             let mut detail = item["aggregatedOutput"].as_str().unwrap_or("").to_string();
             if let Some(code) = item["exitCode"].as_i64()
                 && code != 0
@@ -544,8 +546,8 @@ pub(crate) fn log_of(item: &Value) -> Option<(LogKind, String, Option<String>)> 
                 detail.push_str(&format!("\n[exit code {code}]"));
             }
             Some((
-                LogKind::Command,
-                command,
+                if skill.is_some() { LogKind::Skill } else { LogKind::Command },
+                skill.unwrap_or(command),
                 Some(truncate(detail.trim(), LOG_DETAIL_MAX)),
             ))
         }
@@ -606,6 +608,32 @@ fn clean_command(command: &str) -> String {
         }
     }
     command.to_string()
+}
+
+/// Codex loads a chat skill by reading its `SKILL.md`. App-server does not
+/// emit a dedicated invocation item for that read, so recognize the path in
+/// the command event and give the UI a named skill entry.
+fn skill_name_from_command(command: &str) -> Option<String> {
+    for token in command.split_whitespace() {
+        let token = token.trim_matches(|c: char| !c.is_ascii_alphanumeric() && !"/._-".contains(c));
+        let Some((path, _)) = token.split_once("SKILL.md") else {
+            continue;
+        };
+        let Some(path) = path.strip_suffix('/') else {
+            continue;
+        };
+        let skills = path
+            .rsplit_once("/skills/")
+            .map(|(_, rest)| rest)
+            .or_else(|| path.strip_prefix("skills/"));
+        let Some(name) = skills.and_then(|skills| skills.split('/').next()) else {
+            continue;
+        };
+        if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+            return Some(name.to_string());
+        }
+    }
+    None
 }
 
 fn short(text: &str, max: usize) -> String {

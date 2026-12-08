@@ -402,8 +402,10 @@ impl Scanner {
             scanner: self,
             task_id,
         };
-        sink.log(LogKind::Info, &format!("Task started ({})", row.kind), None)
-            .await;
+        if let Some(kind) = TaskKind::parse(&row.kind) {
+            sink.log(LogKind::Skill, kind.skill(), None).await;
+        }
+        sink.log(LogKind::Info, "Task started", None).await;
         let outcome = async {
             let kind = TaskKind::parse(&row.kind).context("unknown task kind")?;
             let turn = Turn {
