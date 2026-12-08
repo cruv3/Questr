@@ -524,6 +524,15 @@ search plan ──► scan each source ──► new listings ──► triage �
   recipe; 8 checks per task. A site that needs a browser or a login is
   reported with `report_blocked`, and the source shows why. This idea comes
   from AutoJob's source trials.
+- **Browser sources:** sites that need a login or a real browser
+  (presets: LinkedIn and XING; or a learned source that failed, with
+  **Search in the browser**). A `browser_search` task (skill
+  `search-browser`) searches the site in Questr's Chrome with the user's
+  session, once a day, and reports postings with their full text, because
+  the page may need a login to read again; scoring then uses that text. It
+  shares the one browser slot with applications. If the site shows a login,
+  the agent calls `report_login_needed`; the source then says "Needs your
+  login" until a search works again. The user logs in on the Browser page.
 - **Web search source:** an agent searches the web for postings on
   companies' own career pages, once a day, and reports them with
   `report_jobs`.
@@ -554,7 +563,7 @@ search plan ──► scan each source ──► new listings ──► triage �
 - **Stop everything:** the Activity page stops every run and agent task and
   pauses Questr (a `paused` row in `settings`). While paused, no run, scan
   or task starts; "Search now" is refused. Resume starts everything again.
-- **Agent tasks** (`learn`, `search`, `triage`) are like pipeline steps:
+- **Agent tasks** (`learn`, `search`, `browser_search`, `triage`) are like pipeline steps:
   one Codex turn each, their own MCP token and tools, a live log, stop and
   steer. At most two run at once, learning first.
 

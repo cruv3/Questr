@@ -440,6 +440,7 @@ mod tests {
         for kind in [
             tasks::TaskKind::Learn,
             tasks::TaskKind::Search,
+            tasks::TaskKind::BrowserSearch,
             tasks::TaskKind::Triage,
             tasks::TaskKind::Ideas,
         ] {

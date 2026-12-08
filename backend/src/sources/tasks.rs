@@ -3,6 +3,8 @@
 //! - **learn**: find out how to read a job site and save a recipe. Questr
 //!   runs the recipe at once and accepts it only when it finds listings.
 //! - **search**: search the web for postings (the web search source).
+//! - **browser_search**: search one site in Questr's Chrome with the user's
+//!   login (LinkedIn, Xing, sites that need a browser).
 //! - **triage**: sort new listings: worth a closer look (into the pipeline)
 //!   or not (skipped). Cheap, because the agent sees only titles and short
 //!   texts, and it saves the full scoring for the jobs that matter.
@@ -42,6 +44,7 @@ const MAX_REPORTED: i64 = 40;
 pub enum TaskKind {
     Learn,
     Search,
+    BrowserSearch,
     Triage,
     Ideas,
 }
@@ -51,6 +54,7 @@ impl TaskKind {
         match self {
             Self::Learn => "learn",
             Self::Search => "search",
+            Self::BrowserSearch => "browser_search",
             Self::Triage => "triage",
             Self::Ideas => "ideas",
         }
@@ -59,6 +63,7 @@ impl TaskKind {
         Some(match s {
             "learn" => Self::Learn,
             "search" => Self::Search,
+            "browser_search" => Self::BrowserSearch,
             "triage" => Self::Triage,
             "ideas" => Self::Ideas,
             _ => return None,
@@ -68,14 +73,20 @@ impl TaskKind {
         match self {
             Self::Learn => "learn-source",
             Self::Search => "search-web",
+            Self::BrowserSearch => "search-browser",
             Self::Triage => "triage-jobs",
             Self::Ideas => "review-profile",
         }
+    }
+    /// Tasks that need Questr's Chrome.
+    pub fn uses_browser(self) -> bool {
+        self == Self::BrowserSearch
     }
     pub fn timeout(self) -> Duration {
         Duration::from_secs(match self {
             Self::Learn => 20 * 60,
             Self::Search => 15 * 60,
+            Self::BrowserSearch => 30 * 60,
             Self::Triage => 10 * 60,
             Self::Ideas => 15 * 60,
         })
@@ -297,6 +308,15 @@ pub async fn prompt(db: &SqlitePool, row: &TaskRow) -> anyhow::Result<String> {
                 }
             )
         }
+        TaskKind::BrowserSearch => {
+            let Some(src) = source(db, row.source_id.unwrap_or(0)).await? else {
+                bail!("The source no longer exists.");
+            };
+            format!(
+                "Search {} ({}) in the browser for current job postings that fit this search plan:\n{plan_text}\n\n{today}",
+                src.name, src.url
+            )
+        }
         TaskKind::Triage => format!(
             "Sort the {} new listings: call get_listings, then save_triage for every one.\n\n{today}",
             row.job_ids().len()
@@ -330,7 +350,8 @@ struct SaveRecipeArgs {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct BlockedArgs {
-    /// Why the site cannot be read, in one or two sentences for the user.
+    /// Why the site cannot be read, in one or two short sentences in
+    /// English for the user.
     reason: String,
 }
 
@@ -344,6 +365,10 @@ struct ReportedJob {
     company: Option<String>,
     #[serde(default)]
     location: Option<String>,
+    /// The full posting text, when you read it (browser searches: always,
+    /// because the page may need a login to read again).
+    #[serde(default)]
+    description: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -403,6 +428,20 @@ pub fn tools(kind: TaskKind) -> Vec<Value> {
                 "inputSchema": schema_of::<ReportArgs>(),
             }),
         ],
+        TaskKind::BrowserSearch => vec![
+            plan,
+            profile,
+            json!({
+                "name": "report_jobs",
+                "description": "Report postings you found, each with its full text. Questr drops ones it knows already and answers how many were new. Call it once or a few times; at most 40 postings in all.",
+                "inputSchema": schema_of::<ReportArgs>(),
+            }),
+            json!({
+                "name": "report_login_needed",
+                "description": "Say that the site needs the user to log in (or solve a check) before it shows jobs. Then end. The user logs in on Questr's Browser page and searches again.",
+                "inputSchema": schema_of::<BlockedArgs>(),
+            }),
+        ],
         TaskKind::Triage => vec![
             profile,
             json!({
@@ -458,6 +497,14 @@ pub async fn call(app: &AppState, ctx: &TaskContext, name: &str, args: Value) ->
                 Err(e) => return Ok(e),
             };
             set_result(&app.db, ctx.task_id, &format!("blocked: {}", a.reason.trim())).await?;
+            Ok(tool_text("Noted. End now with a one-line summary.", false))
+        }
+        "report_login_needed" => {
+            let a: BlockedArgs = match parse_args(args) {
+                Ok(a) => a,
+                Err(e) => return Ok(e),
+            };
+            set_result(&app.db, ctx.task_id, &format!("login: {}", a.reason.trim())).await?;
             Ok(tool_text("Noted. End now with a one-line summary.", false))
         }
         "report_jobs" => report_jobs(app, ctx, args).await,
@@ -622,6 +669,12 @@ async fn report_jobs(app: &AppState, ctx: &TaskContext, args: Value) -> anyhow::
             title: job.title.trim().to_string(),
             company: job.company.clone().filter(|c| !c.trim().is_empty()),
             location: job.location.clone().filter(|c| !c.trim().is_empty()),
+            description: job
+                .description
+                .as_deref()
+                .map(str::trim)
+                .filter(|d| d.len() >= 200)
+                .map(str::to_string),
             ..Default::default()
         };
         match record_listing(&app.db, ctx.source_id.unwrap_or(0), &listing, &plan).await? {
@@ -835,8 +888,26 @@ pub async fn finish(
                     .await?;
             }
         }
-        Some(TaskKind::Search) => {
+        Some(kind @ (TaskKind::Search | TaskKind::BrowserSearch)) => {
             let scan_id = row.input()["scanId"].as_i64().unwrap_or(0);
+            if kind == TaskKind::BrowserSearch
+                && let Some(source_id) = row.source_id
+            {
+                // The source says what it needs; a good search clears it.
+                let detail = result.strip_prefix("login: ").map(|reason| {
+                    format!("Needs your login: {reason} Log in on the Browser page, then search again.")
+                });
+                if let Some(d) = &detail {
+                    status = "failed";
+                    error = Some(d.clone());
+                }
+                sqlx::query("UPDATE sources SET status_detail = ?, updated_at = ? WHERE id = ?")
+                    .bind(&detail)
+                    .bind(now())
+                    .bind(source_id)
+                    .execute(db)
+                    .await?;
+            }
             let reported: i64 =
                 sqlx::query_scalar("SELECT COALESCE(SUM(searches), 0) FROM scans WHERE id = ?")
                     .bind(scan_id)

@@ -72,7 +72,7 @@ impl AppState {
             requests.clone(),
         );
         let assistant = Assistant::new(db.clone(), config.clone(), events.clone(), codex.clone());
-        let scanner = Scanner::new(db.clone(), config.clone(), events.clone(), codex);
+        let scanner = Scanner::new(db.clone(), config.clone(), events.clone(), codex, browser.clone());
         Ok(Self {
             db,
             config,
@@ -123,7 +123,9 @@ pub fn router(state: AppState) -> Router {
         .route("/browser", get(browser::get))
         .route("/browser/tabs", post(browser::open))
         .route("/browser/live", get(browser::live::upgrade))
+        .route("/runs/failed", get(jobs::failed))
         .route("/runs/{id}", get(jobs::get_run))
+        .route("/runs/{id}/hide", post(jobs::hide_run))
         .route("/runs/{id}/stop", post(jobs::stop_run))
         .route("/runs/{id}/retry", post(jobs::retry_run))
         .route("/steps/{id}/log", get(jobs::step_log))

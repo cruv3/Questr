@@ -851,3 +851,7 @@ button.learn { width: 100%; display: inline-flex; justify-content: center; align
 .saved-answer:last-child { border-bottom: 0; padding-bottom: 0; }
 .saved-answer-row { display: flex; gap: 8px; align-items: center; }
 .saved-answer-row span { flex: 1; }
+.failed-list { display: flex; flex-direction: column; gap: 10px; }
+.failed-list h2 { margin: 6px 0 2px; }
+.request-card.failed { border-left-color: var(--error); }
+.failed-error { color: var(--muted); font-size: 13px; white-space: pre-wrap; max-height: 6.5em; overflow: hidden; }

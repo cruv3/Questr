@@ -74,6 +74,8 @@ export const api = {
   resume: () => request<Ok>('POST', '/activity/resume'),
 
   run: (id: number) => request<RunCard>('GET', `/runs/${id}`),
+  failedRuns: () => request<RunCard[]>('GET', '/runs/failed'),
+  hideRun: (id: number) => request<Ok>('POST', `/runs/${id}/hide`),
   stopRun: (id: number) => request<Ok>('POST', `/runs/${id}/stop`),
   retryRun: (id: number) => request<Ok>('POST', `/runs/${id}/retry`),
   stepLog: (id: number) => request<LogEntry[]>('GET', `/steps/${id}/log`),
@@ -92,7 +94,7 @@ export const api = {
   saveSearchPlan: (plan: SearchPlan) => request<SearchPlan>('PUT', '/sources/plan', plan),
   addSource: (body: { url?: string; preset?: string }) =>
     request<{ id: number; duplicate: boolean }>('POST', '/sources', body),
-  updateSource: (id: number, body: { enabled?: boolean; name?: string }) =>
+  updateSource: (id: number, body: { enabled?: boolean; name?: string; useBrowser?: boolean }) =>
     request<Ok>('PATCH', `/sources/${id}`, body),
   deleteSource: (id: number) => request<Ok>('DELETE', `/sources/${id}`),
   learnSource: (id: number) => request<Ok>('POST', `/sources/${id}/learn`),

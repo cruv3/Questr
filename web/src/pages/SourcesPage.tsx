@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Cog,
   ExternalLink,
+  Globe,
   LoaderCircle,
   Mail,
   MessageSquare,
@@ -19,6 +20,7 @@ import { Link } from 'react-router';
 import { api } from '../api/client';
 import type { Place } from '../api/generated/Place';
 import type { SearchPlan } from '../api/generated/SearchPlan';
+import type { TaskKind } from '../api/generated/TaskKind';
 import type { SourceView } from '../api/generated/SourceView';
 import type { SourcesView } from '../api/generated/SourcesView';
 import type { TaskView } from '../api/generated/TaskView';
@@ -268,9 +270,10 @@ function SourceCard({ source: s, hasTerms }: { source: SourceView; hasTerms: boo
   const showLog = open || (s.status === 'learning' && !!task);
   const toggle = useMutation({ mutationFn: () => api.updateSource(s.id, { enabled: !s.enabled }) });
   const learn = useMutation({ mutationFn: () => api.learnSource(s.id) });
+  const useBrowser = useMutation({ mutationFn: () => api.updateSource(s.id, { useBrowser: true }) });
   const scan = useMutation({ mutationFn: () => api.scanNow(s.id) });
   const remove = useMutation({ mutationFn: () => api.deleteSource(s.id) });
-  const error = toggle.error ?? learn.error ?? scan.error ?? remove.error;
+  const error = toggle.error ?? learn.error ?? useBrowser.error ?? scan.error ?? remove.error;
   const scan_ = s.lastScan;
   const isWeb = s.kind === 'web_search';
 
@@ -319,6 +322,21 @@ function SourceCard({ source: s, hasTerms }: { source: SourceView; hasTerms: boo
             <button className="quiet" disabled={learn.isPending} onClick={() => learn.mutate()} title="Have an agent learn this site again">
               <Wand2 size={14} /> Learn again
             </button>
+          )}
+          {s.kind === 'recipe' && s.status === 'failed' && (
+            <button
+              className="quiet"
+              disabled={useBrowser.isPending}
+              onClick={() => useBrowser.mutate()}
+              title="Have an agent search this site in Questr's browser, with your login if it needs one. Uses tokens, so once a day."
+            >
+              <Globe size={14} /> Search in the browser
+            </button>
+          )}
+          {s.kind === 'browser' && s.statusDetail && (
+            <Link className="button quiet" to="/browser">
+              <Globe size={14} /> Log in
+            </Link>
           )}
           <button
             className="quiet icon danger"
@@ -437,7 +455,13 @@ function TaskLog({ task }: { task: TaskView }) {
   );
 }
 
-const TASK_LABEL = { learn: 'Learning the site', search: 'Web search', triage: 'Sorting', ideas: 'Reviewing the profile' } as const;
+const TASK_LABEL: Record<TaskKind, string> = {
+  learn: 'Learning the site',
+  search: 'Web search',
+  browser_search: 'Searching in the browser',
+  triage: 'Sorting',
+  ideas: 'Reviewing the profile',
+};
 
 function AddSource({ view }: { view: SourcesView }) {
   const queryClient = useQueryClient();

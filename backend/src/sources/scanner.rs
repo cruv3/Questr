@@ -2,7 +2,7 @@
 //!
 //! Every minute, and whenever something changes, it
 //! - scans sources that are due (recipe sources over HTTP, one after the
-//!   other; the web search source by queueing an agent task),
+//!   other; the web search and browser sources by queueing an agent task),
 //! - queues a triage task when new listings wait,
 //! - starts queued agent tasks, at most [`MAX_TASKS`] at once.
 //!
@@ -23,7 +23,8 @@ use super::tasks::{self, TaskKind, TaskRow};
 use super::{
     Recorded, SOURCE_SELECT, SearchPlan, SourceKind, SourceRow, load_plan, matches_terms, record_listing,
 };
-use crate::agent::{self, LiveTurn, Sink, Turn};
+use crate::agent::{self, BrowserTurn, LiveTurn, Sink, Turn};
+use crate::browser::{self, Browser};
 use crate::codex::Codex;
 use crate::config::Config;
 use crate::db::now;
@@ -50,6 +51,7 @@ pub struct Scanner {
     config: Arc<Config>,
     events: Events,
     codex: Arc<Codex>,
+    browser: Arc<Browser>,
     wake: Notify,
     scanning: AtomicBool,
     tasks: Mutex<HashMap<i64, RunningTask>>,
@@ -57,12 +59,19 @@ pub struct Scanner {
 }
 
 impl Scanner {
-    pub fn new(db: SqlitePool, config: Arc<Config>, events: Events, codex: Arc<Codex>) -> Arc<Self> {
+    pub fn new(
+        db: SqlitePool,
+        config: Arc<Config>,
+        events: Events,
+        codex: Arc<Codex>,
+        browser: Arc<Browser>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             db,
             config,
             events,
             codex,
+            browser,
             wake: Notify::new(),
             scanning: AtomicBool::new(false),
             tasks: Mutex::new(HashMap::new()),
@@ -120,10 +129,10 @@ impl Scanner {
         let settings = settings::load(&self.db).await?;
         if !plan.terms.is_empty() {
             let due = self.due_sources(settings.search.interval_hours).await?;
-            let (web, http): (Vec<SourceRow>, Vec<SourceRow>) =
-                due.into_iter().partition(|s| s.kind() == SourceKind::WebSearch);
-            for source in web {
-                self.queue_web_search(&source, settings.search.interval_hours)
+            let (agents, http): (Vec<SourceRow>, Vec<SourceRow>) =
+                due.into_iter().partition(|s| s.kind().is_agent());
+            for source in agents {
+                self.queue_agent_search(&source, settings.search.interval_hours)
                     .await?;
             }
             if !http.is_empty() && !self.scanning.swap(true, Ordering::SeqCst) {
@@ -177,7 +186,8 @@ impl Scanner {
         Ok(())
     }
 
-    async fn queue_web_search(&self, source: &SourceRow, interval_hours: u32) -> anyhow::Result<()> {
+    /// Queues the agent task that searches a web search or browser source.
+    async fn queue_agent_search(&self, source: &SourceRow, interval_hours: u32) -> anyhow::Result<()> {
         self.schedule_next(source, interval_hours).await?;
         if tasks::active_for_source(&self.db, source.id).await? {
             return Ok(());
@@ -189,9 +199,14 @@ impl Scanner {
         .bind(now())
         .fetch_one(&self.db)
         .await?;
+        let kind = if source.kind() == SourceKind::Browser {
+            TaskKind::BrowserSearch
+        } else {
+            TaskKind::Search
+        };
         let task_id = tasks::create(
             &self.db,
-            TaskKind::Search,
+            kind,
             Some(source.id),
             Some(json!({ "scanId": scan_id })),
         )
@@ -411,7 +426,7 @@ impl Scanner {
         sink.log(LogKind::Info, "Task started", None).await;
         let outcome = async {
             let kind = TaskKind::parse(&row.kind).context("unknown task kind")?;
-            let turn = Turn {
+            let mut turn = Turn {
                 cwd: self.config.data_dir.join("work").join(format!("task-{task_id}")),
                 instructions: agent::instructions(&self.config.agent_dir, kind.skill())?,
                 prompt: tasks::prompt(&self.db, &row).await?,
@@ -419,7 +434,34 @@ impl Scanner {
                 timeout: kind.timeout(),
                 browser: None,
             };
-            agent::run_turn(&self.codex, &sink, turn, stop).await
+            if !kind.uses_browser() {
+                return agent::run_turn(&self.codex, &sink, turn, stop).await;
+            }
+            // Same rule as for applications: one agent in the browser at a
+            // time, and the tabs it opened closed afterwards.
+            let mut stop = stop;
+            sink.activity("Waiting for the browser".to_string()).await;
+            let _permit = tokio::select! {
+                permit = self.browser.form_slot.acquire() => permit?,
+                _ = stop.wait_for(|s| *s) => return Ok(agent::TurnEnd::Cancelled),
+            };
+            let _lease = self.browser.lease();
+            self.browser.ensure().await.context("Chrome did not start")?;
+            let before = browser::tab_ids(&self.browser.tabs());
+            turn.browser = Some(BrowserTurn {
+                cdp_endpoint: self.browser.cdp_endpoint(),
+                questr_tool_timeout: Duration::from_secs(120),
+            });
+            let result = agent::run_turn(&self.codex, &sink, turn, stop).await;
+            let left: Vec<String> = self
+                .browser
+                .tabs()
+                .into_iter()
+                .map(|t| t.target_id)
+                .filter(|id| !before.contains(id))
+                .collect();
+            self.browser.close_tabs(&left).await;
+            result
         }
         .await;
         let (status, error) = match tasks::finish(&self.db, &row, outcome).await {

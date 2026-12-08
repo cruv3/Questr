@@ -79,7 +79,9 @@ agent needs and until when it waits:
   view, submits it there or not, and clicks **Done**.
 - Every request has **Cancel application**: nothing is submitted.
 
-Planned: failed steps with **Retry**.
+Below them, **Failed:** the newest run of an open job that failed, with
+the step, its error, **Retry**, **Show the log**, **Open the job** and
+**Hide**. The sidebar badge counts requests and failed runs.
 
 ## Browser
 
@@ -139,7 +141,10 @@ What Questr searches for, and where.
 - **Sorting new jobs**: the triage runs with their result ("14 kept, 26
   skipped") and their logs.
 - **Search now** in the header searches all sources at once.
-- Later: logging in to sites through the live browser view.
+- LinkedIn and XING are presets read by an agent in the browser. A source
+  that could not be learned offers **Search in the browser**. A browser
+  source that needs a login says so, with a **Log in** button that opens
+  the Browser page.
 
 ## Documents
 

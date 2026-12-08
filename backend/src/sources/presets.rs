@@ -15,8 +15,10 @@ pub struct Preset {
     /// Hosts that mean this preset when the user adds an address.
     pub hosts: &'static [&'static str],
     pub description: &'static str,
-    /// `None`: an agent searches the web on every scan.
+    /// `None`: an agent searches on every scan (the web, or the site in
+    /// the browser when `browser` is set).
     pub recipe: Option<Recipe>,
+    pub browser: bool,
     pub interval_hours: Option<i64>,
 }
 
@@ -34,7 +36,7 @@ pub struct PresetView {
 pub const WEB_SEARCH_URL: &str = "questr:web-search";
 
 pub fn all() -> Vec<Preset> {
-    vec![bundesagentur(), arbeitnow(), web_search()]
+    vec![bundesagentur(), arbeitnow(), web_search(), linkedin(), xing()]
 }
 
 pub fn find(key: &str) -> Option<Preset> {
@@ -73,6 +75,7 @@ pub fn bundesagentur() -> Preset {
         url: "https://www.arbeitsagentur.de/jobsuche/",
         hosts: &["arbeitsagentur.de", "rest.arbeitsagentur.de"],
         description: "Germany's largest job board, run by the federal employment agency. Read through its public API.",
+        browser: false,
         recipe: Some(Recipe {
             url: "https://rest.arbeitsagentur.de/jobboerse/jobsuche-service/pc/v6/jobs?was={query}&wo={location}&umkreis={radius}&angebotsart=1&veroeffentlichtseit=14&pav=false&size=50&page={page}".into(),
             remote_url: None,
@@ -108,6 +111,7 @@ pub fn arbeitnow() -> Preset {
         url: "https://www.arbeitnow.com/",
         hosts: &["arbeitnow.com"],
         description: "Jobs in Germany and Europe, many in English, often with visa sponsorship. A feed of new postings.",
+        browser: false,
         recipe: Some(Recipe {
             url: "https://www.arbeitnow.com/api/job-board-api?page={page}".into(),
             remote_url: None,
@@ -142,6 +146,35 @@ pub fn web_search() -> Preset {
         url: WEB_SEARCH_URL,
         hosts: &[],
         description: "An agent searches the web for postings on companies' own career pages. Uses tokens, so it runs once a day.",
+        browser: false,
+        recipe: None,
+        interval_hours: Some(24),
+    }
+}
+
+/// LinkedIn's job search, in Questr's Chrome with the user's login.
+pub fn linkedin() -> Preset {
+    Preset {
+        key: "linkedin",
+        name: "LinkedIn",
+        url: "https://www.linkedin.com/jobs/",
+        hosts: &["linkedin.com", "de.linkedin.com"],
+        description: "Searched by an agent in Questr's browser with your login. Log in once on the Browser page. Uses tokens, so it runs once a day.",
+        browser: true,
+        recipe: None,
+        interval_hours: Some(24),
+    }
+}
+
+/// XING's job search, in Questr's Chrome with the user's login.
+pub fn xing() -> Preset {
+    Preset {
+        key: "xing",
+        name: "XING",
+        url: "https://www.xing.com/jobs/",
+        hosts: &["xing.com"],
+        description: "Searched by an agent in Questr's browser with your login. Log in once on the Browser page. Uses tokens, so it runs once a day.",
+        browser: true,
         recipe: None,
         interval_hours: Some(24),
     }

@@ -6,7 +6,10 @@ description: Read a job posting from its link, save its details, and score how w
 # Score a job
 
 1. Call `get_job` for the link, and `get_profile` for the user.
-2. Read the posting. Try in this order and stop at the first that works:
+2. Read the posting. If `get_job` already has the full posting text (a
+   search in the browser saved it, because the page needs a login), use
+   that text and skip reading the page. Otherwise try in this order and
+   stop at the first that works:
    - `curl -sL --max-time 30 -A "Mozilla/5.0" "<url>"` and extract the text.
      Many job sites put the posting in a JSON-LD block
      (`<script type="application/ld+json">` with `"@type": "JobPosting"`);

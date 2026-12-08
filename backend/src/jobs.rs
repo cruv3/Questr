@@ -592,6 +592,37 @@ async fn activity_cards(
 
 // ---------------------------------------------------------------- API
 
+/// Failed runs that wait for the user: the newest run of an open job, not
+/// put aside.
+pub async fn failed(State(app): State<AppState>) -> ApiResult<Json<Vec<RunCard>>> {
+    Ok(Json(
+        activity_cards(
+            &app.db,
+            "SELECT r.* FROM runs r JOIN jobs j ON j.id = r.job_id
+             WHERE r.status = 'failed' AND r.hidden_at IS NULL
+               AND j.status NOT IN ('applied', 'dismissed', 'skipped')
+               AND r.id = (SELECT MAX(id) FROM runs WHERE job_id = r.job_id)
+             ORDER BY r.id DESC LIMIT 30",
+            None,
+        )
+        .await?,
+    ))
+}
+
+/// Puts a failed run aside.
+pub async fn hide_run(State(app): State<AppState>, Path(run_id): Path<i64>) -> ApiResult<Json<serde_json::Value>> {
+    let job_id: Option<i64> = sqlx::query_scalar("UPDATE runs SET hidden_at = ? WHERE id = ? RETURNING job_id")
+        .bind(now())
+        .bind(run_id)
+        .fetch_optional(&app.db)
+        .await?;
+    let Some(job_id) = job_id else {
+        return Err(ApiError::not_found("No such run."));
+    };
+    app.events.job_changed(job_id);
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
 #[derive(Deserialize, TS)]
 #[ts(export)]
 pub struct AddJobRequest {

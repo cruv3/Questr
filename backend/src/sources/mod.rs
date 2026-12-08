@@ -141,6 +141,9 @@ pub enum SourceKind {
     Recipe,
     /// An agent searches the web on every scan.
     WebSearch,
+    /// An agent searches the site in Questr's Chrome, with the user's
+    /// login (LinkedIn, Xing, or any site that needs a browser).
+    Browser,
 }
 
 impl SourceKind {
@@ -148,14 +151,19 @@ impl SourceKind {
         match self {
             Self::Recipe => "recipe",
             Self::WebSearch => "web_search",
+            Self::Browser => "browser",
         }
     }
     pub fn parse(s: &str) -> Self {
-        if s == "web_search" {
-            Self::WebSearch
-        } else {
-            Self::Recipe
+        match s {
+            "web_search" => Self::WebSearch,
+            "browser" => Self::Browser,
+            _ => Self::Recipe,
         }
+    }
+    /// Sources an agent reads on every scan (no recipe).
+    pub fn is_agent(self) -> bool {
+        matches!(self, Self::WebSearch | Self::Browser)
     }
 }
 
@@ -342,6 +350,8 @@ pub async fn source_views(db: &SqlitePool) -> anyhow::Result<Vec<SourceView>> {
                 } else {
                     what.to_string()
                 }
+            }).or_else(|| {
+                (row.kind() == SourceKind::Browser).then(|| "agent in the browser, with your login".to_string())
             }),
             interval_hours: row.interval_hours,
             next_scan_at: row.next_scan_at,
@@ -579,6 +589,8 @@ pub async fn add_source(
             p.url.to_string(),
             if p.recipe.is_some() {
                 SourceKind::Recipe
+            } else if p.browser {
+                SourceKind::Browser
             } else {
                 SourceKind::WebSearch
             },
@@ -611,7 +623,7 @@ pub async fn add_source(
     if let Some(id) = existing {
         return Ok((id, true));
     }
-    let status = if recipe.is_some() || kind == SourceKind::WebSearch {
+    let status = if recipe.is_some() || kind.is_agent() {
         SourceStatus::Active
     } else {
         SourceStatus::Learning
@@ -660,6 +672,10 @@ pub async fn add(
 pub struct UpdateSourceRequest {
     #[ts(optional)]
     pub enabled: Option<bool>,
+    /// Read the site with an agent in the browser from now on (for sites
+    /// that need a login or JavaScript).
+    #[ts(optional)]
+    pub use_browser: Option<bool>,
     #[ts(optional)]
     pub name: Option<String>,
 }
@@ -679,6 +695,20 @@ pub async fn update(
             .bind(id)
             .execute(&app.db)
             .await?;
+    }
+    if req.use_browser == Some(true) {
+        if tasks::active_for_source(&app.db, id).await? {
+            return Err(ApiError::bad_request("An agent is working on this source; wait or stop it first."));
+        }
+        sqlx::query(
+            "UPDATE sources SET kind = 'browser', status = 'active', status_detail = NULL,
+                 interval_hours = COALESCE(interval_hours, 24), next_scan_at = ?, updated_at = ? WHERE id = ?",
+        )
+        .bind(now())
+        .bind(now())
+        .bind(id)
+        .execute(&app.db)
+        .await?;
     }
     if let Some(name) = req.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
         sqlx::query("UPDATE sources SET name = ?, updated_at = ? WHERE id = ?")
@@ -709,7 +739,7 @@ pub async fn learn(State(app): State<AppState>, Path(id): Path<i64>) -> ApiResul
         return Err(ApiError::not_found("No such source."));
     };
     if row.kind() != SourceKind::Recipe {
-        return Err(ApiError::bad_request("The web search needs no learning."));
+        return Err(ApiError::bad_request("This source is read by an agent; it needs no learning."));
     }
     if tasks::active_for_source(&app.db, id).await? {
         return Err(ApiError::bad_request(
