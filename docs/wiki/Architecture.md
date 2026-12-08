@@ -153,6 +153,25 @@ talks JSON-RPC with it over stdin and stdout. Checked in the Phase 0 spike:
 - `thread/resume`: continue a thread later, for example after a checkpoint
   or for the next chat message.
 
+How Questr uses it (Phase 2):
+
+- **One app-server process** serves every step. It starts on first use and
+  again if it exits. Each step is its own thread; the backend routes events
+  by `threadId`.
+- **Instructions:** the backend reads `agent/instructions.md` (shared rules)
+  and the step's `agent/skills/<name>/SKILL.md`, and passes both as
+  `developerInstructions` in `thread/start`. Passing a skill as a `skill`
+  input item does not load it: in a test the agent first had to search the
+  disk for the file.
+- **Per-step config:** `thread/start` takes config overrides. The backend
+  sets the step's own Questr MCP URL there (see below) and turns off apps
+  and plugins for text-only steps.
+- **Events:** `item/started` gives the "Now" line, `item/completed` the log
+  entry, `item/agentMessage/delta` the text as it is typed,
+  `thread/tokenUsage/updated` the token use, `turn/completed` the end.
+- Codex runs with `approval_policy = "never"`; any request it still sends
+  is declined.
+
 The app-server is marked experimental by Codex. We pin the Codex version in
 the image and update it on purpose, with a test run.
 
@@ -181,6 +200,13 @@ score job ──► ┌─ write cover letter ─┐ ──► fill in applicati
   failed step can be retried alone.
 - Each step has its own skill in `agent/skills/`, for example
   `score-job`, `write-cover-letter`, `tailor-cv` and `fill-application-form`.
+- A step counts as done only if it saved its result through the MCP server
+  (a score, a document). An agent that just ends with a message fails the
+  step, with its last message in the log.
+- State lives in SQLite. After a restart, interrupted runs go back into the
+  queue; finished steps are kept. A failed or stopped run can be retried,
+  and only its unfinished steps run again.
+- A step that runs longer than 20 minutes is stopped.
 
 ### Settings live in the web UI
 
@@ -241,7 +267,19 @@ server.
 
 The backend offers its own MCP server to the agent. Agents read and change
 Questr's data only through it. They do not write files that the backend
-then has to parse. Example tools:
+then has to parse.
+
+- It runs on the backend's port at `/mcp/{token}` (Streamable HTTP, JSON
+  responses only). Each step gets a new random token, so every tool call
+  belongs to exactly one step and job. The token stops working when the
+  step ends.
+- Each step sees only the tools it needs. In Phase 2: `get_profile` and
+  `get_job` for all; `save_job_details` and `save_score` for scoring;
+  `save_cover_letter` or `save_cv` for the documents.
+- Tool input schemas come from the Rust types (`schemars`), with all
+  sub-schemas inlined.
+
+Planned tools:
 
 - `get_profile`, `update_profile`
 - `get_preferences`, `update_preferences`, `add_rule` (for example "no jobs
@@ -341,9 +379,15 @@ edited in the profile.
   The master CV lives in the profile, and the user can change it in the
   Assistant chat ("add my new job", "make it one page").
 - An agent writes the content of a cover letter or CV as structured data
-  through `save_document`. The backend turns it into a PDF with Typst, from a
-  small set of templates. Typst can probably run as a Rust library inside the
-  backend, with no extra process (to verify).
+  (`save_cover_letter`, `save_cv`). The backend turns it into a PDF with
+  Typst, from templates in `backend/templates/`.
+- Typst runs as a Rust library inside the backend: an in-memory Typst
+  "world" with the template, the data as `data.json`, and fonts (Typst's
+  built-in fonts plus the system fonts; the templates prefer Liberation
+  Sans). No extra process and no files on disk. Text from the agent is
+  data, never Typst markup, so it cannot break the template.
+- The tool replies with the page count. A cover letter must fit on one page
+  and a CV on two; otherwise the agent shortens it and saves again.
 - Every version is kept: the PDF, its source data, the job and the run it
   belongs to.
 - The UI shows a preview right away: on the job page, in the approval queue

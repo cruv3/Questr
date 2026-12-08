@@ -25,7 +25,7 @@ ARG CODEX_VERSION=0.163.0
 ARG PLAYWRIGHT_MCP_VERSION=0.0.86
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      chromium fonts-liberation fonts-noto-color-emoji ca-certificates tini git \
+      chromium fonts-liberation fonts-noto-color-emoji ca-certificates tini git curl python3 \
  && rm -rf /var/lib/apt/lists/*
 # Codex is pinned: Questr drives its experimental app-server protocol.
 RUN npm install -g @openai/codex@${CODEX_VERSION} @playwright/mcp@${PLAYWRIGHT_MCP_VERSION} \
@@ -33,6 +33,7 @@ RUN npm install -g @openai/codex@${CODEX_VERSION} @playwright/mcp@${PLAYWRIGHT_M
 
 COPY --from=backend /backend/target/release/questr /usr/local/bin/questr
 COPY --from=web /web/dist /opt/questr/web
+COPY agent/ /opt/questr/agent/
 COPY docker/codex-config.toml /opt/questr/codex-config.toml
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 # Files from the build context may lack read permission for others.
@@ -42,6 +43,7 @@ RUN chmod -R a+rX /opt/questr && chmod 755 /usr/local/bin/entrypoint.sh \
 ENV QUESTR_PORT=8080 \
     QUESTR_DATA_DIR=/data \
     QUESTR_WEB_DIR=/opt/questr/web \
+    QUESTR_AGENT_DIR=/opt/questr/agent \
     CODEX_HOME=/data/codex \
     HOME=/data/home \
     CHROME_BIN=/usr/bin/chromium

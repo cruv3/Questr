@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { NavLink, Outlet } from 'react-router';
 import { api } from '../api/client';
+import { useLiveEvents } from '../api/events';
 import { formatBytes } from '../lib/format';
 import { Logo } from './Logo';
 
@@ -25,6 +26,13 @@ const NAV: { to: string; label: string; icon: LucideIcon; attention?: boolean }[
 ];
 
 export function AppLayout() {
+  useLiveEvents();
+  const activity = useQuery({ queryKey: ['activity'], queryFn: api.activity });
+  const running = activity.data?.running.length ?? 0;
+  const badges: Record<string, string | undefined> = {
+    '/activity': running > 0 ? `${running} running` : undefined,
+  };
+
   return (
     <div className="app">
       <aside className="sidebar">
@@ -37,6 +45,7 @@ export function AppLayout() {
             <NavLink key={to} to={to} className={({ isActive }) => navClass(isActive, attention)}>
               <Icon size={18} />
               <span>{label}</span>
+              {badges[to] && <span className="badge">{badges[to]}</span>}
             </NavLink>
           ))}
         </nav>

@@ -18,9 +18,15 @@ async fn main() -> anyhow::Result<()> {
     let state = AppState::new(pool, config).await?;
 
     let listener = tokio::net::TcpListener::bind(&addr).await?;
+    state.start().await?;
     tracing::info!(%addr, "listening");
+    let events = state.events.clone();
     axum::serve(listener, router(state))
-        .with_graceful_shutdown(shutdown_signal())
+        .with_graceful_shutdown(async move {
+            shutdown_signal().await;
+            // Open event streams would keep the server waiting forever.
+            events.close();
+        })
         .await?;
     Ok(())
 }

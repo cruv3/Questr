@@ -1,0 +1,39 @@
+import type { DocumentKind } from '../api/generated/DocumentKind';
+import type { JobSummary } from '../api/generated/JobSummary';
+import type { RunStatus } from '../api/generated/RunStatus';
+import type { StepKind } from '../api/generated/StepKind';
+
+export const STEP_LABEL: Record<StepKind, string> = {
+  score: 'Score',
+  cover_letter: 'Cover letter',
+  cv: 'CV',
+};
+
+export const DOCUMENT_LABEL: Record<DocumentKind, string> = {
+  cover_letter: 'Cover letter',
+  cv: 'CV',
+};
+
+export const RUN_LABEL: Record<RunStatus, string> = {
+  queued: 'Queued',
+  running: 'Running',
+  done: 'Done',
+  failed: 'Failed',
+  cancelled: 'Stopped',
+};
+
+/** "Senior Engineer @ Example GmbH", or the link while the job is unread. */
+export function jobTitle(job: JobSummary): string {
+  if (!job.title) return shortUrl(job.url);
+  return job.company ? `${job.title} @ ${job.company}` : job.title;
+}
+
+export function shortUrl(url: string): string {
+  try {
+    const u = new URL(url);
+    const path = u.pathname.length > 32 ? `${u.pathname.slice(0, 32)}…` : u.pathname;
+    return `${u.hostname.replace(/^www\./, '')}${path}`;
+  } catch {
+    return url;
+  }
+}

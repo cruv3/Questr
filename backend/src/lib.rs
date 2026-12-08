@@ -1,34 +1,56 @@
 //! Questr backend: REST API, web UI hosting and (later) the agent runner.
 
+pub mod codex;
 pub mod config;
 pub mod db;
+pub mod documents;
 pub mod error;
+pub mod events;
+pub mod jobs;
+pub mod mcp;
+pub mod pipeline;
+pub mod profile;
 pub mod settings;
 pub mod system;
 
 use std::sync::Arc;
 
 use axum::Router;
-use axum::routing::get;
+use axum::routing::{get, post};
 use sqlx::SqlitePool;
 use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
 
 use crate::config::Config;
 use crate::error::ApiError;
+use crate::events::Events;
+use crate::pipeline::Pipeline;
 
 #[derive(Clone)]
 pub struct AppState {
     pub db: SqlitePool,
     pub config: Arc<Config>,
+    pub events: Events,
+    pub pipeline: Arc<Pipeline>,
 }
 
 impl AppState {
+    /// The pipeline is created but not started; see [`AppState::start`].
     pub async fn new(db: SqlitePool, config: Config) -> anyhow::Result<Self> {
+        let config = Arc::new(config);
+        let events = Events::default();
+        let pipeline = Pipeline::new(db.clone(), config.clone(), events.clone());
         Ok(Self {
             db,
-            config: Arc::new(config),
+            config,
+            events,
+            pipeline,
         })
+    }
+
+    /// Starts background work: the pipeline scheduler.
+    pub async fn start(&self) -> anyhow::Result<()> {
+        self.pipeline.start().await
     }
 }
 
@@ -38,6 +60,18 @@ pub fn router(state: AppState) -> Router {
         .route("/health", get(system::health))
         .route("/status", get(system::status))
         .route("/settings", get(settings::get).put(settings::put))
+        .route("/profile", get(profile::get).put(profile::put))
+        .route("/events", get(events::stream))
+        .route("/activity", get(jobs::activity))
+        .route("/jobs", get(jobs::list).post(jobs::add))
+        .route("/jobs/{id}", get(jobs::get).delete(jobs::delete))
+        .route("/jobs/{id}/runs", post(jobs::rerun))
+        .route("/runs/{id}", get(jobs::get_run))
+        .route("/runs/{id}/stop", post(jobs::stop_run))
+        .route("/runs/{id}/retry", post(jobs::retry_run))
+        .route("/steps/{id}/log", get(jobs::step_log))
+        .route("/steps/{id}/steer", post(jobs::steer))
+        .route("/documents/{id}/pdf", get(jobs::document_pdf))
         .fallback(|| async { ApiError::not_found("No such API route.") });
 
     let web_dir = &state.config.web_dir;
@@ -45,6 +79,8 @@ pub fn router(state: AppState) -> Router {
 
     Router::new()
         .nest("/api", api)
+        // The agent's MCP server. Same port, but only Codex calls it.
+        .route("/mcp/{token}", post(mcp::post).get(mcp::get))
         .fallback_service(web)
         .layer(TraceLayer::new_for_http())
         .with_state(state)

@@ -1,13 +1,119 @@
-import { User } from 'lucide-react';
-import { EmptyState, PageHeader } from '../components/Page';
+import { useState, type FormEvent } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { api } from '../api/client';
+import type { Profile } from '../api/generated/Profile';
+import { PageHeader } from '../components/Page';
 
 export function ProfilePage() {
+  const profile = useQuery({ queryKey: ['profile'], queryFn: api.profile });
   return (
     <>
-      <PageHeader title="Profile" description="Your CV, experience, preferences, rules and saved answers." />
-      <EmptyState icon={User} title="No profile yet">
-        Upload your CV and the agent fills in your profile. You check it and fix what is wrong.
-      </EmptyState>
+      <PageHeader
+        title="Profile"
+        description="Everything the agents know about you. They use only these facts, nothing else."
+      />
+      {profile.isError && <p className="error">{profile.error.message}</p>}
+      {profile.data && <ProfileForm initial={profile.data} />}
     </>
+  );
+}
+
+function ProfileForm({ initial }: { initial: Profile }) {
+  const queryClient = useQueryClient();
+  const [draft, setDraft] = useState(initial);
+  const save = useMutation({
+    mutationFn: () => api.saveProfile(draft),
+    onSuccess: (saved) => queryClient.setQueryData(['profile'], saved),
+  });
+  const set = (patch: Partial<Profile>) => setDraft((d) => ({ ...d, ...patch }));
+  const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    save.mutate();
+  };
+
+  return (
+    <form onSubmit={submit}>
+      <section className="card">
+        <h2>Contact</h2>
+        <div className="field-grid">
+          <label>
+            Name
+            <input value={draft.name} onChange={(e) => set({ name: e.target.value })} />
+          </label>
+          <label>
+            Email
+            <input type="email" value={draft.email} onChange={(e) => set({ email: e.target.value })} />
+          </label>
+          <label>
+            Phone
+            <input value={draft.phone} onChange={(e) => set({ phone: e.target.value })} />
+          </label>
+          <label>
+            Address
+            <input
+              value={draft.address}
+              onChange={(e) => set({ address: e.target.value })}
+              placeholder="City, or full address"
+            />
+          </label>
+        </div>
+        <label className="field">
+          Links
+          <textarea
+            rows={2}
+            value={draft.links}
+            onChange={(e) => set({ links: e.target.value })}
+            placeholder="One per line: website, LinkedIn, GitHub"
+          />
+        </label>
+      </section>
+
+      <section className="card">
+        <h2>Master CV</h2>
+        <p className="muted">
+          Every job, degree, project and skill, with dates and results. Each tailored CV is built from this text,
+          so more detail here means better documents. Plain text or Markdown.
+        </p>
+        <textarea
+          className="big"
+          rows={18}
+          value={draft.masterCv}
+          onChange={(e) => set({ masterCv: e.target.value })}
+        />
+      </section>
+
+      <section className="card">
+        <h2>Preferences and style</h2>
+        <label className="field">
+          What you are looking for
+          <textarea
+            rows={4}
+            value={draft.preferences}
+            onChange={(e) => set({ preferences: e.target.value })}
+            placeholder="Roles, places, remote or on-site, salary, and what you never want."
+          />
+          <small className="muted">Used for the score.</small>
+        </label>
+        <label className="field">
+          Writing style
+          <textarea
+            rows={3}
+            value={draft.writingStyle}
+            onChange={(e) => set({ writingStyle: e.target.value })}
+            placeholder='For example "short and direct, not too formal".'
+          />
+          <small className="muted">Used for cover letters.</small>
+        </label>
+      </section>
+
+      <div className="save-bar">
+        {save.isError && <span className="error">{save.error.message}</span>}
+        {save.isSuccess && !dirty && <span className="muted">Saved.</span>}
+        <button className="primary" type="submit" disabled={!dirty || save.isPending}>
+          {save.isPending ? 'Saving…' : 'Save profile'}
+        </button>
+      </div>
+    </form>
   );
 }

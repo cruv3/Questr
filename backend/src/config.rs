@@ -11,6 +11,10 @@ pub struct Config {
     pub data_dir: PathBuf,
     /// `QUESTR_WEB_DIR`, the built web app. Set by the Docker image.
     pub web_dir: PathBuf,
+    /// `QUESTR_AGENT_DIR`: instructions and skills for the agent (`agent/`).
+    pub agent_dir: PathBuf,
+    /// `QUESTR_CODEX_BIN`, default `codex`.
+    pub codex_bin: String,
 }
 
 impl Config {
@@ -23,10 +27,14 @@ impl Config {
         };
         let data_dir = env_path("QUESTR_DATA_DIR", "/data");
         let web_dir = env_path("QUESTR_WEB_DIR", "../web/dist");
+        let agent_dir = env_path("QUESTR_AGENT_DIR", "../agent");
+        let codex_bin = std::env::var("QUESTR_CODEX_BIN").unwrap_or_else(|_| "codex".to_string());
         Ok(Self {
             port,
             data_dir,
             web_dir,
+            agent_dir,
+            codex_bin,
         })
     }
 

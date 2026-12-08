@@ -5,7 +5,9 @@ how well they match you, writes tailored applications and emails, and fills
 in application forms for you. You stay in control: Questr asks before it
 sends anything.
 
-> **Status:** early development. Nothing works yet.
+> **Status:** early development. You can paste a job link and get a score,
+> a cover letter and a tailored CV as PDFs. Job search, the browser and Gmail
+> come next.
 
 ## Planned features
 
@@ -19,14 +21,23 @@ sends anything.
 
 ## Quick start
 
-Questr is not useful yet: Phase 1 has the layout and the settings. To try it from a clone of this repository:
+From a clone of this repository:
 
 ```bash
 docker compose up -d --build
+docker exec -it questr codex login --device-auth   # once; uses your ChatGPT account
 ```
 
-Open http://localhost:8080.
-If port 8080 is taken, start with `QUESTR_HOST_PORT=8096 docker compose up -d`.
+Open http://localhost:8080. If port 8080 is taken, start with
+`QUESTR_HOST_PORT=8096 docker compose up -d`.
+
+1. **Profile:** enter your contact data and your master CV (every job,
+   degree and skill). The agents use only these facts.
+2. **Jobs:** paste the link of a job posting and click **Add and run**.
+3. **Activity:** watch the agent read and score the job, then write the
+   cover letter and the CV in parallel. Click a card for the live log; you
+   can send the agent a message while a step runs ("write it in German").
+4. The PDFs show up on the job in the **Jobs** list. Every version is kept.
 
 The web UI has no login, and it controls a browser with your logged-in
 sessions. Anyone who can reach the port can use it. Keep it on `localhost`
@@ -35,9 +46,14 @@ never expose it to the internet.
 
 ## Development
 
-Requirements: Rust (stable), Node.js 22.
+Requirements: Rust (stable), Node.js 22, and the Codex CLI in the version
+pinned in `docker/Dockerfile`.
 
 ```bash
+# Codex keeps its login in the data folder (CODEX_HOME=<data>/codex)
+mkdir -p data/codex && cp docker/codex-config.toml data/codex/config.toml
+CODEX_HOME=data/codex codex login
+
 # Backend on :8080, with its data in ./data
 cd backend
 QUESTR_DATA_DIR=../data cargo run
@@ -56,9 +72,9 @@ npm run dev
 
 | Path | Contents |
 |---|---|
-| `backend/` | Rust API server (axum, SQLite) |
+| `backend/` | Rust server: API, pipeline, Codex client, MCP server, PDF rendering (Typst) |
 | `web/` | Web app (React, Vite, TypeScript) |
-| `agent/` | Codex skills and MCP server config |
+| `agent/` | Instructions and skills for the agent (one skill per pipeline step) |
 | `docker/` | Dockerfile, entrypoint and Codex config for the image |
 | `compose.yaml` | docker-compose file |
 | `spikes/` | Phase 0 prototypes, to be removed |

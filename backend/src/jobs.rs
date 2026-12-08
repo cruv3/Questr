@@ -1,0 +1,782 @@
+//! Jobs, pipeline runs, steps, step logs and documents: storage and the
+//! REST API around them. The pipeline itself is in `pipeline.rs`.
+
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::header;
+use axum::response::IntoResponse;
+use serde::{Deserialize, Serialize};
+// Dynamic SQL here only joins constant fragments, never user input.
+use sqlx::{AssertSqlSafe, FromRow, SqlitePool};
+use ts_rs::TS;
+
+use crate::AppState;
+use crate::db::now;
+use crate::documents::DocumentKind;
+use crate::error::{ApiError, ApiResult};
+
+// ---------------------------------------------------------------- types
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum StepKind {
+    Score,
+    CoverLetter,
+    Cv,
+}
+
+impl StepKind {
+    /// The steps of a pipeline run, in order.
+    pub const PIPELINE: [StepKind; 3] = [StepKind::Score, StepKind::CoverLetter, StepKind::Cv];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Score => "score",
+            Self::CoverLetter => "cover_letter",
+            Self::Cv => "cv",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::PIPELINE.into_iter().find(|k| k.as_str() == s)
+    }
+
+    /// Steps that must be done before this one starts.
+    pub fn needs(self) -> &'static [StepKind] {
+        match self {
+            Self::Score => &[],
+            Self::CoverLetter | Self::Cv => &[StepKind::Score],
+        }
+    }
+
+    /// The skill in `agent/skills/` that tells the agent what to do.
+    pub fn skill(self) -> &'static str {
+        match self {
+            Self::Score => "score-job",
+            Self::CoverLetter => "write-cover-letter",
+            Self::Cv => "tailor-cv",
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum StepStatus {
+    Pending,
+    Running,
+    Done,
+    Failed,
+    Cancelled,
+}
+
+impl StepStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Running => "running",
+            Self::Done => "done",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+        }
+    }
+
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "running" => Self::Running,
+            "done" => Self::Done,
+            "failed" => Self::Failed,
+            "cancelled" => Self::Cancelled,
+            _ => Self::Pending,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum RunStatus {
+    Queued,
+    Running,
+    Done,
+    Failed,
+    Cancelled,
+}
+
+impl RunStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::Running => "running",
+            Self::Done => "done",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+        }
+    }
+
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "running" => Self::Running,
+            "done" => Self::Done,
+            "failed" => Self::Failed,
+            "cancelled" => Self::Cancelled,
+            _ => Self::Queued,
+        }
+    }
+
+    pub fn is_active(self) -> bool {
+        matches!(self, Self::Queued | Self::Running)
+    }
+}
+
+#[derive(Serialize, TS, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct StepView {
+    pub id: i64,
+    pub run_id: i64,
+    pub kind: StepKind,
+    pub status: StepStatus,
+    /// What the agent is doing right now, or did last.
+    pub activity: Option<String>,
+    pub error: Option<String>,
+    pub input_tokens: i64,
+    pub cached_input_tokens: i64,
+    pub output_tokens: i64,
+    pub started_at: Option<i64>,
+    pub finished_at: Option<i64>,
+}
+
+#[derive(Serialize, TS, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct RunView {
+    pub id: i64,
+    pub job_id: i64,
+    pub status: RunStatus,
+    pub created_at: i64,
+    pub started_at: Option<i64>,
+    pub finished_at: Option<i64>,
+    pub steps: Vec<StepView>,
+}
+
+#[derive(Serialize, TS, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct JobSummary {
+    pub id: i64,
+    pub url: String,
+    pub title: Option<String>,
+    pub company: Option<String>,
+    pub location: Option<String>,
+    pub status: String,
+    pub score: Option<i64>,
+    pub score_summary: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub last_run_status: Option<RunStatus>,
+}
+
+#[derive(Serialize, TS, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DocumentInfo {
+    pub id: i64,
+    pub kind: DocumentKind,
+    pub version: i64,
+    pub pages: i64,
+    pub step_id: Option<i64>,
+    pub created_at: i64,
+}
+
+#[derive(Serialize, TS, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct JobDetail {
+    pub job: JobSummary,
+    pub language: Option<String>,
+    pub description: Option<String>,
+    pub pros: Vec<String>,
+    pub cons: Vec<String>,
+    /// Newest first.
+    pub runs: Vec<RunView>,
+    /// Newest first.
+    pub documents: Vec<DocumentInfo>,
+}
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum LogKind {
+    /// Something the agent said.
+    Message,
+    Reasoning,
+    Command,
+    Tool,
+    Search,
+    /// A steering message from the user.
+    User,
+    Error,
+    /// Something Questr did, for example "step started".
+    Info,
+}
+
+impl LogKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Message => "message",
+            Self::Reasoning => "reasoning",
+            Self::Command => "command",
+            Self::Tool => "tool",
+            Self::Search => "search",
+            Self::User => "user",
+            Self::Error => "error",
+            Self::Info => "info",
+        }
+    }
+
+    fn parse(s: &str) -> Self {
+        match s {
+            "message" => Self::Message,
+            "reasoning" => Self::Reasoning,
+            "command" => Self::Command,
+            "tool" => Self::Tool,
+            "search" => Self::Search,
+            "user" => Self::User,
+            "error" => Self::Error,
+            _ => Self::Info,
+        }
+    }
+}
+
+#[derive(Serialize, TS, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct LogEntry {
+    pub id: i64,
+    pub at: i64,
+    pub kind: LogKind,
+    pub text: String,
+    /// More text, for example a command's output.
+    pub detail: Option<String>,
+}
+
+#[derive(Serialize, TS, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct RunCard {
+    pub run: RunView,
+    pub job: JobSummary,
+}
+
+#[derive(Serialize, TS, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Activity {
+    pub running: Vec<RunCard>,
+    pub queued: Vec<RunCard>,
+    /// Finished runs of the last day, newest first.
+    pub recent: Vec<RunCard>,
+}
+
+// ---------------------------------------------------------------- rows
+
+#[derive(FromRow)]
+struct JobRow {
+    id: i64,
+    url: String,
+    title: Option<String>,
+    company: Option<String>,
+    location: Option<String>,
+    status: String,
+    score: Option<i64>,
+    score_summary: Option<String>,
+    created_at: i64,
+    updated_at: i64,
+    last_run_status: Option<String>,
+}
+
+impl From<JobRow> for JobSummary {
+    fn from(r: JobRow) -> Self {
+        Self {
+            id: r.id,
+            url: r.url,
+            title: r.title,
+            company: r.company,
+            location: r.location,
+            status: r.status,
+            score: r.score,
+            score_summary: r.score_summary,
+            created_at: r.created_at,
+            updated_at: r.updated_at,
+            last_run_status: r.last_run_status.as_deref().map(RunStatus::parse),
+        }
+    }
+}
+
+const JOB_SELECT: &str = "SELECT j.id, j.url, j.title, j.company, j.location, j.status, j.score,
+        j.score_summary, j.created_at, j.updated_at,
+        (SELECT status FROM runs WHERE job_id = j.id ORDER BY id DESC LIMIT 1) AS last_run_status
+    FROM jobs j";
+
+#[derive(FromRow)]
+struct StepRow {
+    id: i64,
+    run_id: i64,
+    kind: String,
+    status: String,
+    activity: Option<String>,
+    error: Option<String>,
+    input_tokens: i64,
+    cached_input_tokens: i64,
+    output_tokens: i64,
+    started_at: Option<i64>,
+    finished_at: Option<i64>,
+}
+
+impl StepRow {
+    fn view(self) -> Option<StepView> {
+        Some(StepView {
+            id: self.id,
+            run_id: self.run_id,
+            kind: StepKind::parse(&self.kind)?,
+            status: StepStatus::parse(&self.status),
+            activity: self.activity,
+            error: self.error,
+            input_tokens: self.input_tokens,
+            cached_input_tokens: self.cached_input_tokens,
+            output_tokens: self.output_tokens,
+            started_at: self.started_at,
+            finished_at: self.finished_at,
+        })
+    }
+}
+
+const STEP_SELECT: &str = "SELECT id, run_id, kind, status, activity, error, input_tokens,
+        cached_input_tokens, output_tokens, started_at, finished_at FROM steps";
+
+#[derive(FromRow)]
+struct RunRow {
+    id: i64,
+    job_id: i64,
+    status: String,
+    created_at: i64,
+    started_at: Option<i64>,
+    finished_at: Option<i64>,
+}
+
+// ---------------------------------------------------------------- queries
+
+pub async fn job_summary(db: &SqlitePool, job_id: i64) -> anyhow::Result<Option<JobSummary>> {
+    let row: Option<JobRow> = sqlx::query_as(AssertSqlSafe(format!("{JOB_SELECT} WHERE j.id = ?")))
+        .bind(job_id)
+        .fetch_optional(db)
+        .await?;
+    Ok(row.map(Into::into))
+}
+
+pub async fn steps_of_run(db: &SqlitePool, run_id: i64) -> anyhow::Result<Vec<StepView>> {
+    let rows: Vec<StepRow> = sqlx::query_as(AssertSqlSafe(format!(
+        "{STEP_SELECT} WHERE run_id = ? ORDER BY id"
+    )))
+    .bind(run_id)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().filter_map(StepRow::view).collect())
+}
+
+pub async fn step(db: &SqlitePool, step_id: i64) -> anyhow::Result<Option<StepView>> {
+    let row: Option<StepRow> = sqlx::query_as(AssertSqlSafe(format!("{STEP_SELECT} WHERE id = ?")))
+        .bind(step_id)
+        .fetch_optional(db)
+        .await?;
+    Ok(row.and_then(StepRow::view))
+}
+
+async fn run_views(db: &SqlitePool, rows: Vec<RunRow>) -> anyhow::Result<Vec<RunView>> {
+    let mut runs = Vec::with_capacity(rows.len());
+    for r in rows {
+        runs.push(RunView {
+            steps: steps_of_run(db, r.id).await?,
+            id: r.id,
+            job_id: r.job_id,
+            status: RunStatus::parse(&r.status),
+            created_at: r.created_at,
+            started_at: r.started_at,
+            finished_at: r.finished_at,
+        });
+    }
+    Ok(runs)
+}
+
+pub async fn run(db: &SqlitePool, run_id: i64) -> anyhow::Result<Option<RunView>> {
+    let rows: Vec<RunRow> = sqlx::query_as("SELECT * FROM runs WHERE id = ?")
+        .bind(run_id)
+        .fetch_all(db)
+        .await?;
+    Ok(run_views(db, rows).await?.pop())
+}
+
+pub async fn job_detail(db: &SqlitePool, job_id: i64) -> anyhow::Result<Option<JobDetail>> {
+    let Some(job) = job_summary(db, job_id).await? else {
+        return Ok(None);
+    };
+    let (language, description, details): (Option<String>, Option<String>, Option<String>) =
+        sqlx::query_as("SELECT language, description, score_details FROM jobs WHERE id = ?")
+            .bind(job_id)
+            .fetch_one(db)
+            .await?;
+    let details: serde_json::Value = details
+        .and_then(|d| serde_json::from_str(&d).ok())
+        .unwrap_or_default();
+    let list = |key: &str| -> Vec<String> {
+        details
+            .get(key)
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default()
+    };
+    let rows: Vec<RunRow> = sqlx::query_as("SELECT * FROM runs WHERE job_id = ? ORDER BY id DESC")
+        .bind(job_id)
+        .fetch_all(db)
+        .await?;
+    let docs: Vec<(i64, String, i64, i64, Option<i64>, i64)> = sqlx::query_as(
+        "SELECT id, kind, version, pages, step_id, created_at FROM documents WHERE job_id = ? ORDER BY id DESC",
+    )
+    .bind(job_id)
+    .fetch_all(db)
+    .await?;
+    Ok(Some(JobDetail {
+        pros: list("pros"),
+        cons: list("cons"),
+        job,
+        language,
+        description,
+        runs: run_views(db, rows).await?,
+        documents: docs
+            .into_iter()
+            .filter_map(|(id, kind, version, pages, step_id, created_at)| {
+                Some(DocumentInfo {
+                    id,
+                    kind: DocumentKind::parse(&kind)?,
+                    version,
+                    pages,
+                    step_id,
+                    created_at,
+                })
+            })
+            .collect(),
+    }))
+}
+
+/// Adds a queued run with all pipeline steps.
+pub async fn create_run(db: &SqlitePool, job_id: i64) -> anyhow::Result<i64> {
+    let mut tx = db.begin().await?;
+    let run_id: i64 = sqlx::query_scalar(
+        "INSERT INTO runs (job_id, status, created_at) VALUES (?, 'queued', ?) RETURNING id",
+    )
+    .bind(job_id)
+    .bind(now())
+    .fetch_one(&mut *tx)
+    .await?;
+    for kind in StepKind::PIPELINE {
+        sqlx::query("INSERT INTO steps (run_id, kind, status) VALUES (?, ?, 'pending')")
+            .bind(run_id)
+            .bind(kind.as_str())
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(run_id)
+}
+
+pub async fn append_log(
+    db: &SqlitePool,
+    step_id: i64,
+    kind: LogKind,
+    text: &str,
+    detail: Option<&str>,
+) -> anyhow::Result<LogEntry> {
+    let at = now();
+    let id: i64 = sqlx::query_scalar(
+        "INSERT INTO step_log (step_id, at, kind, text, detail) VALUES (?, ?, ?, ?, ?) RETURNING id",
+    )
+    .bind(step_id)
+    .bind(at)
+    .bind(kind.as_str())
+    .bind(text)
+    .bind(detail)
+    .fetch_one(db)
+    .await?;
+    Ok(LogEntry {
+        id,
+        at,
+        kind,
+        text: text.to_string(),
+        detail: detail.map(str::to_string),
+    })
+}
+
+async fn activity_cards(
+    db: &SqlitePool,
+    sql: &'static str,
+    bind: Option<i64>,
+) -> anyhow::Result<Vec<RunCard>> {
+    let mut query = sqlx::query_as::<_, RunRow>(sql);
+    if let Some(value) = bind {
+        query = query.bind(value);
+    }
+    let rows = query.fetch_all(db).await?;
+    let mut cards = Vec::new();
+    for run in run_views(db, rows).await? {
+        if let Some(job) = job_summary(db, run.job_id).await? {
+            cards.push(RunCard { run, job });
+        }
+    }
+    Ok(cards)
+}
+
+// ---------------------------------------------------------------- API
+
+#[derive(Deserialize, TS)]
+#[ts(export)]
+pub struct AddJobRequest {
+    pub url: String,
+}
+
+#[derive(Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct AddJobResponse {
+    pub job_id: i64,
+    /// The URL was already known: no new job and no new run.
+    pub duplicate: bool,
+}
+
+pub async fn list(State(app): State<AppState>) -> ApiResult<Json<Vec<JobSummary>>> {
+    let rows: Vec<JobRow> = sqlx::query_as(AssertSqlSafe(format!("{JOB_SELECT} ORDER BY j.id DESC")))
+        .fetch_all(&app.db)
+        .await?;
+    Ok(Json(rows.into_iter().map(Into::into).collect()))
+}
+
+pub async fn add(
+    State(app): State<AppState>,
+    Json(req): Json<AddJobRequest>,
+) -> ApiResult<Json<AddJobResponse>> {
+    let url = req.url.trim();
+    let parsed_ok =
+        (url.starts_with("https://") || url.starts_with("http://")) && url.len() > 10 && !url.contains(' ');
+    if !parsed_ok {
+        return Err(ApiError::bad_request(
+            "Please paste a full link that starts with https://.",
+        ));
+    }
+    if let Some(job_id) = sqlx::query_scalar::<_, i64>("SELECT id FROM jobs WHERE url = ?")
+        .bind(url)
+        .fetch_optional(&app.db)
+        .await?
+    {
+        return Ok(Json(AddJobResponse {
+            job_id,
+            duplicate: true,
+        }));
+    }
+    let t = now();
+    let job_id: i64 =
+        sqlx::query_scalar("INSERT INTO jobs (url, created_at, updated_at) VALUES (?, ?, ?) RETURNING id")
+            .bind(url)
+            .bind(t)
+            .bind(t)
+            .fetch_one(&app.db)
+            .await?;
+    create_run(&app.db, job_id).await?;
+    app.events.job_changed(job_id);
+    app.pipeline.wake();
+    Ok(Json(AddJobResponse {
+        job_id,
+        duplicate: false,
+    }))
+}
+
+pub async fn get(State(app): State<AppState>, Path(job_id): Path<i64>) -> ApiResult<Json<JobDetail>> {
+    job_detail(&app.db, job_id)
+        .await?
+        .map(Json)
+        .ok_or_else(|| ApiError::not_found("No such job."))
+}
+
+pub async fn delete(
+    State(app): State<AppState>,
+    Path(job_id): Path<i64>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let active: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM runs WHERE job_id = ? AND status IN ('queued', 'running'))",
+    )
+    .bind(job_id)
+    .fetch_one(&app.db)
+    .await?;
+    if active {
+        return Err(ApiError::bad_request("Stop the running pipeline first."));
+    }
+    sqlx::query("DELETE FROM jobs WHERE id = ?")
+        .bind(job_id)
+        .execute(&app.db)
+        .await?;
+    app.events.job_changed(job_id);
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+/// Runs the whole pipeline for a job again.
+pub async fn rerun(State(app): State<AppState>, Path(job_id): Path<i64>) -> ApiResult<Json<RunView>> {
+    if job_summary(&app.db, job_id).await?.is_none() {
+        return Err(ApiError::not_found("No such job."));
+    }
+    let active: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM runs WHERE job_id = ? AND status IN ('queued', 'running'))",
+    )
+    .bind(job_id)
+    .fetch_one(&app.db)
+    .await?;
+    if active {
+        return Err(ApiError::bad_request("This job already has a pipeline running."));
+    }
+    let run_id = create_run(&app.db, job_id).await?;
+    app.events.job_changed(job_id);
+    app.pipeline.wake();
+    run(&app.db, run_id)
+        .await?
+        .map(Json)
+        .ok_or_else(|| ApiError::not_found("No such run."))
+}
+
+pub async fn activity(State(app): State<AppState>) -> ApiResult<Json<Activity>> {
+    let db = &app.db;
+    Ok(Json(Activity {
+        running: activity_cards(
+            db,
+            "SELECT * FROM runs WHERE status = 'running' ORDER BY started_at",
+            None,
+        )
+        .await?,
+        queued: activity_cards(db, "SELECT * FROM runs WHERE status = 'queued' ORDER BY id", None).await?,
+        recent: activity_cards(
+            db,
+            "SELECT * FROM runs WHERE status IN ('done', 'failed', 'cancelled') AND finished_at > ?
+             ORDER BY finished_at DESC LIMIT 20",
+            Some(now() - 24 * 3600),
+        )
+        .await?,
+    }))
+}
+
+pub async fn get_run(State(app): State<AppState>, Path(run_id): Path<i64>) -> ApiResult<Json<RunCard>> {
+    let Some(run) = run(&app.db, run_id).await? else {
+        return Err(ApiError::not_found("No such run."));
+    };
+    let job = job_summary(&app.db, run.job_id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("No such job."))?;
+    Ok(Json(RunCard { run, job }))
+}
+
+pub async fn step_log(
+    State(app): State<AppState>,
+    Path(step_id): Path<i64>,
+) -> ApiResult<Json<Vec<LogEntry>>> {
+    let rows: Vec<(i64, i64, String, String, Option<String>)> =
+        sqlx::query_as("SELECT id, at, kind, text, detail FROM step_log WHERE step_id = ? ORDER BY id")
+            .bind(step_id)
+            .fetch_all(&app.db)
+            .await?;
+    Ok(Json(
+        rows.into_iter()
+            .map(|(id, at, kind, text, detail)| LogEntry {
+                id,
+                at,
+                kind: LogKind::parse(&kind),
+                text,
+                detail,
+            })
+            .collect(),
+    ))
+}
+
+pub async fn document_pdf(
+    State(app): State<AppState>,
+    Path(doc_id): Path<i64>,
+) -> ApiResult<impl IntoResponse> {
+    let row: Option<(Vec<u8>, String, i64)> =
+        sqlx::query_as("SELECT pdf, kind, version FROM documents WHERE id = ?")
+            .bind(doc_id)
+            .fetch_optional(&app.db)
+            .await?;
+    let Some((pdf, kind, version)) = row else {
+        return Err(ApiError::not_found("No such document."));
+    };
+    let filename = format!("{}-v{version}.pdf", kind.replace('_', "-"));
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/pdf".to_string()),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("inline; filename=\"{filename}\""),
+            ),
+            (
+                header::CACHE_CONTROL,
+                "private, max-age=31536000, immutable".to_string(),
+            ),
+        ],
+        pdf,
+    ))
+}
+
+#[derive(Deserialize, TS)]
+#[ts(export)]
+pub struct SteerRequest {
+    pub text: String,
+}
+
+pub async fn steer(
+    State(app): State<AppState>,
+    Path(step_id): Path<i64>,
+    Json(req): Json<SteerRequest>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let text = req.text.trim();
+    if text.is_empty() {
+        return Err(ApiError::bad_request("The message is empty."));
+    }
+    app.pipeline
+        .steer(step_id, text)
+        .await
+        .map_err(|e| ApiError::bad_request(format!("{e:#}")))?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+pub async fn stop_run(
+    State(app): State<AppState>,
+    Path(run_id): Path<i64>,
+) -> ApiResult<Json<serde_json::Value>> {
+    if !app.pipeline.stop(run_id).await? {
+        return Err(ApiError::bad_request("This run is not running."));
+    }
+    if let Some(run) = run(&app.db, run_id).await? {
+        app.events.job_changed(run.job_id);
+    }
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+pub async fn retry_run(
+    State(app): State<AppState>,
+    Path(run_id): Path<i64>,
+) -> ApiResult<Json<serde_json::Value>> {
+    if !app.pipeline.retry(run_id).await? {
+        return Err(ApiError::bad_request(
+            "Only a failed or stopped run can be retried.",
+        ));
+    }
+    if let Some(run) = run(&app.db, run_id).await? {
+        app.events.job_changed(run.job_id);
+    }
+    Ok(Json(serde_json::json!({ "ok": true })))
+}

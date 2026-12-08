@@ -124,6 +124,15 @@ pub fn effective(overrides: &ResourceOverrides, recommended: Resources) -> Resou
     }
 }
 
+/// The resources in use right now.
+pub async fn resources(db: &SqlitePool) -> anyhow::Result<Resources> {
+    let settings = load(db).await?;
+    Ok(effective(
+        &settings.resources,
+        recommended(system::memory_limit_bytes().await),
+    ))
+}
+
 pub async fn load(db: &SqlitePool) -> anyhow::Result<Settings> {
     let value: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = ?")
         .bind(KEY)

@@ -1,0 +1,361 @@
+//! Questr's own MCP server for the agent (Streamable HTTP, JSON responses
+//! only). Every step gets its own URL, `/mcp/{token}`, so each tool call is
+//! tied to one step and its job. A step sees only the tools it needs.
+
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use schemars::JsonSchema;
+use schemars::generate::SchemaSettings;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::AppState;
+use crate::db::now;
+use crate::documents::{self, DocumentKind};
+use crate::jobs::{self, StepKind};
+use crate::profile;
+
+/// The step a request belongs to.
+struct StepContext {
+    step_id: i64,
+    job_id: i64,
+    kind: StepKind,
+}
+
+async fn context(app: &AppState, token: &str) -> anyhow::Result<Option<StepContext>> {
+    let row: Option<(i64, i64, String)> = sqlx::query_as(
+        "SELECT s.id, r.job_id, s.kind FROM steps s JOIN runs r ON r.id = s.run_id
+         WHERE s.token = ? AND s.status = 'running'",
+    )
+    .bind(token)
+    .fetch_optional(&app.db)
+    .await?;
+    Ok(row.and_then(|(step_id, job_id, kind)| {
+        Some(StepContext {
+            step_id,
+            job_id,
+            kind: StepKind::parse(&kind)?,
+        })
+    }))
+}
+
+pub async fn post(
+    State(app): State<AppState>,
+    Path(token): Path<String>,
+    Json(msg): Json<Value>,
+) -> Response {
+    let ctx = match context(&app, &token).await {
+        Ok(Some(ctx)) => ctx,
+        Ok(None) => return (StatusCode::NOT_FOUND, "unknown or finished step").into_response(),
+        Err(err) => {
+            tracing::error!("mcp: {err:#}");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
+    let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
+    let Some(id) = msg.get("id").cloned() else {
+        // Notifications (for example notifications/initialized) get no body.
+        return StatusCode::ACCEPTED.into_response();
+    };
+    let params = msg.get("params").cloned().unwrap_or(Value::Null);
+
+    let result = match method {
+        "initialize" => Ok(json!({
+            "protocolVersion": params.get("protocolVersion").cloned().unwrap_or(json!("2025-06-18")),
+            "capabilities": { "tools": {} },
+            "serverInfo": { "name": "questr", "version": env!("CARGO_PKG_VERSION") },
+            "instructions": "Questr's data: the user's profile and the job you work on. Read and save only through these tools.",
+        })),
+        "ping" => Ok(json!({})),
+        "tools/list" => Ok(json!({ "tools": tools_for(ctx.kind) })),
+        "tools/call" => Ok(call_tool(&app, &ctx, &params).await),
+        _ => Err((-32601, format!("method not found: {method}"))),
+    };
+    let body = match result {
+        Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
+        Err((code, message)) => {
+            json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
+        }
+    };
+    Json(body).into_response()
+}
+
+pub async fn get() -> StatusCode {
+    // No server-initiated stream.
+    StatusCode::METHOD_NOT_ALLOWED
+}
+
+// ---------------------------------------------------------------- tools
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct JobDetailsArgs {
+    /// The job title as the posting writes it.
+    title: String,
+    company: String,
+    /// City, region or "Remote".
+    #[serde(default)]
+    location: Option<String>,
+    /// Language of the posting as an ISO 639-1 code, for example "de" or "en".
+    language: String,
+    /// The full posting as plain text: tasks, requirements, benefits, contact.
+    description: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ScoreArgs {
+    /// 0 to 100: how well the job fits the user's profile and preferences.
+    score: i64,
+    /// One sentence that explains the score, in English.
+    summary: String,
+    /// Short points that speak for the job, in English.
+    pros: Vec<String>,
+    /// Short points that speak against it, in English.
+    cons: Vec<String>,
+}
+
+fn schema_of<T: JsonSchema>() -> Value {
+    // Inline everything: some tool callers do not follow `$ref`.
+    let generator = SchemaSettings::draft2020_12()
+        .with(|s| s.inline_subschemas = true)
+        .into_generator();
+    let mut schema = serde_json::to_value(generator.into_root_schema_for::<T>()).unwrap_or_default();
+    if let Some(obj) = schema.as_object_mut() {
+        obj.remove("$schema");
+        obj.remove("title");
+    }
+    schema
+}
+
+fn empty_schema() -> Value {
+    json!({ "type": "object", "properties": {} })
+}
+
+fn tools_for(kind: StepKind) -> Vec<Value> {
+    let mut tools = vec![
+        json!({
+            "name": "get_profile",
+            "description": "The user's profile: contact data, master CV, job preferences and writing style. The only source of facts about the user.",
+            "inputSchema": empty_schema(),
+        }),
+        json!({
+            "name": "get_job",
+            "description": "The job this step is about: link, details, posting text and score (as far as known).",
+            "inputSchema": empty_schema(),
+        }),
+    ];
+    match kind {
+        StepKind::Score => {
+            tools.push(json!({
+                "name": "save_job_details",
+                "description": "Save what the job posting says. Call it once you have read the posting.",
+                "inputSchema": schema_of::<JobDetailsArgs>(),
+            }));
+            tools.push(json!({
+                "name": "save_score",
+                "description": "Save how well the job fits the user. Call it last.",
+                "inputSchema": schema_of::<ScoreArgs>(),
+            }));
+        }
+        StepKind::CoverLetter => tools.push(json!({
+            "name": "save_cover_letter",
+            "description": "Save the cover letter. Questr renders it as a PDF and replies with the page count. It must fit on one page; if it does not, shorten it and save again.",
+            "inputSchema": schema_of::<documents::CoverLetter>(),
+        })),
+        StepKind::Cv => tools.push(json!({
+            "name": "save_cv",
+            "description": "Save the tailored CV. Questr renders it as a PDF and replies with the page count. It should fit on two pages; if it does not, shorten it and save again.",
+            "inputSchema": schema_of::<documents::Cv>(),
+        })),
+    }
+    tools
+}
+
+fn tool_text(text: impl Into<String>, is_error: bool) -> Value {
+    json!({ "content": [{ "type": "text", "text": text.into() }], "isError": is_error })
+}
+
+async fn call_tool(app: &AppState, ctx: &StepContext, params: &Value) -> Value {
+    let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+    let args = params.get("arguments").cloned().unwrap_or(json!({}));
+    let offered = tools_for(ctx.kind)
+        .iter()
+        .any(|t| t.get("name").and_then(Value::as_str) == Some(name));
+    if !offered {
+        return tool_text(format!("Unknown tool: {name}"), true);
+    }
+    let result = match name {
+        "get_profile" => get_profile(app).await,
+        "get_job" => get_job(app, ctx).await,
+        "save_job_details" => save_job_details(app, ctx, args).await,
+        "save_score" => save_score(app, ctx, args).await,
+        "save_cover_letter" => save_document(app, ctx, DocumentKind::CoverLetter, args).await,
+        "save_cv" => save_document(app, ctx, DocumentKind::Cv, args).await,
+        _ => Ok(tool_text(format!("Unknown tool: {name}"), true)),
+    };
+    result.unwrap_or_else(|err| {
+        tracing::error!(tool = name, "mcp tool failed: {err:#}");
+        tool_text(
+            "Internal error in Questr. Try again once; if it fails again, stop.",
+            true,
+        )
+    })
+}
+
+async fn get_profile(app: &AppState) -> anyhow::Result<Value> {
+    let profile = profile::load(&app.db).await?;
+    if profile.is_empty() {
+        return Ok(tool_text(
+            "The profile is empty. The user has not entered a CV yet. Stop and say so; do not invent anything.",
+            true,
+        ));
+    }
+    Ok(tool_text(serde_json::to_string_pretty(&profile)?, false))
+}
+
+async fn get_job(app: &AppState, ctx: &StepContext) -> anyhow::Result<Value> {
+    let Some(detail) = jobs::job_detail(&app.db, ctx.job_id).await? else {
+        return Ok(tool_text("The job no longer exists.", true));
+    };
+    let job = &detail.job;
+    let value = json!({
+        "url": job.url,
+        "title": job.title,
+        "company": job.company,
+        "location": job.location,
+        "language": detail.language,
+        "description": detail.description,
+        "score": job.score,
+        "scoreSummary": job.score_summary,
+        "pros": detail.pros,
+        "cons": detail.cons,
+    });
+    Ok(tool_text(serde_json::to_string_pretty(&value)?, false))
+}
+
+fn parse_args<T: serde::de::DeserializeOwned>(args: Value) -> Result<T, Value> {
+    serde_json::from_value(args).map_err(|e| tool_text(format!("Invalid arguments: {e}"), true))
+}
+
+async fn save_job_details(app: &AppState, ctx: &StepContext, args: Value) -> anyhow::Result<Value> {
+    let a: JobDetailsArgs = match parse_args(args) {
+        Ok(a) => a,
+        Err(e) => return Ok(e),
+    };
+    if a.description.trim().len() < 200 {
+        return Ok(tool_text(
+            "The description is too short. Save the full posting text, not a summary.",
+            true,
+        ));
+    }
+    sqlx::query(
+        "UPDATE jobs SET title = ?, company = ?, location = ?, language = ?, description = ?, updated_at = ?
+         WHERE id = ?",
+    )
+    .bind(a.title.trim())
+    .bind(a.company.trim())
+    .bind(a.location.as_deref().map(str::trim))
+    .bind(a.language.trim().to_lowercase())
+    .bind(a.description.trim())
+    .bind(now())
+    .bind(ctx.job_id)
+    .execute(&app.db)
+    .await?;
+    app.events.job_changed(ctx.job_id);
+    Ok(tool_text("Saved.", false))
+}
+
+async fn save_score(app: &AppState, ctx: &StepContext, args: Value) -> anyhow::Result<Value> {
+    let a: ScoreArgs = match parse_args(args) {
+        Ok(a) => a,
+        Err(e) => return Ok(e),
+    };
+    if !(0..=100).contains(&a.score) {
+        return Ok(tool_text("The score must be between 0 and 100.", true));
+    }
+    let has_details: bool = sqlx::query_scalar("SELECT description IS NOT NULL FROM jobs WHERE id = ?")
+        .bind(ctx.job_id)
+        .fetch_one(&app.db)
+        .await?;
+    if !has_details {
+        return Ok(tool_text("Call save_job_details first.", true));
+    }
+    let details = json!({ "pros": a.pros, "cons": a.cons });
+    sqlx::query(
+        "UPDATE jobs SET score = ?, score_summary = ?, score_details = ?, status = 'scored', updated_at = ?
+         WHERE id = ?",
+    )
+    .bind(a.score)
+    .bind(a.summary.trim())
+    .bind(details.to_string())
+    .bind(now())
+    .bind(ctx.job_id)
+    .execute(&app.db)
+    .await?;
+    app.events.job_changed(ctx.job_id);
+    Ok(tool_text("Saved. You are done with this step.", false))
+}
+
+async fn save_document(
+    app: &AppState,
+    ctx: &StepContext,
+    kind: DocumentKind,
+    args: Value,
+) -> anyhow::Result<Value> {
+    let data = match documents::parse(kind, &args) {
+        Ok(data) => data,
+        Err(message) => return Ok(tool_text(message, true)),
+    };
+    let render_data = data.clone();
+    let rendered = tokio::task::spawn_blocking(move || documents::render(kind, &render_data)).await?;
+    let rendered = match rendered {
+        Ok(r) => r,
+        Err(message) => return Ok(tool_text(message, true)),
+    };
+    let version: i64 = sqlx::query_scalar(
+        "INSERT INTO documents (job_id, step_id, kind, version, data, pdf, pages, created_at)
+         VALUES (?, ?, ?, (SELECT COALESCE(MAX(version), 0) + 1 FROM documents WHERE job_id = ? AND kind = ?), ?, ?, ?, ?)
+         RETURNING version",
+    )
+    .bind(ctx.job_id)
+    .bind(ctx.step_id)
+    .bind(kind.as_str())
+    .bind(ctx.job_id)
+    .bind(kind.as_str())
+    .bind(data.to_string())
+    .bind(&rendered.pdf)
+    .bind(rendered.pages as i64)
+    .bind(now())
+    .fetch_one(&app.db)
+    .await?;
+    app.events.job_changed(ctx.job_id);
+
+    let pages = rendered.pages;
+    let max = kind.max_pages();
+    let text = if pages > max {
+        format!(
+            "Saved as version {version}, but the PDF has {pages} pages and should have at most {max}. Shorten it and save again."
+        )
+    } else {
+        format!("Saved as version {version}. The PDF has {pages} page(s). You are done with this step.")
+    };
+    Ok(tool_text(text, false))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn schemas_have_no_refs() {
+        for kind in StepKind::PIPELINE {
+            for tool in tools_for(kind) {
+                let s = tool["inputSchema"].to_string();
+                assert!(!s.contains("$ref"), "{}: {s}", tool["name"]);
+            }
+        }
+    }
+}

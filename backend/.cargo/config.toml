@@ -1,3 +1,5 @@
 [env]
 # ts-rs writes the TypeScript API types here when `cargo test` runs.
 TS_RS_EXPORT_DIR = { value = "../web/src/api/generated", relative = true }
+# JSON numbers, not bigint: ids and timestamps fit easily.
+TS_RS_LARGE_INT = "number"

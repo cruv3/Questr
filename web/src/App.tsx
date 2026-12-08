@@ -7,6 +7,7 @@ import { NeedsYouPage } from './pages/NeedsYouPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { SettingsPage } from './pages/SettingsPage';
 import { SourcesPage } from './pages/SourcesPage';
+import { WorkerPage } from './pages/WorkerPage';
 
 export function App() {
   return (
@@ -15,6 +16,7 @@ export function App() {
         <Route index element={<Navigate to="/activity" replace />} />
         <Route path="needs-you" element={<NeedsYouPage />} />
         <Route path="activity" element={<ActivityPage />} />
+        <Route path="activity/:runId" element={<WorkerPage />} />
         <Route path="jobs" element={<JobsPage />} />
         <Route path="sources" element={<SourcesPage />} />
         <Route path="assistant" element={<AssistantPage />} />

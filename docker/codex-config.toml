@@ -10,4 +10,5 @@ sandbox_mode = "danger-full-access"
 apps = true
 plugins = true
 
-# MCP servers (Questr's own and Playwright) are added with the agent runner.
+# Questr's own MCP server is added per step by the backend (each step has
+# its own URL). Playwright MCP comes with the browser steps.
