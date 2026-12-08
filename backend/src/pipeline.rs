@@ -45,7 +45,7 @@ struct LiveStep {
 pub struct Pipeline {
     db: SqlitePool,
     config: Arc<Config>,
-    codex: Codex,
+    codex: Arc<Codex>,
     events: Events,
     wake: Notify,
     /// Running runs and the switch that stops them.
@@ -59,11 +59,7 @@ enum Outcome {
 }
 
 impl Pipeline {
-    pub fn new(db: SqlitePool, config: Arc<Config>, events: Events) -> Arc<Self> {
-        let codex = Codex::new(crate::codex::CodexConfig {
-            bin: config.codex_bin.clone(),
-            home: config.codex_home(),
-        });
+    pub fn new(db: SqlitePool, config: Arc<Config>, events: Events, codex: Arc<Codex>) -> Arc<Self> {
         Arc::new(Self {
             db,
             config,
@@ -185,7 +181,13 @@ impl Pipeline {
                     }
                     let ready = step.status == StepStatus::Pending
                         && !active.contains(&step.id)
-                        && step.kind.needs().iter().all(|k| done.contains(k));
+                        // A need that is not part of this run was met
+                        // by an earlier run.
+                        && step
+                            .kind
+                            .needs()
+                            .iter()
+                            .all(|k| done.contains(k) || !steps.iter().any(|s| s.kind == *k));
                     if ready {
                         active.insert(step.id);
                         let this = self.clone();
@@ -329,7 +331,7 @@ impl Pipeline {
             let turn = server
                 .request(
                     "turn/start",
-                    json!({ "threadId": thread_id, "input": text_input(&prompt(kind, job_id, &self.db).await?) }),
+                    json!({ "threadId": thread_id, "input": text_input(&prompt(kind, step_id, job_id, &self.db).await?) }),
                 )
                 .await?;
             let turn_id = turn["turn"]["id"]
@@ -550,7 +552,7 @@ impl Pipeline {
     }
 }
 
-async fn interrupt(server: &AppServer, thread_id: &str, turn_id: &str) {
+pub(crate) async fn interrupt(server: &AppServer, thread_id: &str, turn_id: &str) {
     if let Err(err) = server
         .request(
             "turn/interrupt",
@@ -563,18 +565,26 @@ async fn interrupt(server: &AppServer, thread_id: &str, turn_id: &str) {
 }
 
 /// The user message that starts a step.
-async fn prompt(kind: StepKind, job_id: i64, db: &SqlitePool) -> anyhow::Result<String> {
-    let url: String = sqlx::query_scalar("SELECT url FROM jobs WHERE id = ?")
-        .bind(job_id)
-        .fetch_one(db)
-        .await?;
+async fn prompt(kind: StepKind, step_id: i64, job_id: i64, db: &SqlitePool) -> anyhow::Result<String> {
+    let (url, note): (String, Option<String>) = sqlx::query_as(
+        "SELECT j.url, r.note FROM steps s JOIN runs r ON r.id = s.run_id JOIN jobs j ON j.id = r.job_id
+         WHERE s.id = ? AND j.id = ?",
+    )
+    .bind(step_id)
+    .bind(job_id)
+    .fetch_one(db)
+    .await?;
     let (y, m, d) = crate::db::today();
     let task = match kind {
         StepKind::Score => format!("Read and score this job posting: {url}"),
         StepKind::CoverLetter => format!("Write the cover letter for the job at {url}."),
         StepKind::Cv => format!("Tailor the CV for the job at {url}."),
     };
-    Ok(format!("{task}\n\nToday is {y}-{m:02}-{d:02}."))
+    let note = match note.as_deref().map(str::trim) {
+        Some(note) if !note.is_empty() => format!("\n\nA note from the user for this run: {note}"),
+        _ => String::new(),
+    };
+    Ok(format!("{task}{note}\n\nToday is {y}-{m:02}-{d:02}."))
 }
 
 /// A step is done only if it saved what it was for.
@@ -615,7 +625,7 @@ fn strip_front_matter(text: &str) -> &str {
 }
 
 /// The "Now" line for an item that just started.
-fn activity_of(item: &Value) -> Option<String> {
+pub(crate) fn activity_of(item: &Value) -> Option<String> {
     Some(match item["type"].as_str()? {
         "commandExecution" => format!("Running {}", short(&clean_command(item["command"].as_str()?), 80)),
         "mcpToolCall" => format!("Calling {}", item["tool"].as_str()?.replace('_', " ")),
@@ -628,7 +638,7 @@ fn activity_of(item: &Value) -> Option<String> {
 }
 
 /// The log entry for an item that just completed.
-fn log_of(item: &Value) -> Option<(LogKind, String, Option<String>)> {
+pub(crate) fn log_of(item: &Value) -> Option<(LogKind, String, Option<String>)> {
     match item["type"].as_str()? {
         "agentMessage" => {
             let text = item["text"].as_str()?.trim();
@@ -725,7 +735,7 @@ fn short(text: &str, max: usize) -> String {
     }
 }
 
-fn truncate(text: &str, max: usize) -> String {
+pub(crate) fn truncate(text: &str, max: usize) -> String {
     if text.len() <= max {
         return text.to_string();
     }

@@ -1,8 +1,11 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ExternalLink, MessageSquare } from 'lucide-react';
+import { Link } from 'react-router';
 import { api } from '../api/client';
 import type { Profile } from '../api/generated/Profile';
 import { PageHeader } from '../components/Page';
+import { timeAgo } from '../lib/format';
 
 export function ProfilePage() {
   const profile = useQuery({ queryKey: ['profile'], queryFn: api.profile });
@@ -11,6 +14,11 @@ export function ProfilePage() {
       <PageHeader
         title="Profile"
         description="Everything the agents know about you. They use only these facts, nothing else."
+        actions={
+          <Link className="button" to="/assistant">
+            <MessageSquare size={15} /> Fill in with the Assistant
+          </Link>
+        }
       />
       {profile.isError && <p className="error">{profile.error.message}</p>}
       {profile.data && <ProfileForm initial={profile.data} />}
@@ -18,15 +26,69 @@ export function ProfilePage() {
   );
 }
 
+/** CVs for no particular job, made by the Assistant. */
+function GeneralCvs() {
+  const cvs = useQuery({ queryKey: ['profile', 'cvs'], queryFn: api.generalCvs });
+  const [shown, setShown] = useState<number | null>(null);
+  const list = cvs.data ?? [];
+  const cv = list.find((c) => c.id === shown) ?? list[0];
+  return (
+    <section className="card">
+      <h2>General CV</h2>
+      {!cv ? (
+        <p className="muted">
+          A CV for no particular job, for example for recruiters or job fairs.{' '}
+          <Link to="/assistant">Ask the Assistant</Link> to make one from your profile.
+        </p>
+      ) : (
+        <div className="doc-bar">
+          {list.length > 1 ? (
+            <select value={cv.id} onChange={(e) => setShown(Number(e.target.value))}>
+              {list.map((c) => (
+                <option key={c.id} value={c.id}>
+                  Version {c.version} · {timeAgo(c.createdAt)}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <span className="muted">
+              Version {cv.version} · {timeAgo(cv.createdAt)}
+            </span>
+          )}
+          <span className="muted small">
+            {cv.pages} page{cv.pages === 1 ? '' : 's'}
+          </span>
+          <a className="button quiet" href={cv.url} target="_blank" rel="noreferrer">
+            <ExternalLink size={14} /> Open PDF
+          </a>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function ProfileForm({ initial }: { initial: Profile }) {
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState(initial);
+  // The profile the draft started from. The Assistant can change the
+  // profile while this form is open.
+  const [base, setBase] = useState(initial);
+  const [stale, setStale] = useState(false);
   const save = useMutation({
     mutationFn: () => api.saveProfile(draft),
-    onSuccess: (saved) => queryClient.setQueryData(['profile'], saved),
+    onSuccess: (saved) => {
+      setBase(saved);
+      setStale(false);
+      queryClient.setQueryData(['profile'], saved);
+    },
   });
   const set = (patch: Partial<Profile>) => setDraft((d) => ({ ...d, ...patch }));
-  const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
+  const dirty = JSON.stringify(draft) !== JSON.stringify(base);
+  if (JSON.stringify(initial) !== JSON.stringify(base)) {
+    setBase(initial);
+    if (dirty) setStale(true);
+    else setDraft(initial);
+  }
   const submit = (e: FormEvent) => {
     e.preventDefault();
     save.mutate();
@@ -83,6 +145,8 @@ function ProfileForm({ initial }: { initial: Profile }) {
         />
       </section>
 
+      <GeneralCvs />
+
       <section className="card">
         <h2>Preferences and style</h2>
         <label className="field">
@@ -108,6 +172,11 @@ function ProfileForm({ initial }: { initial: Profile }) {
       </section>
 
       <div className="save-bar">
+        {stale && dirty && (
+          <span className="error">
+            The profile was changed meanwhile (for example by the Assistant). Saving overwrites that change.
+          </span>
+        )}
         {save.isError && <span className="error">{save.error.message}</span>}
         {save.isSuccess && !dirty && <span className="muted">Saved.</span>}
         <button className="primary" type="submit" disabled={!dirty || save.isPending}>

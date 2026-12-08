@@ -1,6 +1,7 @@
 //! Questr's own MCP server for the agent (Streamable HTTP, JSON responses
-//! only). Every step gets its own URL, `/mcp/{token}`, so each tool call is
-//! tied to one step and its job. A step sees only the tools it needs.
+//! only). Every step and every Assistant chat gets its own URL,
+//! `/mcp/{token}`, so each tool call is tied to one step (and its job) or one
+//! chat. Each sees only the tools it needs.
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -12,6 +13,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::AppState;
+use crate::assistant;
 use crate::db::now;
 use crate::documents::{self, DocumentKind};
 use crate::jobs::{self, StepKind};
@@ -24,7 +26,13 @@ struct StepContext {
     kind: StepKind,
 }
 
-async fn context(app: &AppState, token: &str) -> anyhow::Result<Option<StepContext>> {
+/// Who calls: a running pipeline step or an Assistant chat.
+enum Caller {
+    Step(StepContext),
+    Chat { chat_id: i64 },
+}
+
+async fn caller(app: &AppState, token: &str) -> anyhow::Result<Option<Caller>> {
     let row: Option<(i64, i64, String)> = sqlx::query_as(
         "SELECT s.id, r.job_id, s.kind FROM steps s JOIN runs r ON r.id = s.run_id
          WHERE s.token = ? AND s.status = 'running'",
@@ -32,13 +40,20 @@ async fn context(app: &AppState, token: &str) -> anyhow::Result<Option<StepConte
     .bind(token)
     .fetch_optional(&app.db)
     .await?;
-    Ok(row.and_then(|(step_id, job_id, kind)| {
-        Some(StepContext {
-            step_id,
-            job_id,
-            kind: StepKind::parse(&kind)?,
-        })
-    }))
+    if let Some((step_id, job_id, kind)) = row {
+        return Ok(StepKind::parse(&kind).map(|kind| {
+            Caller::Step(StepContext {
+                step_id,
+                job_id,
+                kind,
+            })
+        }));
+    }
+    let chat: Option<i64> = sqlx::query_scalar("SELECT id FROM chats WHERE token = ?")
+        .bind(token)
+        .fetch_optional(&app.db)
+        .await?;
+    Ok(chat.map(|chat_id| Caller::Chat { chat_id }))
 }
 
 pub async fn post(
@@ -46,8 +61,8 @@ pub async fn post(
     Path(token): Path<String>,
     Json(msg): Json<Value>,
 ) -> Response {
-    let ctx = match context(&app, &token).await {
-        Ok(Some(ctx)) => ctx,
+    let caller = match caller(&app, &token).await {
+        Ok(Some(caller)) => caller,
         Ok(None) => return (StatusCode::NOT_FOUND, "unknown or finished step").into_response(),
         Err(err) => {
             tracing::error!("mcp: {err:#}");
@@ -61,16 +76,30 @@ pub async fn post(
     };
     let params = msg.get("params").cloned().unwrap_or(Value::Null);
 
+    let instructions = match &caller {
+        Caller::Step(_) => {
+            "Questr's data: the user's profile and the job you work on. Read and save only through these tools."
+        }
+        Caller::Chat { .. } => {
+            "Questr's data: the user's profile and jobs. Read and change them only through these tools."
+        }
+    };
     let result = match method {
         "initialize" => Ok(json!({
             "protocolVersion": params.get("protocolVersion").cloned().unwrap_or(json!("2025-06-18")),
             "capabilities": { "tools": {} },
             "serverInfo": { "name": "questr", "version": env!("CARGO_PKG_VERSION") },
-            "instructions": "Questr's data: the user's profile and the job you work on. Read and save only through these tools.",
+            "instructions": instructions,
         })),
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({ "tools": tools_for(ctx.kind) })),
-        "tools/call" => Ok(call_tool(&app, &ctx, &params).await),
+        "tools/list" => Ok(json!({ "tools": match &caller {
+            Caller::Step(ctx) => tools_for(ctx.kind),
+            Caller::Chat { .. } => assistant::tools::tools(),
+        } })),
+        "tools/call" => Ok(match &caller {
+            Caller::Step(ctx) => call_tool(&app, ctx, &params).await,
+            Caller::Chat { chat_id } => call_chat_tool(&app, *chat_id, &params).await,
+        }),
         _ => Err((-32601, format!("method not found: {method}"))),
     };
     let body = match result {
@@ -117,7 +146,7 @@ struct ScoreArgs {
     cons: Vec<String>,
 }
 
-fn schema_of<T: JsonSchema>() -> Value {
+pub(crate) fn schema_of<T: JsonSchema>() -> Value {
     // Inline everything: some tool callers do not follow `$ref`.
     let generator = SchemaSettings::draft2020_12()
         .with(|s| s.inline_subschemas = true)
@@ -130,7 +159,7 @@ fn schema_of<T: JsonSchema>() -> Value {
     schema
 }
 
-fn empty_schema() -> Value {
+pub(crate) fn empty_schema() -> Value {
     json!({ "type": "object", "properties": {} })
 }
 
@@ -174,7 +203,7 @@ fn tools_for(kind: StepKind) -> Vec<Value> {
     tools
 }
 
-fn tool_text(text: impl Into<String>, is_error: bool) -> Value {
+pub(crate) fn tool_text(text: impl Into<String>, is_error: bool) -> Value {
     json!({ "content": [{ "type": "text", "text": text.into() }], "isError": is_error })
 }
 
@@ -203,6 +232,20 @@ async fn call_tool(app: &AppState, ctx: &StepContext, params: &Value) -> Value {
             true,
         )
     })
+}
+
+async fn call_chat_tool(app: &AppState, chat_id: i64, params: &Value) -> Value {
+    let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+    let args = params.get("arguments").cloned().unwrap_or(json!({}));
+    assistant::tools::call(app, chat_id, name, args)
+        .await
+        .unwrap_or_else(|err| {
+            tracing::error!(tool = name, "mcp tool failed: {err:#}");
+            tool_text(
+                "Internal error in Questr. Try again once; if it fails again, tell the user.",
+                true,
+            )
+        })
 }
 
 async fn get_profile(app: &AppState) -> anyhow::Result<Value> {
@@ -236,7 +279,7 @@ async fn get_job(app: &AppState, ctx: &StepContext) -> anyhow::Result<Value> {
     Ok(tool_text(serde_json::to_string_pretty(&value)?, false))
 }
 
-fn parse_args<T: serde::de::DeserializeOwned>(args: Value) -> Result<T, Value> {
+pub(crate) fn parse_args<T: serde::de::DeserializeOwned>(args: Value) -> Result<T, Value> {
     serde_json::from_value(args).map_err(|e| tool_text(format!("Invalid arguments: {e}"), true))
 }
 
@@ -356,6 +399,10 @@ mod tests {
                 let s = tool["inputSchema"].to_string();
                 assert!(!s.contains("$ref"), "{}: {s}", tool["name"]);
             }
+        }
+        for tool in assistant::tools::tools() {
+            let s = tool["inputSchema"].to_string();
+            assert!(!s.contains("$ref"), "{}: {s}", tool["name"]);
         }
     }
 }

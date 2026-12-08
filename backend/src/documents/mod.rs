@@ -129,7 +129,8 @@ pub struct CvSection {
     pub items: Vec<String>,
 }
 
-/// A CV tailored to one job. All text is plain text, not Markdown.
+/// A CV, tailored to one job or general. All text is plain text, not
+/// Markdown.
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct Cv {
@@ -142,7 +143,8 @@ pub struct Cv {
     pub headline: Option<String>,
     #[serde(default)]
     pub contact: Contact,
-    /// Two to four sentences aimed at this job.
+    /// Two to four sentences: who the user is and what they offer, aimed at
+    /// the job if the CV is for one.
     #[serde(default)]
     pub summary: Option<String>,
     #[serde(default)]

@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Briefcase, ExternalLink, Plus, RotateCcw, Trash2, X } from 'lucide-react';
-import { Link, useSearchParams } from 'react-router';
+import { Briefcase, ExternalLink, MessageSquare, Plus, RotateCcw, Trash2, X } from 'lucide-react';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 import { api, pdfUrl } from '../api/client';
 import type { DocumentInfo } from '../api/generated/DocumentInfo';
 import type { DocumentKind } from '../api/generated/DocumentKind';
@@ -101,6 +101,7 @@ function AddJob({ onAdded }: { onAdded: (jobId: number) => void }) {
 
 function JobPanel({ jobId, onClose }: { jobId: number; onClose: () => void }) {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const detail = useQuery({ queryKey: ['job', jobId], queryFn: () => api.job(jobId) });
   const rerun = useMutation({
     mutationFn: () => api.rerunJob(jobId),
@@ -141,6 +142,9 @@ function JobPanel({ jobId, onClose }: { jobId: number; onClose: () => void }) {
           <div className="panel-actions">
             <button onClick={() => rerun.mutate()} disabled={active || rerun.isPending}>
               <RotateCcw size={14} /> Run again
+            </button>
+            <button onClick={() => navigate(`/assistant?job=${jobId}`)} title="Talk about this job with the Assistant">
+              <MessageSquare size={14} /> Ask the Assistant
             </button>
             <button
               className="quiet danger"

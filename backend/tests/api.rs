@@ -322,3 +322,260 @@ async fn event_streams_end_on_close() {
     let body = tokio::time::timeout(std::time::Duration::from_secs(2), reader).await;
     assert!(body.is_ok(), "the event stream did not end");
 }
+
+/// The current chat's id and MCP token.
+async fn chat(app: &Router, state: &AppState) -> (i64, String) {
+    let (status, view) = call(app, "GET", "/api/assistant", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let id = view["id"].as_i64().unwrap();
+    let token = sqlx::query_scalar("SELECT token FROM chats WHERE id = ?")
+        .bind(id)
+        .fetch_one(&state.db)
+        .await
+        .unwrap();
+    (id, token)
+}
+
+#[tokio::test]
+async fn assistant_changes_the_profile_with_undo() {
+    let (app, state) = app().await;
+    let (chat_id, token) = chat(&app, &state).await;
+    let (_, again) = call(&app, "GET", "/api/assistant", None).await;
+    assert_eq!(again["id"], chat_id, "the same chat until a new one is started");
+
+    let (_, list) = mcp(&app, &token, "tools/list", json!({})).await;
+    let names: Vec<&str> = list["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert!(names.contains(&"update_profile") && names.contains(&"rewrite_documents"));
+
+    // An empty profile is fine for the Assistant: it fills it in.
+    let (is_error, text) = tool(&app, &token, "get_profile", json!({})).await;
+    assert!(!is_error && text.contains("still empty"), "{text}");
+
+    let (is_error, text) = tool(
+        &app,
+        &token,
+        "update_profile",
+        json!({ "summary": "Filled in from the CV", "name": "Alex Example", "masterCv": "Engineer at ACME." }),
+    )
+    .await;
+    assert!(!is_error, "{text}");
+    let (is_error, _) = tool(
+        &app,
+        &token,
+        "update_profile",
+        json!({ "summary": "Spanish added", "masterCv": "Engineer at ACME.\nSpanish (B2)" }),
+    )
+    .await;
+    assert!(!is_error);
+    let (_, text) = tool(
+        &app,
+        &token,
+        "update_profile",
+        json!({ "summary": "Same again", "name": "Alex Example" }),
+    )
+    .await;
+    assert!(text.contains("Nothing changed"), "{text}");
+    let (is_error, _) = tool(
+        &app,
+        &token,
+        "update_profile",
+        json!({ "summary": "x", "age": 3 }),
+    )
+    .await;
+    assert!(is_error, "unknown fields are refused");
+
+    let (_, view) = call(&app, "GET", "/api/assistant", None).await;
+    let changes: Vec<&Value> = view["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == "change")
+        .collect();
+    assert_eq!(changes.len(), 2);
+    assert!(changes[1]["detail"].as_str().unwrap().contains("+ Spanish (B2)"));
+    let first = changes[0]["change"]["id"].as_i64().unwrap();
+    let second = changes[1]["change"]["id"].as_i64().unwrap();
+
+    // The first change cannot be undone while a newer one changed its field.
+    let (status, body) = call(
+        &app,
+        "POST",
+        &format!("/api/assistant/changes/{first}/undo"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+    let (status, _) = call(
+        &app,
+        "POST",
+        &format!("/api/assistant/changes/{second}/undo"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, profile) = call(&app, "GET", "/api/profile", None).await;
+    assert_eq!(profile["masterCv"], "Engineer at ACME.");
+    let (status, _) = call(
+        &app,
+        "POST",
+        &format!("/api/assistant/changes/{second}/undo"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "an undo happens once");
+
+    let (status, _) = call(
+        &app,
+        "POST",
+        &format!("/api/assistant/changes/{first}/undo"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, profile) = call(&app, "GET", "/api/profile", None).await;
+    assert_eq!(profile["name"], "");
+    assert_eq!(profile["masterCv"], "");
+
+    let (_, view) = call(&app, "GET", "/api/assistant", None).await;
+    let undone = view["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["change"]["undone"] == true)
+        .count();
+    assert_eq!(undone, 2);
+
+    // A new chat gets a new id; the old token keeps working for its chat.
+    let (_, fresh) = call(&app, "POST", "/api/assistant/chats", None).await;
+    assert_ne!(fresh["id"], chat_id);
+    let (_, empty_again) = call(&app, "POST", "/api/assistant/chats", None).await;
+    assert_eq!(empty_again["id"], fresh["id"], "an empty chat is reused");
+}
+
+#[tokio::test]
+async fn assistant_rewrites_only_the_chosen_documents() {
+    let (app, state) = app().await;
+    let (_, token) = chat(&app, &state).await;
+    let (_, body) = call(
+        &app,
+        "POST",
+        "/api/jobs",
+        Some(json!({ "url": "https://example.com/jobs/9" })),
+    )
+    .await;
+    let job_id = body["jobId"].as_i64().unwrap();
+
+    let args = json!({ "jobId": job_id, "documents": ["cover_letter"], "note": "Less formal." });
+    let (is_error, text) = tool(&app, &token, "rewrite_documents", args.clone()).await;
+    assert!(is_error && text.contains("not been read"), "{text}");
+
+    sqlx::query("UPDATE jobs SET description = 'Posting' WHERE id = ?")
+        .bind(job_id)
+        .execute(&state.db)
+        .await
+        .unwrap();
+    let (is_error, text) = tool(&app, &token, "rewrite_documents", args.clone()).await;
+    assert!(is_error && text.contains("already working"), "{text}");
+
+    sqlx::query("UPDATE runs SET status = 'done' WHERE job_id = ?")
+        .bind(job_id)
+        .execute(&state.db)
+        .await
+        .unwrap();
+    let (is_error, text) = tool(&app, &token, "rewrite_documents", args).await;
+    assert!(!is_error, "{text}");
+
+    let (_, job) = call(&app, "GET", &format!("/api/jobs/{job_id}"), None).await;
+    let newest = &job["runs"][0];
+    let kinds: Vec<&str> = newest["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["cover_letter"]);
+    let note: Option<String> = sqlx::query_scalar("SELECT note FROM runs WHERE id = ?")
+        .bind(newest["id"].as_i64().unwrap())
+        .fetch_one(&state.db)
+        .await
+        .unwrap();
+    assert_eq!(note.as_deref(), Some("Less formal."));
+
+    let (_, text) = tool(&app, &token, "get_job", json!({ "jobId": job_id })).await;
+    assert!(text.contains("\"pipelineRunning\": true"), "{text}");
+    let (is_error, _) = tool(&app, &token, "get_job", json!({ "jobId": 999 })).await;
+    assert!(is_error);
+}
+
+#[tokio::test]
+async fn assistant_messages_need_text_or_a_file() {
+    let (app, state) = app().await;
+    let (chat_id, _) = chat(&app, &state).await;
+    let boundary = "XBOUNDARY";
+    let body = format!(
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"text\"\r\n\r\n   \r\n--{boundary}--\r\n"
+    );
+    let req = Request::builder()
+        .method("POST")
+        .uri(format!("/api/assistant/chats/{chat_id}/messages"))
+        .header(
+            header::CONTENT_TYPE,
+            format!("multipart/form-data; boundary={boundary}"),
+        )
+        .body(Body::from(body))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    let (status, _) = call(
+        &app,
+        "POST",
+        &format!("/api/assistant/chats/{chat_id}/stop"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "nothing to stop");
+}
+
+#[tokio::test]
+async fn assistant_saves_a_general_cv() {
+    let (app, state) = app().await;
+    let (_, token) = chat(&app, &state).await;
+    let cv = json!({
+        "language": "en",
+        "name": "Alex Example",
+        "headline": "Backend Engineer",
+        "experience": [{ "title": "Engineer", "organization": "ACME", "start": "2020", "end": "today", "bullets": ["Built APIs"] }]
+    });
+    let (is_error, text) = tool(&app, &token, "save_general_cv", cv.clone()).await;
+    assert!(!is_error && text.contains("version 1"), "{text}");
+    let (_, text) = tool(&app, &token, "save_general_cv", cv).await;
+    assert!(text.contains("version 2"), "{text}");
+
+    let (_, cvs) = call(&app, "GET", "/api/profile/cvs", None).await;
+    let cvs = cvs.as_array().unwrap();
+    assert_eq!(cvs.len(), 2);
+    assert_eq!(cvs[0]["version"], 2);
+    let req = Request::builder()
+        .uri(cvs[0]["url"].as_str().unwrap())
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    assert!(bytes.starts_with(b"%PDF"));
+
+    let (_, view) = call(&app, "GET", "/api/assistant", None).await;
+    let doc = view["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["kind"] == "document")
+        .unwrap();
+    assert_eq!(doc["link"], cvs[1]["url"]);
+}

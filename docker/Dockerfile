@@ -25,7 +25,7 @@ ARG CODEX_VERSION=0.163.0
 ARG PLAYWRIGHT_MCP_VERSION=0.0.86
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      chromium fonts-liberation fonts-noto-color-emoji ca-certificates tini git curl python3 \
+      chromium fonts-liberation fonts-noto-color-emoji ca-certificates tini git curl python3 poppler-utils \
  && rm -rf /var/lib/apt/lists/*
 # Codex is pinned: Questr drives its experimental app-server protocol.
 RUN npm install -g @openai/codex@${CODEX_VERSION} @playwright/mcp@${PLAYWRIGHT_MCP_VERSION} \

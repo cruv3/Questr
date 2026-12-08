@@ -1,13 +1,363 @@
-import { MessageSquare } from 'lucide-react';
-import { EmptyState, PageHeader } from '../components/Page';
+import {
+  Fragment,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Briefcase, ExternalLink, FileText, LoaderCircle, MessageSquarePlus, Paperclip, Send, Square, Undo2, X } from 'lucide-react';
+import { useSearchParams } from 'react-router';
+import { api } from '../api/client';
+import { subscribeChat } from '../api/events';
+import type { ChatEntry } from '../api/generated/ChatEntry';
+import type { ChatView } from '../api/generated/ChatView';
+import { PageHeader } from '../components/Page';
+import { clock } from '../lib/format';
+import { jobTitle } from '../lib/labels';
 
 export function AssistantPage() {
+  const queryClient = useQueryClient();
+  const chat = useQuery({ queryKey: ['assistant'], queryFn: api.assistant });
+  const newChat = useMutation({
+    mutationFn: api.newChat,
+    onSuccess: (view) => queryClient.setQueryData(['assistant'], view),
+  });
+
   return (
-    <>
-      <PageHeader title="Assistant" description="Talk with Questr about your CV, profile, applications and jobs." />
-      <EmptyState icon={MessageSquare} title="The Assistant is not connected yet">
-        Here you will chat with the agent. It can change your profile, your rules and your documents, and every change can be undone.
-      </EmptyState>
-    </>
+    <div className="assistant-page">
+      <PageHeader
+        title="Assistant"
+        description="Tell Questr about yourself, upload your CV, or talk about a job. Every change to your profile can be undone."
+        actions={
+          <button
+            onClick={() => newChat.mutate()}
+            disabled={!chat.data || chat.data.busy || chat.data.entries.length === 0 || newChat.isPending}
+          >
+            <MessageSquarePlus size={15} /> New chat
+          </button>
+        }
+      />
+      {chat.isError && <p className="error">{chat.error.message}</p>}
+      {newChat.isError && <p className="error">{newChat.error.message}</p>}
+      {chat.data && <Chat key={chat.data.id} view={chat.data} />}
+    </div>
+  );
+}
+
+/** Entries that show what the agent did, folded into one line. */
+const WORK_KINDS: ChatEntry['kind'][] = ['reasoning', 'command', 'tool', 'search'];
+
+type Block = { type: 'entry'; entry: ChatEntry } | { type: 'work'; entries: ChatEntry[] };
+
+function Chat({ view }: { view: ChatView }) {
+  const [live, setLive] = useState<ChatEntry[]>([]);
+  const [typing, setTyping] = useState<{ itemId: string; text: string } | null>(null);
+
+  useEffect(
+    () =>
+      subscribeChat(view.id, (message) => {
+        if (message.type === 'log') {
+          setLive((entries) => [...entries, message.entry]);
+          if (message.entry.kind === 'message') setTyping(null);
+        } else {
+          setTyping((t) =>
+            t && t.itemId === message.itemId
+              ? { itemId: t.itemId, text: t.text + message.delta }
+              : { itemId: message.itemId, text: message.delta },
+          );
+        }
+      }),
+    [view.id],
+  );
+
+  // Live entries plus stored ones; stored ones win (they know about undos).
+  const blocks = useMemo(() => {
+    const byId = new Map<number, ChatEntry>();
+    for (const e of live) byId.set(e.id, e);
+    for (const e of view.entries) byId.set(e.id, e);
+    const entries = [...byId.values()].sort((a, b) => a.id - b.id);
+    const out: Block[] = [];
+    for (const entry of entries) {
+      const last = out[out.length - 1];
+      if (WORK_KINDS.includes(entry.kind)) {
+        if (last?.type === 'work') last.entries.push(entry);
+        else out.push({ type: 'work', entries: [entry] });
+      } else {
+        out.push({ type: 'entry', entry });
+      }
+    }
+    return out;
+  }, [live, view.entries]);
+
+  const box = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+  useLayoutEffect(() => {
+    if (stick.current && box.current) box.current.scrollTop = box.current.scrollHeight;
+  }, [blocks, typing, view.busy]);
+  const onScroll = () => {
+    const el = box.current;
+    if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+  };
+
+  return (
+    <div className="chat">
+      <div className="chat-log" ref={box} onScroll={onScroll}>
+        {blocks.length === 0 && !view.busy && <Welcome />}
+        {blocks.map((block) =>
+          block.type === 'work' ? (
+            <WorkLines key={`w${block.entries[0].id}`} entries={block.entries} />
+          ) : (
+            <Entry key={block.entry.id} entry={block.entry} />
+          ),
+        )}
+        {typing && view.busy && (
+          <div className="chat-msg agent">
+            <RichText text={typing.text} />
+            <span className="cursor" />
+          </div>
+        )}
+        {view.busy && !typing && (
+          <div className="chat-activity muted small">
+            <LoaderCircle size={14} className="spin" /> {view.activity ?? 'Working'}…
+          </div>
+        )}
+      </div>
+      <Composer chatId={view.id} busy={view.busy} onSent={() => (stick.current = true)} />
+    </div>
+  );
+}
+
+function Welcome() {
+  return (
+    <div className="chat-welcome">
+      <h2>What can I do for you?</h2>
+      <p className="muted">
+        Upload your CV with the paperclip and I fill in your profile. Then just tell me what changes, for example:
+      </p>
+      <ul className="muted">
+        <li>"I now also speak Spanish, about B2."</li>
+        <li>"No jobs at temp agencies."</li>
+        <li>"The cover letters are too formal."</li>
+      </ul>
+    </div>
+  );
+}
+
+function Entry({ entry }: { entry: ChatEntry }) {
+  switch (entry.kind) {
+    case 'user':
+      return (
+        <div className="chat-msg user" title={clock(entry.at)}>
+          {entry.text}
+        </div>
+      );
+    case 'message':
+      return (
+        <div className="chat-msg agent" title={clock(entry.at)}>
+          <RichText text={entry.text} />
+        </div>
+      );
+    case 'change':
+      return <ChangeCard entry={entry} />;
+    case 'document':
+      return (
+        <div className="chat-document">
+          <FileText size={16} />
+          <span>{entry.text}</span>
+          {entry.link && (
+            <a className="button quiet" href={entry.link} target="_blank" rel="noreferrer">
+              <ExternalLink size={14} /> Open PDF
+            </a>
+          )}
+        </div>
+      );
+    case 'error':
+      return <div className="chat-note error">{entry.text}</div>;
+    default:
+      return (
+        <div className="chat-note muted small">
+          {entry.text.startsWith('Attached ') && <FileText size={13} />}
+          {entry.text}
+        </div>
+      );
+  }
+}
+
+function WorkLines({ entries }: { entries: ChatEntry[] }) {
+  const label = entries.length === 1 ? workLabel(entries[0]) : `${entries.length} steps`;
+  return (
+    <details className="chat-work">
+      <summary className="muted small">{label}</summary>
+      <div className="chat-work-lines">
+        {entries.map((e) => (
+          <details key={e.id} className="chat-work-line">
+            <summary>
+              <span className="term-time">{clock(e.at)}</span> {workLabel(e)}
+            </summary>
+            {(e.detail || e.kind === 'reasoning') && <pre className="term-detail">{e.detail ?? e.text}</pre>}
+          </details>
+        ))}
+      </div>
+    </details>
+  );
+}
+
+function workLabel(entry: ChatEntry): string {
+  switch (entry.kind) {
+    case 'reasoning':
+      return 'Thought it over';
+    case 'command':
+      return `Ran ${entry.text.split('\n')[0].slice(0, 80)}`;
+    case 'tool':
+      return `Used ${entry.text.replace(/^questr\./, '').replaceAll('_', ' ')}`;
+    case 'search':
+      return `Searched "${entry.text}"`;
+    default:
+      return entry.text;
+  }
+}
+
+function ChangeCard({ entry }: { entry: ChatEntry }) {
+  const queryClient = useQueryClient();
+  const undo = useMutation({
+    mutationFn: () => api.undoChange(entry.change!.id),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['assistant'] }),
+  });
+  const undone = entry.change?.undone ?? false;
+  return (
+    <div className={`chat-change ${undone ? 'undone' : ''}`}>
+      <div className="chat-change-head">
+        <span className="chat-change-label">Profile changed</span>
+        <span className="chat-change-summary">{entry.text}</span>
+        {entry.change &&
+          (undone ? (
+            <span className="pill">Undone</span>
+          ) : (
+            <button className="quiet" onClick={() => undo.mutate()} disabled={undo.isPending}>
+              <Undo2 size={14} /> Undo
+            </button>
+          ))}
+      </div>
+      {entry.detail && (
+        <details>
+          <summary className="muted small">Show what changed</summary>
+          <pre className="term-detail">{entry.detail}</pre>
+        </details>
+      )}
+      {undo.isError && <p className="error small">{undo.error.message}</p>}
+    </div>
+  );
+}
+
+/** Plain text with **bold** and `code`; line breaks are kept by CSS. */
+function RichText({ text }: { text: string }) {
+  const parts: ReactNode[] = [];
+  const pattern = /\*\*([^*]+)\*\*|`([^`]+)`/g;
+  let last = 0;
+  for (const match of text.matchAll(pattern)) {
+    parts.push(text.slice(last, match.index));
+    parts.push(match[1] !== undefined ? <strong key={match.index}>{match[1]}</strong> : <code key={match.index}>{match[2]}</code>);
+    last = match.index + match[0].length;
+  }
+  parts.push(text.slice(last));
+  return <>{parts.map((p, i) => (typeof p === 'string' ? <Fragment key={`t${i}`}>{p}</Fragment> : p))}</>;
+}
+
+function Composer({ chatId, busy, onSent }: { chatId: number; busy: boolean; onSent: () => void }) {
+  const [params, setParams] = useSearchParams();
+  const jobId = params.get('job') ? Number(params.get('job')) : null;
+  const job = useQuery({ queryKey: ['job', jobId], queryFn: () => api.job(jobId!), enabled: jobId !== null });
+  const clearJob = () => setParams({});
+
+  const [text, setText] = useState('');
+  const [file, setFile] = useState<File | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+
+  const send = useMutation({
+    mutationFn: () => api.sendMessage(chatId, { text: text.trim(), jobId, file }),
+    onSuccess: () => {
+      setText('');
+      setFile(null);
+      onSent();
+    },
+  });
+  const stop = useMutation({ mutationFn: () => api.stopChat(chatId) });
+
+  const canSend = (text.trim() !== '' || file !== null) && !send.isPending;
+  const submit = (e?: FormEvent) => {
+    e?.preventDefault();
+    if (canSend) send.mutate();
+  };
+  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      submit();
+    }
+  };
+
+  return (
+    <form className="composer" onSubmit={submit}>
+      {(jobId !== null || file) && (
+        <div className="composer-chips">
+          {jobId !== null && (
+            <span className="chip" title="The Assistant gets this job as context">
+              <Briefcase size={13} /> {job.data ? jobTitle(job.data.job) : `Job ${jobId}`}
+              <button type="button" className="quiet icon" onClick={clearJob} title="Remove">
+                <X size={12} />
+              </button>
+            </span>
+          )}
+          {file && (
+            <span className="chip">
+              <FileText size={13} /> {file.name}
+              <button type="button" className="quiet icon" onClick={() => setFile(null)} title="Remove">
+                <X size={12} />
+              </button>
+            </span>
+          )}
+        </div>
+      )}
+      <div className="composer-row">
+        <button
+          type="button"
+          className="quiet icon"
+          title="Attach your CV (PDF or text)"
+          onClick={() => fileInput.current?.click()}
+        >
+          <Paperclip size={17} />
+        </button>
+        <input
+          ref={fileInput}
+          type="file"
+          accept=".pdf,.txt,.md,application/pdf,text/plain,text/markdown"
+          hidden
+          onChange={(e) => {
+            setFile(e.target.files?.[0] ?? null);
+            e.target.value = '';
+          }}
+        />
+        <textarea
+          rows={2}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={onKeyDown}
+          placeholder={busy ? 'Add something while it works…' : 'Write a message…'}
+        />
+        {busy && (
+          <button type="button" onClick={() => stop.mutate()} disabled={stop.isPending} title="Stop">
+            <Square size={14} /> Stop
+          </button>
+        )}
+        <button className="primary" type="submit" disabled={!canSend}>
+          <Send size={15} /> Send
+        </button>
+      </div>
+      {(send.error || stop.error) && <p className="error small">{(send.error ?? stop.error)?.message}</p>}
+    </form>
   );
 }

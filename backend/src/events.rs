@@ -13,6 +13,7 @@ use tokio_stream::wrappers::BroadcastStream;
 use ts_rs::TS;
 
 use crate::AppState;
+use crate::assistant::ChatEntry;
 use crate::jobs::LogEntry;
 
 #[derive(Serialize, TS, Clone, Debug)]
@@ -35,6 +36,19 @@ pub enum Event {
     },
     /// The profile changed (from the UI or through an agent).
     ProfileChanged,
+    /// A new entry in an Assistant chat.
+    #[serde(rename_all = "camelCase")]
+    ChatLog { chat_id: i64, entry: ChatEntry },
+    /// Text the Assistant is writing right now. Not stored.
+    #[serde(rename_all = "camelCase")]
+    ChatDelta {
+        chat_id: i64,
+        item_id: String,
+        delta: String,
+    },
+    /// A chat started or stopped working, or an entry changed (undo).
+    #[serde(rename_all = "camelCase")]
+    ChatChanged { chat_id: i64 },
 }
 
 #[derive(Clone)]

@@ -338,6 +338,32 @@ path.
 The chat is one Codex thread that is resumed for each message. It uses one
 text-only slot, not a browser slot.
 
+How it works today (`backend/src/assistant/`):
+
+- A chat has its own MCP URL (`/mcp/{token}`, like a step) and its own
+  Codex thread. The first message starts the thread (`thread/start`); later
+  messages start a new turn on it, after `thread/resume` if the app-server
+  was restarted. A message sent while the agent still works is passed on
+  with `turn/steer`. The agent's instructions are in `agent/assistant.md`.
+- Chat tools: `get_profile`, `update_profile`, `list_jobs`, `get_job`,
+  `add_job`, `rewrite_documents` and `save_general_cv`. `rewrite_documents`
+  queues a run with only the cover letter and/or CV step and a note for the
+  writer. `save_general_cv` renders a CV for no particular job (same
+  template) into `profile_documents`; the chat and the Profile page link to
+  the PDF.
+- Without a CV, the agent interviews the user and reads the links they give
+  (company site, GitHub API, portfolio) with `curl`. It takes over only
+  what clearly belongs to the user and asks otherwise. Pages behind a login,
+  like LinkedIn, need the user to paste the text.
+- `update_profile` stores the old and new value of every changed field in
+  `profile_changes`. Undo puts the old values back, but only if those fields
+  have not changed again since. The agent is told about an undo with the
+  next message.
+- The user can attach a CV (PDF or text). The backend reads a PDF with
+  `pdftotext` and gives the text to the agent with the message.
+- **New chat** starts a new thread. Old chats stay in the database but are
+  not shown yet.
+
 It is called **Assistant**, not "setup agent". The setup wizard uses it, but
 it is a general assistant: the user can talk with it about the CV, the
 profile, applications, jobs and settings at any time.

@@ -1,5 +1,6 @@
 //! Questr backend: REST API, web UI hosting and (later) the agent runner.
 
+pub mod assistant;
 pub mod codex;
 pub mod config;
 pub mod db;
@@ -16,11 +17,14 @@ pub mod system;
 use std::sync::Arc;
 
 use axum::Router;
+use axum::extract::DefaultBodyLimit;
 use axum::routing::{get, post};
 use sqlx::SqlitePool;
 use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
 
+use crate::assistant::Assistant;
+use crate::codex::{Codex, CodexConfig};
 use crate::config::Config;
 use crate::error::ApiError;
 use crate::events::Events;
@@ -32,6 +36,7 @@ pub struct AppState {
     pub config: Arc<Config>,
     pub events: Events,
     pub pipeline: Arc<Pipeline>,
+    pub assistant: Arc<Assistant>,
 }
 
 impl AppState {
@@ -39,12 +44,19 @@ impl AppState {
     pub async fn new(db: SqlitePool, config: Config) -> anyhow::Result<Self> {
         let config = Arc::new(config);
         let events = Events::default();
-        let pipeline = Pipeline::new(db.clone(), config.clone(), events.clone());
+        // One Codex app-server for the pipeline and the Assistant.
+        let codex = Arc::new(Codex::new(CodexConfig {
+            bin: config.codex_bin.clone(),
+            home: config.codex_home(),
+        }));
+        let pipeline = Pipeline::new(db.clone(), config.clone(), events.clone(), codex.clone());
+        let assistant = Assistant::new(db.clone(), config.clone(), events.clone(), codex);
         Ok(Self {
             db,
             config,
             events,
             pipeline,
+            assistant,
         })
     }
 
@@ -61,6 +73,8 @@ pub fn router(state: AppState) -> Router {
         .route("/status", get(system::status))
         .route("/settings", get(settings::get).put(settings::put))
         .route("/profile", get(profile::get).put(profile::put))
+        .route("/profile/cvs", get(profile::cvs))
+        .route("/profile/cvs/{id}/pdf", get(profile::cv_pdf))
         .route("/events", get(events::stream))
         .route("/activity", get(jobs::activity))
         .route("/jobs", get(jobs::list).post(jobs::add))
@@ -72,6 +86,14 @@ pub fn router(state: AppState) -> Router {
         .route("/steps/{id}/log", get(jobs::step_log))
         .route("/steps/{id}/steer", post(jobs::steer))
         .route("/documents/{id}/pdf", get(jobs::document_pdf))
+        .route("/assistant", get(assistant::get))
+        .route("/assistant/chats", post(assistant::new_chat))
+        .route(
+            "/assistant/chats/{id}/messages",
+            post(assistant::send).layer(DefaultBodyLimit::max(assistant::UPLOAD_MAX_BYTES)),
+        )
+        .route("/assistant/chats/{id}/stop", post(assistant::stop))
+        .route("/assistant/changes/{id}/undo", post(assistant::undo))
         .fallback(|| async { ApiError::not_found("No such API route.") });
 
     let web_dir = &state.config.web_dir;

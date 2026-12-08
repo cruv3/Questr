@@ -6,7 +6,7 @@ publish = false
 
 [dependencies]
 anyhow = "1.0.105"
-axum = "0.8.9"
+axum = { version = "0.8.9", features = ["multipart"] }
 futures-util = "0.3.34"
 schemars = "1"
 serde = { version = "1.0.229", features = ["derive"] }

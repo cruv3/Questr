@@ -2,7 +2,9 @@
 // (see src/api/generated, written by `cargo test` in backend/).
 
 import type { Activity } from './generated/Activity';
+import type { ChatView } from './generated/ChatView';
 import type { AddJobResponse } from './generated/AddJobResponse';
+import type { GeneralCv } from './generated/GeneralCv';
 import type { JobDetail } from './generated/JobDetail';
 import type { JobSummary } from './generated/JobSummary';
 import type { LogEntry } from './generated/LogEntry';
@@ -22,10 +24,11 @@ export class ApiError extends Error {
 }
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const form = body instanceof FormData;
   const res = await fetch(`/api${path}`, {
     method,
-    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    headers: body === undefined || form ? undefined : { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : form ? body : JSON.stringify(body),
   });
   const data = await res.json().catch(() => null);
   if (!res.ok) {
@@ -42,6 +45,7 @@ export const api = {
   saveSettings: (settings: Settings) => request<SettingsView>('PUT', '/settings', settings),
   profile: () => request<Profile>('GET', '/profile'),
   saveProfile: (profile: Profile) => request<Profile>('PUT', '/profile', profile),
+  generalCvs: () => request<GeneralCv[]>('GET', '/profile/cvs'),
 
   activity: () => request<Activity>('GET', '/activity'),
   jobs: () => request<JobSummary[]>('GET', '/jobs'),
@@ -55,6 +59,18 @@ export const api = {
   retryRun: (id: number) => request<Ok>('POST', `/runs/${id}/retry`),
   stepLog: (id: number) => request<LogEntry[]>('GET', `/steps/${id}/log`),
   steer: (id: number, text: string) => request<Ok>('POST', `/steps/${id}/steer`, { text }),
+
+  assistant: () => request<ChatView>('GET', '/assistant'),
+  newChat: () => request<ChatView>('POST', '/assistant/chats'),
+  sendMessage: (chatId: number, message: { text: string; jobId?: number | null; file?: File | null }) => {
+    const form = new FormData();
+    form.append('text', message.text);
+    if (message.jobId != null) form.append('jobId', String(message.jobId));
+    if (message.file) form.append('file', message.file);
+    return request<Ok>('POST', `/assistant/chats/${chatId}/messages`, form);
+  },
+  stopChat: (chatId: number) => request<Ok>('POST', `/assistant/chats/${chatId}/stop`),
+  undoChange: (changeId: number) => request<Ok>('POST', `/assistant/changes/${changeId}/undo`),
 };
 
 export const pdfUrl = (documentId: number) => `/api/documents/${documentId}/pdf`;

@@ -79,6 +79,8 @@ const PREFIX: Record<LogEntry['kind'], string> = {
   user: 'you: ',
   error: '',
   info: '',
+  change: 'changed: ',
+  document: 'document: ',
 };
 
 function TermLine({ entry }: { entry: LogEntry }) {

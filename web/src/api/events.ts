@@ -1,37 +1,47 @@
 // Live updates from the backend over Server-Sent Events (/api/events).
 //
 // "Something changed" events refresh the affected queries (batched, so a
-// busy agent does not flood the server). Step log lines and the text an
-// agent is typing go to whoever listens for that step.
+// busy agent does not flood the server). Log lines and the text an agent is
+// typing go to whoever listens for that step or chat.
 
 import { useEffect } from 'react';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
+import type { ChatEntry } from './generated/ChatEntry';
 import type { Event } from './generated/Event';
 import type { LogEntry } from './generated/LogEntry';
 
-export type StepMessage =
-  | { type: 'log'; entry: LogEntry }
-  | { type: 'delta'; itemId: string; delta: string };
+type Delta = { type: 'delta'; itemId: string; delta: string };
+export type StepMessage = { type: 'log'; entry: LogEntry } | Delta;
+export type ChatMessage = { type: 'log'; entry: ChatEntry } | Delta;
 
-type Listener = (message: StepMessage) => void;
-const stepListeners = new Map<number, Set<Listener>>();
+// Listeners by channel: `step:12`, `chat:3`.
+const listeners = new Map<string, Set<(message: never) => void>>();
 
-/** Listens for live log lines of one step. Returns the unsubscribe function. */
-export function subscribeStep(stepId: number, listener: Listener): () => void {
-  let set = stepListeners.get(stepId);
+function subscribe(channel: string, listener: (message: never) => void): () => void {
+  let set = listeners.get(channel);
   if (!set) {
     set = new Set();
-    stepListeners.set(stepId, set);
+    listeners.set(channel, set);
   }
   set.add(listener);
   return () => {
     set.delete(listener);
-    if (set.size === 0) stepListeners.delete(stepId);
+    if (set.size === 0) listeners.delete(channel);
   };
 }
 
-function emit(stepId: number, message: StepMessage) {
-  stepListeners.get(stepId)?.forEach((listener) => listener(message));
+function emit(channel: string, message: StepMessage | ChatMessage) {
+  listeners.get(channel)?.forEach((listener) => (listener as (m: typeof message) => void)(message));
+}
+
+/** Listens for live log lines of one step. Returns the unsubscribe function. */
+export function subscribeStep(stepId: number, listener: (message: StepMessage) => void): () => void {
+  return subscribe(`step:${stepId}`, listener);
+}
+
+/** Listens for live entries of one Assistant chat. */
+export function subscribeChat(chatId: number, listener: (message: ChatMessage) => void): () => void {
+  return subscribe(`chat:${chatId}`, listener);
 }
 
 const FLUSH_MS = 400;
@@ -64,13 +74,22 @@ export function useLiveEvents() {
           schedule();
           break;
         case 'stepLog':
-          emit(event.stepId, { type: 'log', entry: event.entry });
+          emit(`step:${event.stepId}`, { type: 'log', entry: event.entry });
           break;
         case 'stepDelta':
-          emit(event.stepId, { type: 'delta', itemId: event.itemId, delta: event.delta });
+          emit(`step:${event.stepId}`, { type: 'delta', itemId: event.itemId, delta: event.delta });
           break;
         case 'profileChanged':
           queryClient.invalidateQueries({ queryKey: ['profile'] });
+          break;
+        case 'chatLog':
+          emit(`chat:${event.chatId}`, { type: 'log', entry: event.entry });
+          break;
+        case 'chatDelta':
+          emit(`chat:${event.chatId}`, { type: 'delta', itemId: event.itemId, delta: event.delta });
+          break;
+        case 'chatChanged':
+          queryClient.invalidateQueries({ queryKey: ['assistant'] });
           break;
       }
     };
@@ -90,6 +109,7 @@ export function useLiveEvents() {
 }
 
 function refresh(queryClient: QueryClient, jobIds: number[] | null) {
+  if (jobIds === null) queryClient.invalidateQueries({ queryKey: ['assistant'] });
   queryClient.invalidateQueries({ queryKey: ['activity'] });
   queryClient.invalidateQueries({ queryKey: ['jobs'] });
   queryClient.invalidateQueries({ queryKey: ['run'] });

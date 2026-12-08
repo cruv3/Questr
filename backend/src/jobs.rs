@@ -220,6 +220,10 @@ pub enum LogKind {
     Error,
     /// Something Questr did, for example "step started".
     Info,
+    /// The Assistant changed the user's data (it can be undone).
+    Change,
+    /// A document the Assistant made; the entry links to it.
+    Document,
 }
 
 impl LogKind {
@@ -233,10 +237,12 @@ impl LogKind {
             Self::User => "user",
             Self::Error => "error",
             Self::Info => "info",
+            Self::Change => "change",
+            Self::Document => "document",
         }
     }
 
-    fn parse(s: &str) -> Self {
+    pub fn parse(s: &str) -> Self {
         match s {
             "message" => Self::Message,
             "reasoning" => Self::Reasoning,
@@ -245,6 +251,8 @@ impl LogKind {
             "search" => Self::Search,
             "user" => Self::User,
             "error" => Self::Error,
+            "change" => Self::Change,
+            "document" => Self::Document,
             _ => Self::Info,
         }
     }
@@ -471,15 +479,27 @@ pub async fn job_detail(db: &SqlitePool, job_id: i64) -> anyhow::Result<Option<J
 
 /// Adds a queued run with all pipeline steps.
 pub async fn create_run(db: &SqlitePool, job_id: i64) -> anyhow::Result<i64> {
+    create_run_with(db, job_id, &StepKind::PIPELINE, None).await
+}
+
+/// Adds a queued run with some steps and an optional note from the user
+/// that every step of the run sees.
+pub async fn create_run_with(
+    db: &SqlitePool,
+    job_id: i64,
+    kinds: &[StepKind],
+    note: Option<&str>,
+) -> anyhow::Result<i64> {
     let mut tx = db.begin().await?;
     let run_id: i64 = sqlx::query_scalar(
-        "INSERT INTO runs (job_id, status, created_at) VALUES (?, 'queued', ?) RETURNING id",
+        "INSERT INTO runs (job_id, status, note, created_at) VALUES (?, 'queued', ?, ?) RETURNING id",
     )
     .bind(job_id)
+    .bind(note)
     .bind(now())
     .fetch_one(&mut *tx)
     .await?;
-    for kind in StepKind::PIPELINE {
+    for kind in StepKind::PIPELINE.into_iter().filter(|k| kinds.contains(k)) {
         sqlx::query("INSERT INTO steps (run_id, kind, status) VALUES (?, ?, 'pending')")
             .bind(run_id)
             .bind(kind.as_str())
@@ -560,16 +580,15 @@ pub async fn list(State(app): State<AppState>) -> ApiResult<Json<Vec<JobSummary>
     Ok(Json(rows.into_iter().map(Into::into).collect()))
 }
 
-pub async fn add(
-    State(app): State<AppState>,
-    Json(req): Json<AddJobRequest>,
-) -> ApiResult<Json<AddJobResponse>> {
-    let url = req.url.trim();
+/// Adds a job by its link and queues its pipeline. Returns the job id and
+/// whether it was already there, or a message for the user.
+pub async fn insert_job(app: &AppState, url: &str) -> anyhow::Result<Result<(i64, bool), String>> {
+    let url = url.trim();
     let parsed_ok =
         (url.starts_with("https://") || url.starts_with("http://")) && url.len() > 10 && !url.contains(' ');
     if !parsed_ok {
-        return Err(ApiError::bad_request(
-            "Please paste a full link that starts with https://.",
+        return Ok(Err(
+            "Please paste a full link that starts with https://.".to_string()
         ));
     }
     if let Some(job_id) = sqlx::query_scalar::<_, i64>("SELECT id FROM jobs WHERE url = ?")
@@ -577,10 +596,7 @@ pub async fn add(
         .fetch_optional(&app.db)
         .await?
     {
-        return Ok(Json(AddJobResponse {
-            job_id,
-            duplicate: true,
-        }));
+        return Ok(Ok((job_id, true)));
     }
     let t = now();
     let job_id: i64 =
@@ -593,10 +609,15 @@ pub async fn add(
     create_run(&app.db, job_id).await?;
     app.events.job_changed(job_id);
     app.pipeline.wake();
-    Ok(Json(AddJobResponse {
-        job_id,
-        duplicate: false,
-    }))
+    Ok(Ok((job_id, false)))
+}
+
+pub async fn add(
+    State(app): State<AppState>,
+    Json(req): Json<AddJobRequest>,
+) -> ApiResult<Json<AddJobResponse>> {
+    let (job_id, duplicate) = insert_job(&app, &req.url).await?.map_err(ApiError::bad_request)?;
+    Ok(Json(AddJobResponse { job_id, duplicate }))
 }
 
 pub async fn get(State(app): State<AppState>, Path(job_id): Path<i64>) -> ApiResult<Json<JobDetail>> {
@@ -715,7 +736,12 @@ pub async fn document_pdf(
         return Err(ApiError::not_found("No such document."));
     };
     let filename = format!("{}-v{version}.pdf", kind.replace('_', "-"));
-    Ok((
+    Ok(pdf_response(pdf, &filename))
+}
+
+/// A stored PDF, shown in the browser.
+pub(crate) fn pdf_response(pdf: Vec<u8>, filename: &str) -> impl IntoResponse + use<> {
+    (
         [
             (header::CONTENT_TYPE, "application/pdf".to_string()),
             (
@@ -728,7 +754,7 @@ pub async fn document_pdf(
             ),
         ],
         pdf,
-    ))
+    )
 }
 
 #[derive(Deserialize, TS)]
