@@ -51,6 +51,8 @@ pub enum Event {
     ChatChanged { chat_id: i64 },
     /// The search plan, a source, a scan or a source task changed.
     SourcesChanged,
+    /// Ideas or the latest review changed.
+    IdeasChanged,
     /// A new line in a source task's log.
     #[serde(rename_all = "camelCase")]
     TaskLog { task_id: i64, entry: LogEntry },

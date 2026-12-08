@@ -6,6 +6,8 @@
 //! - **triage**: sort new listings: worth a closer look (into the pipeline)
 //!   or not (skipped). Cheap, because the agent sees only titles and short
 //!   texts, and it saves the full scoring for the jobs that matter.
+//! - **ideas**: review the profile and the search and suggest improvements
+//!   (see `crate::ideas`).
 //!
 //! The scanner (`scanner.rs`) runs them; their tools are served by `mcp.rs`.
 
@@ -41,6 +43,7 @@ pub enum TaskKind {
     Learn,
     Search,
     Triage,
+    Ideas,
 }
 
 impl TaskKind {
@@ -49,6 +52,7 @@ impl TaskKind {
             Self::Learn => "learn",
             Self::Search => "search",
             Self::Triage => "triage",
+            Self::Ideas => "ideas",
         }
     }
     pub fn parse(s: &str) -> Option<Self> {
@@ -56,6 +60,7 @@ impl TaskKind {
             "learn" => Self::Learn,
             "search" => Self::Search,
             "triage" => Self::Triage,
+            "ideas" => Self::Ideas,
             _ => return None,
         })
     }
@@ -64,6 +69,7 @@ impl TaskKind {
             Self::Learn => "learn-source",
             Self::Search => "search-web",
             Self::Triage => "triage-jobs",
+            Self::Ideas => "review-profile",
         }
     }
     pub fn timeout(self) -> Duration {
@@ -71,6 +77,7 @@ impl TaskKind {
             Self::Learn => 20 * 60,
             Self::Search => 15 * 60,
             Self::Triage => 10 * 60,
+            Self::Ideas => 15 * 60,
         })
     }
 }
@@ -294,6 +301,7 @@ pub async fn prompt(db: &SqlitePool, row: &TaskRow) -> anyhow::Result<String> {
             "Sort the {} new listings: call get_listings, then save_triage for every one.\n\n{today}",
             row.job_ids().len()
         ),
+        TaskKind::Ideas => crate::ideas::prompt(),
     })
 }
 
@@ -408,6 +416,7 @@ pub fn tools(kind: TaskKind) -> Vec<Value> {
                 "inputSchema": schema_of::<TriageArgs>(),
             }),
         ],
+        TaskKind::Ideas => crate::ideas::tools(),
     }
 }
 
@@ -417,6 +426,9 @@ pub async fn call(app: &AppState, ctx: &TaskContext, name: &str, args: Value) ->
         .any(|t| t.get("name").and_then(Value::as_str) == Some(name));
     if !offered {
         return Ok(tool_text(format!("Unknown tool: {name}"), true));
+    }
+    if ctx.kind == TaskKind::Ideas {
+        return crate::ideas::call(app, ctx.task_id, name, args).await;
     }
     match name {
         "get_search_plan" => {
@@ -880,6 +892,12 @@ pub async fn finish(
                 .bind(row.id)
                 .execute(db)
                 .await?;
+        }
+        Some(TaskKind::Ideas) => {
+            if status == "done" && result.is_empty() {
+                status = "failed";
+                error = Some("The agent ended without saving a review.".into());
+            }
         }
         None => {}
     }

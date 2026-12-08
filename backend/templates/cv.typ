@@ -1,76 +1,183 @@
 // CV. Data comes from data.json (see src/documents/mod.rs).
+//
+// German CVs ("tabellarischer Lebenslauf"): a label column on the left and
+// the content on the right, newest first, the same grid in every section,
+// and place and date at the end.
+//
+// English CVs and résumés: one column, the dates right-aligned on the title
+// line, nothing in tables or text boxes, so applicant tracking systems read
+// it in order.
+//
+// Both: the same letterhead as the cover letter, standard section titles,
+// order experience, projects, education, skills, languages, other sections
+// (education first for career starters, `education_first`);
+// at most two pages, the name and page number in the footer when there is
+// more than one page. Inter is built into Questr (fonts/).
+
 #let input = json("data.json")
 #let d = input.data
 #let l = input.labels
 #let c = d.contact
+#let din = lower(d.language).starts-with("de")
+
+#let accent = rgb("#315b7c")
+#let ink = rgb("#202124")
+#let soft = rgb("#62676d")
+#let rule = rgb("#d8dde2")
+#let some(items) = items.filter(x => x != none and x != "")
+#let dot = [#h(0.45em)·#h(0.45em)]
+#let short(link) = link.replace(regex("^https?://(www\\.)?"), "").trim("/", at: end)
+// The label column of a German CV: dates, skill groups, languages.
+#let label-col = 29mm
+#let gutter = 4mm
 
 #set document(title: d.name, author: d.name)
-#set page(paper: "a4", margin: (top: 1.8cm, bottom: 1.8cm, x: 2cm))
-#set text(font: ("Liberation Sans", "Libertinus Serif"), size: 10pt, lang: d.language)
-#set par(justify: false, leading: 0.6em, spacing: 0.8em)
+#set page(
+  paper: "a4",
+  margin: (top: 18mm, bottom: 18mm, left: 19mm, right: 19mm),
+  footer: context {
+    let total = counter(page).final().first()
+    if total > 1 {
+      set text(size: 8.5pt, fill: soft)
+      d.name
+      h(1fr)
+      if din [Seite #counter(page).display() von #total] else [Page #counter(page).display() of #total]
+    }
+  },
+)
+#set text(font: ("Inter", "Liberation Sans", "Libertinus Serif"), size: 10pt, fill: ink, lang: d.language, hyphenate: false)
+#set strong(delta: 200)
+#set par(justify: false, leading: 0.5em, spacing: 0.6em)
+#set list(indent: 0pt, body-indent: 0.55em, spacing: 0.35em, marker: text(fill: accent)[•])
 
-#let accent = rgb("#2f5d8a")
-#let join-some(items, sep) = items.filter(x => x != none and x != "").join(sep)
+// ---------------------------------------------------------------- parts
 
-#let section(title) = {
-  v(0.5em)
-  text(size: 11pt, weight: "bold", fill: accent, upper(title))
-  v(-0.6em)
-  line(length: 100%, stroke: 0.5pt + accent)
+#let section(title) = block(above: 13pt, below: 6pt, sticky: true)[
+  #text(size: 11pt, weight: "semibold", fill: accent, tracking: 0.04em, upper(title))
+  #v(-0.5em)
+  #line(length: 100%, stroke: 0.5pt + rule)
+]
+
+// The dash never breaks: a range stays on one line.
+#let dates(e) = { let r = some((e.start, e.end)); if r.len() > 0 { box(r.join[~–~]) } }
+
+#let where(e) = some((e.organization, e.location)).join(dot)
+
+#let bullets(e) = if e.bullets.len() > 0 {
   v(0.1em)
+  list(..e.bullets)
 }
 
-#let entry(e) = block(breakable: false, below: 0.9em)[
-  #grid(
-    columns: (1fr, auto),
-    gutter: 0.5em,
-    [*#e.title* #if e.organization != "" [ — #e.organization]],
-    text(fill: luma(90), join-some((e.start, e.end), [ – ])),
-  )
-  #if e.location != none { v(-0.5em); text(size: 9pt, fill: luma(90), e.location) }
-  #if e.bullets.len() > 0 {
-    v(-0.3em)
-    list(indent: 0.4em, spacing: 0.45em, ..e.bullets)
-  }
+// German: one row of the grid, the label on the left.
+#let row(label, body, below: 0.6em) = block(below: below, grid(
+  columns: (label-col, 1fr),
+  column-gutter: gutter,
+  text(size: 9pt, fill: soft)[#label],
+  body,
+))
+
+#let entry-de(e) = block(breakable: false, below: 0.8em, row(dates(e), below: 0em)[
+  *#e.title* \
+  #if where(e) != none [#text(fill: soft)[#where(e)]]
+  #bullets(e)
+])
+
+// English: title and dates on one line, the organisation below.
+#let entry-en(e) = block(breakable: false, below: 0.8em)[
+  *#e.title* #h(1fr) #text(fill: soft)[#dates(e)] \
+  #if where(e) != none [#text(fill: soft)[#where(e)]]
+  #bullets(e)
 ]
 
-// Header
-#text(size: 22pt, weight: "bold", fill: accent)[#d.name]
-#if d.headline != none [ \ #text(size: 11.5pt)[#d.headline] ]
-#v(-0.2em)
-#text(size: 9pt, fill: luma(80))[
-  #join-some((c.address, c.phone, c.email, ..c.links), [ · ])
+#let entry(e) = if din { entry-de(e) } else { entry-en(e) }
+
+// A named group, for skills. German: the name in the label column.
+#let group(name, body) = if din { row(name, body) } else {
+  block(below: 0.6em)[#if name != "" [*#name:* ]#body]
+}
+
+// "Deutsch – Muttersprache": German puts the language in the label column.
+#let language(s) = {
+  let parts = s.split(regex("\\s+[–—-]\\s+"))
+  if parts.len() >= 2 { (parts.first(), parts.slice(1).join(" – ")) } else { ("", s) }
+}
+
+#let other-section(s) = {
+  section(s.title)
+  for e in s.entries { entry(e) }
+  if s.items.len() > 0 {
+    if din { row("", list(..s.items)) } else { list(..s.items) }
+  }
+}
+
+// ---------------------------------------------------------------- letterhead
+
+#block(width: 100%, below: 0pt)[
+  #text(size: 25pt, weight: "semibold", fill: accent)[#d.name]
+  #if d.headline != none [
+    #v(2pt)
+    #text(size: 12pt, weight: "medium")[#d.headline]
+  ]
+  #v(4pt)
+  #set par(leading: 0.45em)
+  #text(size: 9.5pt, fill: soft)[
+    #(some((c.address, c.phone, c.email)) + c.links.map(short)).join(dot)
+  ]
 ]
+
+// ---------------------------------------------------------------- sections
+
+#let is-projects(s) = lower(s.title).contains(regex("projekt|project"))
 
 #if d.summary != none {
   section(l.summary)
-  par(d.summary)
+  d.summary
 }
 
-#if d.experience.len() > 0 {
+#let experience() = if d.experience.len() > 0 {
   section(l.experience)
   for e in d.experience { entry(e) }
 }
 
-#if d.education.len() > 0 {
+#let education() = if d.education.len() > 0 {
   section(l.education)
   for e in d.education { entry(e) }
 }
 
+// Career starters lead with their degree; everyone else with their work.
+// Projects always follow the experience.
+#if d.education_first { education() }
+#experience()
+#for s in d.sections.filter(is-projects) { other-section(s) }
+#if not d.education_first { education() }
+
 #if d.skills.len() > 0 {
   section(l.skills)
-  for g in d.skills {
-    if g.name != "" [*#g.name:* #g.items.join(", ") \ ] else [#g.items.join(", ") \ ]
-  }
+  for g in d.skills { group(g.name, g.items.join(", ")) }
 }
 
 #if d.languages.len() > 0 {
   section(l.languages)
-  d.languages.join(" · ")
+  if din {
+    for s in d.languages {
+      let (name, level) = language(s)
+      row(name, level, below: 0.6em)
+    }
+  } else { d.languages.join(dot) }
 }
 
-#for s in d.sections {
-  section(s.title)
-  for e in s.entries { entry(e) }
-  if s.items.len() > 0 { list(indent: 0.4em, spacing: 0.45em, ..s.items) }
+#for s in d.sections.filter(s => not is-projects(s)) { other-section(s) }
+
+// ---------------------------------------------------------------- German: place and date
+
+// Ort und Datum, as German CVs end. No name line: without a handwritten
+// signature it only repeats the letterhead.
+#if din {
+  let months = ("Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember")
+  let today = datetime.today()
+  let city = if c.address != none { c.address.split(",").first().trim() } else { none }
+  let date = [#today.day(). #months.at(today.month() - 1) #today.year()]
+  block(above: 1.6em, breakable: false, text(fill: soft)[
+    #if city != none and city != "" [#city, #date] else [#date]
+  ])
 }

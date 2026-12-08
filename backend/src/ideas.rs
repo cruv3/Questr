@@ -1,0 +1,894 @@
+//! Ideas: Questr looks at the profile, the search and what the user did
+//! (ratings, marked jobs) and suggests improvements on its own, like a
+//! career coach.
+//!
+//! - An `ideas` task (skill `review-profile`) writes them through the tools
+//!   below. The scanner queues one now and then (see [`queue_if_due`]), and
+//!   the user can ask for one on the Ideas page.
+//! - An idea may carry a change Questr can make with one click (an edit of
+//!   a profile field, or search terms to add). Nothing changes without that
+//!   click, and every applied idea can be undone.
+//! - Everything that needs a conversation goes to the Assistant: "Discuss"
+//!   opens a chat with the idea as context.
+
+use axum::Json;
+use axum::extract::{Path, State};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sqlx::SqlitePool;
+use ts_rs::TS;
+
+use crate::AppState;
+use crate::assistant::Message;
+use crate::db::now;
+use crate::error::{ApiError, ApiResult};
+use crate::events::Event;
+use crate::mcp::{empty_schema, parse_args, schema_of, tool_text};
+use crate::profile::{self, Profile};
+use crate::sources::tasks::{self, TaskKind, TaskView};
+use crate::sources::{load_plan, save_plan};
+
+/// Where the latest review's grades are kept in the `settings` table.
+const KEY: &str = "ideas";
+/// New ideas one review may add.
+const MAX_NEW: usize = 8;
+/// Open ideas at most; more is a to-do list nobody reads.
+const MAX_OPEN: i64 = 12;
+/// Search terms the plan holds at most (see `SearchPlan::terms`).
+const MAX_TERMS: usize = 6;
+const HOUR: i64 = 3600;
+const DAY: i64 = 24 * HOUR;
+
+// ---------------------------------------------------------------- types
+
+#[derive(Serialize, Deserialize, TS, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum IdeaArea {
+    /// The master CV: jobs, results, projects, skills, education.
+    Cv,
+    /// What the user looks for and never wants.
+    Preferences,
+    /// The search terms, places and exclusions.
+    Search,
+    /// The writing style of the documents.
+    Writing,
+}
+
+impl IdeaArea {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Cv => "cv",
+            Self::Preferences => "preferences",
+            Self::Search => "search",
+            Self::Writing => "writing",
+        }
+    }
+    fn parse(s: &str) -> Self {
+        match s {
+            "preferences" => Self::Preferences,
+            "search" => Self::Search,
+            "writing" => Self::Writing,
+            _ => Self::Cv,
+        }
+    }
+}
+
+/// A profile field an idea may edit.
+#[derive(Serialize, Deserialize, TS, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum ProfileField {
+    MasterCv,
+    Preferences,
+    WritingStyle,
+}
+
+impl ProfileField {
+    fn get(self, p: &Profile) -> &str {
+        match self {
+            Self::MasterCv => &p.master_cv,
+            Self::Preferences => &p.preferences,
+            Self::WritingStyle => &p.writing_style,
+        }
+    }
+    fn set(self, p: &mut Profile, text: String) {
+        match self {
+            Self::MasterCv => p.master_cv = text,
+            Self::Preferences => p.preferences = text,
+            Self::WritingStyle => p.writing_style = text,
+        }
+    }
+    fn label(self) -> &'static str {
+        match self {
+            Self::MasterCv => "master CV",
+            Self::Preferences => "preferences",
+            Self::WritingStyle => "writing style",
+        }
+    }
+}
+
+/// The change Apply makes.
+#[derive(Serialize, Deserialize, TS, JsonSchema, Clone, Debug)]
+#[serde(tag = "type", rename_all = "camelCase")]
+#[ts(export)]
+pub enum IdeaAction {
+    /// Replace one passage of a profile field.
+    #[serde(rename_all = "camelCase")]
+    Edit {
+        field: ProfileField,
+        /// The exact passage to replace, copied from the field; it must
+        /// occur exactly once. Empty: add `replace` at the end of the field.
+        find: String,
+        /// The new text for that passage.
+        replace: String,
+    },
+    /// Add search terms to the search plan.
+    AddSearchTerms {
+        /// Job titles as postings write them ("DevOps Engineer").
+        terms: Vec<String>,
+    },
+}
+
+/// What Apply changed, to undo it.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(tag = "type", rename_all = "camelCase")]
+enum Undo {
+    Edit { field: ProfileField, before: String, after: String },
+    AddSearchTerms { terms: Vec<String> },
+}
+
+#[derive(Serialize, TS, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Idea {
+    pub id: i64,
+    pub area: IdeaArea,
+    /// 1 important, 2 worth doing, 3 nice to have.
+    pub priority: i64,
+    pub title: String,
+    pub reason: String,
+    pub question: Option<String>,
+    pub action: Option<IdeaAction>,
+    /// open, applied, discussed, dismissed or resolved.
+    pub status: String,
+    pub can_undo: bool,
+    pub created_at: i64,
+    pub resolved_at: Option<i64>,
+}
+
+/// How good one area is, from the latest review.
+#[derive(Serialize, Deserialize, TS, JsonSchema, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct AreaGrade {
+    pub area: IdeaArea,
+    /// 1 (weak) to 5 (excellent).
+    pub grade: u8,
+    /// One sentence: what is good, or what holds it back.
+    pub summary: String,
+}
+
+/// Stored as JSON in `settings`.
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+struct ReviewState {
+    reviewed_at: Option<i64>,
+    summary: Option<String>,
+    areas: Vec<AreaGrade>,
+}
+
+#[derive(Serialize, TS, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct IdeasView {
+    /// Open ideas, most important first, then the recently closed ones.
+    pub ideas: Vec<Idea>,
+    pub areas: Vec<AreaGrade>,
+    /// One or two sentences from the latest review.
+    pub summary: Option<String>,
+    pub reviewed_at: Option<i64>,
+    /// The review that waits or runs, or the latest one.
+    pub task: Option<TaskView>,
+    /// Nothing runs while Questr is paused.
+    pub paused: bool,
+}
+
+// ---------------------------------------------------------------- storage
+
+type Row = (
+    i64,
+    String,
+    i64,
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    String,
+    Option<String>,
+    i64,
+    Option<i64>,
+);
+
+const SELECT: &str = "SELECT id, area, priority, title, reason, question, action, status, undo, created_at, resolved_at FROM ideas";
+
+fn idea(r: Row) -> Idea {
+    let (id, area, priority, title, reason, question, action, status, undo, created_at, resolved_at) = r;
+    Idea {
+        id,
+        area: IdeaArea::parse(&area),
+        priority,
+        title,
+        reason,
+        question,
+        action: action.and_then(|a| serde_json::from_str(&a).ok()),
+        can_undo: status == "applied" && undo.is_some(),
+        status,
+        created_at,
+        resolved_at,
+    }
+}
+
+async fn load_idea(db: &SqlitePool, id: i64) -> anyhow::Result<Option<(Idea, Option<String>)>> {
+    let row: Option<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!("{SELECT} WHERE id = ?")))
+        .bind(id)
+        .fetch_optional(db)
+        .await?;
+    Ok(row.map(|r| {
+        let undo = r.8.clone();
+        (idea(r), undo)
+    }))
+}
+
+async fn open_ideas(db: &SqlitePool) -> anyhow::Result<Vec<Idea>> {
+    let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{SELECT} WHERE status = 'open' ORDER BY priority, id"
+    )))
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().map(idea).collect())
+}
+
+async fn load_state(db: &SqlitePool) -> anyhow::Result<ReviewState> {
+    let value: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = ?")
+        .bind(KEY)
+        .fetch_optional(db)
+        .await?;
+    Ok(value
+        .and_then(|v| serde_json::from_str(&v).ok())
+        .unwrap_or_default())
+}
+
+async fn store_state(db: &SqlitePool, state: &ReviewState) -> anyhow::Result<()> {
+    sqlx::query(
+        "INSERT INTO settings (key, value) VALUES (?, ?)
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+    )
+    .bind(KEY)
+    .bind(serde_json::to_string(state)?)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+async fn active_task(db: &SqlitePool) -> anyhow::Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM tasks WHERE kind = 'ideas' AND status IN ('queued', 'running'))",
+    )
+    .fetch_one(db)
+    .await?)
+}
+
+async fn latest_task(db: &SqlitePool) -> anyhow::Result<Option<TaskView>> {
+    let row: Option<tasks::TaskRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{} WHERE kind = 'ideas' ORDER BY id DESC LIMIT 1",
+        tasks::TASK_SELECT
+    )))
+    .fetch_optional(db)
+    .await?;
+    Ok(row.and_then(tasks::TaskRow::view))
+}
+
+// ---------------------------------------------------------------- when to review
+
+/// Queues a review when something changed since the last one, at most once
+/// a day, and in any case once a week. Only after the setup, so it does not
+/// talk over it.
+pub async fn queue_if_due(db: &SqlitePool) -> anyhow::Result<bool> {
+    let setup_done: bool = sqlx::query_scalar(
+        "SELECT COALESCE((SELECT json_extract(value, '$.finishedAt') IS NOT NULL FROM settings WHERE key = 'setup'), 0)",
+    )
+    .fetch_one(db)
+    .await?;
+    if !setup_done || active_task(db).await? {
+        return Ok(false);
+    }
+    if profile::load(db).await?.master_cv.trim().is_empty() {
+        return Ok(false);
+    }
+    let t = now();
+    let due = match load_state(db).await?.reviewed_at {
+        None => true,
+        Some(at) if t - at > 7 * DAY => true,
+        Some(at) if t - at > DAY => changed_since(db, at).await?,
+        Some(_) => false,
+    };
+    if due {
+        tasks::create(db, TaskKind::Ideas, None, None).await?;
+    }
+    Ok(due)
+}
+
+/// Whether the profile or the search changed, or the user rated or marked
+/// enough jobs to learn from, since `at`.
+async fn changed_since(db: &SqlitePool, at: i64) -> anyhow::Result<bool> {
+    let changed: (i64, i64, i64, i64) = sqlx::query_as(
+        "SELECT
+            (SELECT COUNT(*) FROM profile WHERE updated_at > ?1),
+            (SELECT COUNT(*) FROM search_plan WHERE updated_at > ?1),
+            (SELECT COUNT(*) FROM job_ratings WHERE at > ?1),
+            (SELECT COUNT(*) FROM jobs WHERE status IN ('applied', 'dismissed') AND updated_at > ?1)",
+    )
+    .bind(at)
+    .fetch_one(db)
+    .await?;
+    Ok(changed.0 > 0 || changed.1 > 0 || changed.2 >= 5 || changed.3 >= 5)
+}
+
+// ---------------------------------------------------------------- the task
+
+pub fn prompt() -> String {
+    let (y, m, d) = crate::db::today();
+    format!(
+        "Review the user's profile, search and signals, and save your ideas with save_review.\n\nWrite titles, reasons, questions and grades in {ui}, the language of Questr's interface. Text that goes into the profile (the replace of an edit) is in the language of that field.\n\nToday is {y}-{m:02}-{d:02}.",
+        ui = crate::setup::UI_LANGUAGE
+    )
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct NewIdea {
+    area: IdeaArea,
+    /// 1 important (it costs the user interviews now), 2 worth doing, 3 nice
+    /// to have.
+    priority: u8,
+    /// A few words: what to do ("Add results to the Cruve role").
+    title: String,
+    /// Why it matters, in one to three sentences, with the evidence.
+    reason: String,
+    /// What you need to know from the user, if anything. The user answers
+    /// in a chat with the Assistant.
+    #[serde(default)]
+    question: Option<String>,
+    /// A change Questr makes when the user clicks Apply, only when you can
+    /// write it from facts you have.
+    #[serde(default)]
+    action: Option<IdeaAction>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct SaveReviewArgs {
+    /// One or two sentences for the top of the page: where the user stands
+    /// and the one thing that would help most.
+    summary: String,
+    /// A grade for each of the four areas.
+    areas: Vec<AreaGrade>,
+    /// New ideas, most important first. At most 8.
+    ideas: Vec<NewIdea>,
+    /// Ids of open ideas that are done or no longer fit.
+    #[serde(default)]
+    resolved: Vec<i64>,
+}
+
+pub fn tools() -> Vec<Value> {
+    vec![
+        json!({
+            "name": "get_profile",
+            "description": "The user's profile: contact data, master CV, preferences (what they look for) and writing style.",
+            "inputSchema": empty_schema(),
+        }),
+        json!({
+            "name": "get_search_plan",
+            "description": "What Questr searches for: terms, places and words that exclude a listing.",
+            "inputSchema": empty_schema(),
+        }),
+        json!({
+            "name": "get_signals",
+            "description": "What the user did: jobs they rated (with reasons), jobs they applied to or dismissed, the best and worst scored jobs, and how many jobs Questr found.",
+            "inputSchema": empty_schema(),
+        }),
+        json!({
+            "name": "get_ideas",
+            "description": "Ideas from earlier reviews: the open ones (with ids), and the ones the user applied, discussed or dismissed. Do not suggest a dismissed idea again.",
+            "inputSchema": empty_schema(),
+        }),
+        json!({
+            "name": "save_review",
+            "description": "Save the review: a summary, a grade per area, new ideas, and open ideas that are done. Call it once. Questr checks every edit against the profile and answers with what it could not take; then fix those and call it again with only them.",
+            "inputSchema": schema_of::<SaveReviewArgs>(),
+        }),
+    ]
+}
+
+pub async fn call(app: &AppState, task_id: i64, name: &str, args: Value) -> anyhow::Result<Value> {
+    let db = &app.db;
+    match name {
+        "get_profile" => {
+            let p = profile::load(db).await?;
+            Ok(tool_text(serde_json::to_string_pretty(&p)?, false))
+        }
+        "get_search_plan" => Ok(tool_text(
+            serde_json::to_string_pretty(&load_plan(db).await?)?,
+            false,
+        )),
+        "get_signals" => Ok(tool_text(serde_json::to_string_pretty(&signals(db).await?)?, false)),
+        "get_ideas" => {
+            let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+                "{SELECT} WHERE status = 'open' OR resolved_at > ? ORDER BY id DESC LIMIT 60"
+            )))
+            .bind(now() - 90 * DAY)
+            .fetch_all(db)
+            .await?;
+            let list: Vec<Value> = rows
+                .into_iter()
+                .map(idea)
+                .map(|i| {
+                    json!({
+                        "id": i.id,
+                        "status": i.status,
+                        "area": i.area,
+                        "title": i.title,
+                        "reason": i.reason,
+                        "question": i.question,
+                    })
+                })
+                .collect();
+            Ok(tool_text(serde_json::to_string_pretty(&list)?, false))
+        }
+        "save_review" => save_review(app, task_id, args).await,
+        _ => Ok(tool_text(format!("Unknown tool: {name}"), true)),
+    }
+}
+
+async fn signals(db: &SqlitePool) -> anyhow::Result<Value> {
+    let ratings: Vec<(Option<String>, Option<String>, String, String)> = sqlx::query_as(
+        "SELECT j.title, j.company, r.rating, r.reasons FROM job_ratings r JOIN jobs j ON j.id = r.job_id
+         ORDER BY r.at DESC LIMIT 60",
+    )
+    .fetch_all(db)
+    .await?;
+    let marked: Vec<(Option<String>, Option<String>, String, Option<i64>)> = sqlx::query_as(
+        "SELECT title, company, status, score FROM jobs WHERE status IN ('applied', 'dismissed')
+         ORDER BY updated_at DESC LIMIT 40",
+    )
+    .fetch_all(db)
+    .await?;
+    let scored = |order: &'static str| {
+        sqlx::query_as::<_, (Option<String>, Option<String>, Option<i64>, Option<String>)>(sqlx::AssertSqlSafe(
+            format!(
+                "SELECT title, company, score, score_summary FROM jobs WHERE score IS NOT NULL
+                 ORDER BY score {order}, id DESC LIMIT 12"
+            ),
+        ))
+        .fetch_all(db)
+    };
+    let best = scored("DESC").await?;
+    let worst = scored("ASC").await?;
+    let counts: (i64, i64, i64) = sqlx::query_as(
+        "SELECT COUNT(*), COALESCE(SUM(score IS NOT NULL), 0), COALESCE(SUM(score >= 70), 0) FROM jobs",
+    )
+    .fetch_one(db)
+    .await?;
+    let job = |t: Option<String>, c: Option<String>| {
+        format!(
+            "{} at {}",
+            t.unwrap_or_else(|| "?".into()),
+            c.unwrap_or_else(|| "?".into())
+        )
+    };
+    Ok(json!({
+        "jobs": { "found": counts.0, "scored": counts.1, "scoredAtLeast70": counts.2 },
+        "ratings": ratings.into_iter().map(|(t, c, rating, reasons)| json!({
+            "job": job(t, c),
+            "rating": rating,
+            "reasons": serde_json::from_str::<Value>(&reasons).unwrap_or(Value::Null),
+        })).collect::<Vec<_>>(),
+        "marked": marked.into_iter().map(|(t, c, status, score)| json!({
+            "job": job(t, c), "status": status, "score": score,
+        })).collect::<Vec<_>>(),
+        "bestScored": best.into_iter().map(|(t, c, score, summary)| json!({
+            "job": job(t, c), "score": score, "summary": summary,
+        })).collect::<Vec<_>>(),
+        "worstScored": worst.into_iter().map(|(t, c, score, summary)| json!({
+            "job": job(t, c), "score": score, "summary": summary,
+        })).collect::<Vec<_>>(),
+    }))
+}
+
+/// Why an action cannot be applied to the profile and plan as they are, or
+/// `None` when it can.
+fn check_action(action: &IdeaAction, p: &Profile, terms: &[String]) -> Option<String> {
+    match action {
+        IdeaAction::Edit { field, find, replace } => {
+            if replace.trim().is_empty() {
+                return Some("replace is empty; an idea that removes text needs the user, so ask instead.".into());
+            }
+            if find.is_empty() {
+                return None;
+            }
+            match field.get(p).matches(find.as_str()).count() {
+                1 => None,
+                0 => Some(format!(
+                    "find does not occur in the {}; copy the passage exactly.",
+                    field.label()
+                )),
+                n => Some(format!(
+                    "find occurs {n} times in the {}; include more text so it is unique.",
+                    field.label()
+                )),
+            }
+        }
+        IdeaAction::AddSearchTerms { terms: new } => {
+            let fresh: Vec<&String> = new
+                .iter()
+                .filter(|t| !t.trim().is_empty())
+                .filter(|t| !terms.iter().any(|o| o.eq_ignore_ascii_case(t.trim())))
+                .collect();
+            if fresh.is_empty() {
+                Some("the plan has these terms already.".into())
+            } else if terms.len() + fresh.len() > MAX_TERMS {
+                Some(format!(
+                    "the search plan holds at most {MAX_TERMS} terms and has {}; suggest replacing a term in the reason instead, without an action.",
+                    terms.len()
+                ))
+            } else {
+                None
+            }
+        }
+    }
+}
+
+async fn save_review(app: &AppState, task_id: i64, args: Value) -> anyhow::Result<Value> {
+    let a: SaveReviewArgs = match parse_args(args) {
+        Ok(a) => a,
+        Err(e) => return Ok(e),
+    };
+    let db = &app.db;
+    let p = profile::load(db).await?;
+    let plan = load_plan(db).await?;
+
+    let mut problems = Vec::new();
+    for (i, idea) in a.ideas.iter().enumerate() {
+        if !(1..=3).contains(&idea.priority) {
+            problems.push(format!("idea {} (\"{}\"): priority is 1, 2 or 3.", i + 1, idea.title));
+        }
+        if let Some(why) = idea.action.as_ref().and_then(|x| check_action(x, &p, &plan.terms)) {
+            problems.push(format!("idea {} (\"{}\"): {why}", i + 1, idea.title));
+        }
+    }
+    if let Some(g) = a.areas.iter().find(|g| !(1..=5).contains(&g.grade)) {
+        problems.push(format!("grade of {:?} is 1 to 5.", g.area));
+    }
+    if a.ideas.len() > MAX_NEW {
+        problems.push(format!("at most {MAX_NEW} new ideas; keep the most useful."));
+    }
+    let open: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM ideas WHERE status = 'open'")
+        .fetch_one(db)
+        .await?;
+    let still_open = open - a.resolved.len() as i64;
+    if still_open + a.ideas.len() as i64 > MAX_OPEN {
+        problems.push(format!(
+            "there would be {} open ideas, at most {MAX_OPEN}; add fewer or resolve old ones.",
+            still_open + a.ideas.len() as i64
+        ));
+    }
+    if !problems.is_empty() {
+        return Ok(tool_text(
+            format!("Nothing was saved:\n- {}", problems.join("\n- ")),
+            true,
+        ));
+    }
+
+    let t = now();
+    for id in &a.resolved {
+        sqlx::query("UPDATE ideas SET status = 'resolved', resolved_at = ? WHERE id = ? AND status = 'open'")
+            .bind(t)
+            .bind(id)
+            .execute(db)
+            .await?;
+    }
+    for idea in &a.ideas {
+        sqlx::query(
+            "INSERT INTO ideas (task_id, area, priority, title, reason, question, action, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(task_id)
+        .bind(idea.area.as_str())
+        .bind(idea.priority as i64)
+        .bind(idea.title.trim())
+        .bind(idea.reason.trim())
+        .bind(idea.question.as_deref().map(str::trim).filter(|q| !q.is_empty()))
+        .bind(idea.action.as_ref().map(serde_json::to_string).transpose()?)
+        .bind(t)
+        .execute(db)
+        .await?;
+    }
+    store_state(
+        db,
+        &ReviewState {
+            reviewed_at: Some(t),
+            summary: Some(a.summary.trim().to_string()),
+            areas: a.areas,
+        },
+    )
+    .await?;
+    let n = a.ideas.len();
+    sqlx::query("UPDATE tasks SET result = ? WHERE id = ?")
+        .bind(format!("{n} new idea{}", if n == 1 { "" } else { "s" }))
+        .bind(task_id)
+        .execute(db)
+        .await?;
+    app.events.send(Event::IdeasChanged);
+    Ok(tool_text(
+        format!("Saved {n} ideas. End now with a one-line summary."),
+        false,
+    ))
+}
+
+// ---------------------------------------------------------------- API
+
+pub async fn view(db: &SqlitePool) -> anyhow::Result<IdeasView> {
+    let state = load_state(db).await?;
+    let mut ideas = open_ideas(db).await?;
+    let closed: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{SELECT} WHERE status != 'open' AND resolved_at > ? ORDER BY resolved_at DESC LIMIT 20"
+    )))
+    .bind(now() - 30 * DAY)
+    .fetch_all(db)
+    .await?;
+    ideas.extend(closed.into_iter().map(idea));
+    Ok(IdeasView {
+        ideas,
+        areas: state.areas,
+        summary: state.summary,
+        reviewed_at: state.reviewed_at,
+        task: latest_task(db).await?,
+        paused: crate::settings::paused(db).await?,
+    })
+}
+
+pub async fn get(State(app): State<AppState>) -> ApiResult<Json<IdeasView>> {
+    Ok(Json(view(&app.db).await?))
+}
+
+/// Asks for a review now.
+pub async fn review(State(app): State<AppState>) -> ApiResult<Json<IdeasView>> {
+    if !active_task(&app.db).await? {
+        tasks::create(&app.db, TaskKind::Ideas, None, None).await?;
+        app.scanner.wake();
+    }
+    app.events.send(Event::IdeasChanged);
+    Ok(Json(view(&app.db).await?))
+}
+
+async fn open_idea(db: &SqlitePool, id: i64) -> ApiResult<Idea> {
+    match load_idea(db, id).await? {
+        None => Err(ApiError::not_found("No such idea.")),
+        Some((i, _)) if i.status != "open" => Err(ApiError::bad_request("This idea is no longer open.")),
+        Some((i, _)) => Ok(i),
+    }
+}
+
+async fn close(db: &SqlitePool, id: i64, status: &str, undo: Option<&Undo>) -> anyhow::Result<()> {
+    sqlx::query("UPDATE ideas SET status = ?, undo = ?, resolved_at = ? WHERE id = ?")
+        .bind(status)
+        .bind(undo.map(serde_json::to_string).transpose()?)
+        .bind(now())
+        .bind(id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// Makes the idea's change.
+pub async fn apply(State(app): State<AppState>, Path(id): Path<i64>) -> ApiResult<Json<IdeasView>> {
+    let db = &app.db;
+    let idea = open_idea(db, id).await?;
+    let Some(action) = &idea.action else {
+        return Err(ApiError::bad_request("This idea has no change to apply."));
+    };
+    let mut p = profile::load(db).await?;
+    let mut plan = load_plan(db).await?;
+    if let Some(why) = check_action(action, &p, &plan.terms) {
+        return Err(ApiError::bad_request(format!(
+            "The profile has changed since this idea was written ({why}) Discuss it with the Assistant instead."
+        )));
+    }
+    let undo = match action {
+        IdeaAction::Edit { field, find, replace } => {
+            let before = field.get(&p).to_string();
+            let after = if find.is_empty() {
+                let base = before.trim_end();
+                if base.is_empty() {
+                    replace.trim().to_string()
+                } else {
+                    format!("{base}\n\n{}", replace.trim())
+                }
+            } else {
+                before.replacen(find.as_str(), replace, 1)
+            };
+            field.set(&mut p, after.clone());
+            profile::save(db, &p).await?;
+            app.events.send(Event::ProfileChanged);
+            Undo::Edit { field: *field, before, after }
+        }
+        IdeaAction::AddSearchTerms { terms } => {
+            let mut added = Vec::new();
+            for t in terms.iter().map(|t| t.trim()).filter(|t| !t.is_empty()) {
+                if !plan.terms.iter().any(|o| o.eq_ignore_ascii_case(t)) {
+                    plan.terms.push(t.to_string());
+                    added.push(t.to_string());
+                }
+            }
+            save_plan(db, &plan).await?;
+            app.events.send(Event::SourcesChanged);
+            Undo::AddSearchTerms { terms: added }
+        }
+    };
+    close(db, id, "applied", Some(&undo)).await?;
+    app.events.send(Event::IdeasChanged);
+    Ok(Json(view(db).await?))
+}
+
+/// Takes an applied change back, if nothing changed the same place since.
+pub async fn undo(State(app): State<AppState>, Path(id): Path<i64>) -> ApiResult<Json<IdeasView>> {
+    let db = &app.db;
+    let Some((idea, Some(undo))) = load_idea(db, id).await? else {
+        return Err(ApiError::not_found("Nothing to undo."));
+    };
+    if idea.status != "applied" {
+        return Err(ApiError::bad_request("Nothing to undo."));
+    }
+    match serde_json::from_str::<Undo>(&undo)? {
+        Undo::Edit { field, before, after } => {
+            let mut p = profile::load(db).await?;
+            if field.get(&p) != after {
+                return Err(ApiError::bad_request(format!(
+                    "The {} has changed since, so this cannot be undone here. The Assistant can help.",
+                    field.label()
+                )));
+            }
+            field.set(&mut p, before);
+            profile::save(db, &p).await?;
+            app.events.send(Event::ProfileChanged);
+        }
+        Undo::AddSearchTerms { terms } => {
+            let mut plan = load_plan(db).await?;
+            plan.terms.retain(|t| !terms.contains(t));
+            save_plan(db, &plan).await?;
+            app.events.send(Event::SourcesChanged);
+        }
+    }
+    sqlx::query("UPDATE ideas SET status = 'open', undo = NULL, resolved_at = NULL WHERE id = ?")
+        .bind(id)
+        .execute(db)
+        .await?;
+    app.events.send(Event::IdeasChanged);
+    Ok(Json(view(db).await?))
+}
+
+pub async fn dismiss(State(app): State<AppState>, Path(id): Path<i64>) -> ApiResult<Json<IdeasView>> {
+    open_idea(&app.db, id).await?;
+    close(&app.db, id, "dismissed", None).await?;
+    app.events.send(Event::IdeasChanged);
+    Ok(Json(view(&app.db).await?))
+}
+
+#[derive(Deserialize, TS, Default)]
+#[serde(default, rename_all = "camelCase")]
+#[ts(export)]
+pub struct DiscussRequest {
+    /// The user's answer to the idea's question, if they wrote one.
+    pub answer: Option<String>,
+}
+
+#[derive(Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DiscussResponse {
+    pub chat_id: i64,
+}
+
+/// Opens a chat with the Assistant about the idea.
+pub async fn discuss(
+    State(app): State<AppState>,
+    Path(id): Path<i64>,
+    Json(req): Json<DiscussRequest>,
+) -> ApiResult<Json<DiscussResponse>> {
+    let idea = open_idea(&app.db, id).await?;
+    let chat_id = crate::assistant::fresh_chat(&app)
+        .await
+        .map_err(|e| ApiError::bad_request(format!("{e:#}")))?;
+    let answer = req.answer.as_deref().map(str::trim).filter(|a| !a.is_empty());
+    let text = match answer {
+        Some(a) => a.to_string(),
+        None => format!("Let's talk about this idea: {}", idea.title),
+    };
+    let change = match &idea.action {
+        Some(IdeaAction::Edit { field, find, replace }) => format!(
+            "\nThe change Questr proposed for the {}: replace \"{find}\" with \"{replace}\".",
+            field.label()
+        ),
+        Some(IdeaAction::AddSearchTerms { terms }) => {
+            format!("\nThe change Questr proposed: add the search terms {}.", terms.join(", "))
+        }
+        None => String::new(),
+    };
+    let context = format!(
+        "[Questr: the user comes from the Ideas page, about this idea.\nIdea: {}\nWhy: {}{}{}\n{} Help them with it: use what they tell you, change the profile or the search the usual way (each change can be undone), and ask when facts are missing. Keep it short.]",
+        idea.title,
+        idea.reason,
+        idea.question.as_deref().map(|q| format!("\nQuestion to the user: {q}")).unwrap_or_default(),
+        change,
+        if answer.is_some() { "The message below is their answer." } else { "They want to talk about it." },
+    );
+    app.assistant
+        .send(
+            chat_id,
+            Message {
+                text,
+                job_id: None,
+                attachment: None,
+                context: Some(context),
+            },
+        )
+        .await
+        .map_err(|e| ApiError::bad_request(format!("{e:#}")))?;
+    close(&app.db, id, "discussed", None).await?;
+    app.events.send(Event::IdeasChanged);
+    Ok(Json(DiscussResponse { chat_id }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn profile(cv: &str) -> Profile {
+        Profile {
+            master_cv: cv.into(),
+            ..Default::default()
+        }
+    }
+
+    fn edit(find: &str, replace: &str) -> IdeaAction {
+        IdeaAction::Edit {
+            field: ProfileField::MasterCv,
+            find: find.into(),
+            replace: replace.into(),
+        }
+    }
+
+    #[test]
+    fn edits_must_match_once() {
+        let p = profile("Siemens: built a tool. Cruve: built a tool.");
+        assert!(check_action(&edit("Siemens: built a tool.", "x"), &p, &[]).is_none());
+        assert!(check_action(&edit("built a tool.", "x"), &p, &[]).unwrap().contains("2 times"));
+        assert!(check_action(&edit("Bosch", "x"), &p, &[]).unwrap().contains("does not occur"));
+        assert!(check_action(&edit("", "appended"), &p, &[]).is_none());
+        assert!(check_action(&edit("Siemens", " "), &p, &[]).is_some());
+    }
+
+    #[test]
+    fn search_terms_respect_the_limit() {
+        let p = Profile::default();
+        let five: Vec<String> = (0..5).map(|i| format!("Term {i}")).collect();
+        let add = |t: &[&str]| IdeaAction::AddSearchTerms {
+            terms: t.iter().map(|s| s.to_string()).collect(),
+        };
+        assert!(check_action(&add(&["DevOps Engineer"]), &p, &five).is_none());
+        assert!(check_action(&add(&["A", "B"]), &p, &five).unwrap().contains("at most"));
+        assert!(check_action(&add(&["term 0"]), &p, &five).unwrap().contains("already"));
+    }
+}

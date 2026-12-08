@@ -16,13 +16,42 @@ use super::DocumentKind;
 const COVER_LETTER: &str = include_str!("../../templates/cover_letter.typ");
 const CV: &str = include_str!("../../templates/cv.typ");
 
-/// System fonts are added to the built-in ones (the Docker image ships
-/// Liberation Sans, which the templates prefer).
+/// The templates' font, built into the binary so a document looks the same
+/// on every machine. Inter, SIL Open Font License (fonts/).
+const BUNDLED_FONTS: &[&[u8]] = &[
+    include_bytes!("../../fonts/Inter-Regular.ttf"),
+    include_bytes!("../../fonts/Inter-Italic.ttf"),
+    include_bytes!("../../fonts/Inter-SemiBold.ttf"),
+    include_bytes!("../../fonts/Inter-Bold.ttf"),
+];
+
+/// System fonts are added after the built-in ones, as fallbacks.
 const SYSTEM_FONT_DIRS: &[&str] = &["/usr/share/fonts", "/usr/local/share/fonts"];
 
 pub struct Rendered {
     pub pdf: Vec<u8>,
     pub pages: usize,
+    /// How far down the last page the text goes, from 0 to 1. A second page
+    /// with only a few lines on it looks careless.
+    pub last_page_fill: f64,
+}
+
+/// Text below this distance from the bottom edge is the footer.
+const FOOTER_ZONE_PT: f64 = 16.0 / 25.4 * 72.0;
+
+/// The lowest text baseline in a frame and its groups, above `cut`.
+fn lowest_text(frame: &typst::layout::Frame, top: f64, cut: f64) -> f64 {
+    use typst::layout::FrameItem;
+    let mut lowest: f64 = 0.0;
+    for (pos, item) in frame.items() {
+        let y = top + pos.y.to_pt();
+        match item {
+            FrameItem::Group(group) => lowest = lowest.max(lowest_text(&group.frame, y, cut)),
+            FrameItem::Text(_) if y < cut => lowest = lowest.max(y),
+            _ => {}
+        }
+    }
+    lowest
 }
 
 /// Renders a document from data already checked by [`super::parse`]. The
@@ -51,9 +80,14 @@ pub fn render(kind: DocumentKind, data: &serde_json::Value) -> Result<Rendered, 
     })?;
     let pdf = typst_pdf::pdf(&document, &typst_pdf::PdfOptions::default())
         .map_err(|errors| format!("PDF export failed: {}", errors.len()))?;
+    let last_page_fill = document.pages().last().map_or(0.0, |page| {
+        let height = page.frame.height().to_pt();
+        lowest_text(&page.frame, 0.0, height - FOOTER_ZONE_PT) / height
+    });
     Ok(Rendered {
         pages: document.pages().len(),
         pdf,
+        last_page_fill,
     })
 }
 
@@ -160,7 +194,7 @@ fn fonts() -> &'static Fonts {
 fn load_fonts() -> Fonts {
     let mut book = FontBook::new();
     let mut slots = Vec::new();
-    for data in typst_assets::fonts() {
+    for data in BUNDLED_FONTS.iter().copied().chain(typst_assets::fonts()) {
         for (index, info) in FontInfo::iter(data).enumerate() {
             book.push(info);
             slots.push(FontSlot {

@@ -3,6 +3,8 @@
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use std::collections::HashMap;
+use std::time::Duration;
 
 use crate::AppState;
 use crate::db::now;
@@ -69,6 +71,29 @@ pub struct AddSourceArgs {
     url: String,
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct SearchSourcesArgs {
+    /// Search one source. Omit to search all active sources.
+    source_id: Option<i64>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct SetSourceEnabledArgs {
+    source_id: i64,
+    enabled: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct SetJobRulesArgs {
+    /// The complete list of rules, including earlier ones you keep. Each is
+    /// short and in the language of Questr's interface (the task says
+    /// which): "Recruitment agencies", "React or TypeScript".
+    rules: Vec<crate::setup::JobRule>,
+}
+
 pub fn tools() -> Vec<Value> {
     vec![
         json!({
@@ -108,8 +133,18 @@ pub fn tools() -> Vec<Value> {
         }),
         json!({
             "name": "get_search_plan",
-            "description": "What Questr's job search looks for: search terms, places and exclusions, plus the sources (job sites) it searches and their state.",
+            "description": "What Questr's job search looks for: search terms, places and exclusions, plus source ids, enabled states and recent scan results.",
             "inputSchema": empty_schema(),
+        }),
+        json!({
+            "name": "search_sources",
+            "description": "Start a search now and wait for its source results. Omit sourceId to search all active sources, or pass one id for a controlled comparison.",
+            "inputSchema": schema_of::<SearchSourcesArgs>(),
+        }),
+        json!({
+            "name": "set_source_enabled",
+            "description": "Temporarily enable or disable a job source. Disabling is reversible and keeps its jobs and history; never delete a source just to test it. Turn it back on when the test is over.",
+            "inputSchema": schema_of::<SetSourceEnabledArgs>(),
         }),
         json!({
             "name": "save_search_plan",
@@ -120,6 +155,11 @@ pub fn tools() -> Vec<Value> {
             "name": "add_source",
             "description": "Add a job site to search, by its address. Questr knows some sites (Bundesagentur für Arbeit, Arbeitnow); for any other an agent first learns how to read it, and Questr checks the result before it searches there. The Sources page shows the progress.",
             "inputSchema": schema_of::<AddSourceArgs>(),
+        }),
+        json!({
+            "name": "set_job_rules",
+            "description": "Save what the user wants and does not want in a job, as short rules learned from their ratings in the setup. Pass the complete list; it replaces the earlier one. Questr writes the rules into the profile's preferences, where scoring reads them, and the user sees and can undo the change.",
+            "inputSchema": schema_of::<SetJobRulesArgs>(),
         }),
     ]
 }
@@ -134,9 +174,30 @@ pub async fn call(app: &AppState, chat_id: i64, name: &str, args: Value) -> anyh
         "rewrite_documents" => rewrite_documents(app, args).await,
         "save_general_cv" => save_general_cv(app, chat_id, args).await,
         "get_search_plan" => get_search_plan(app).await,
+        "search_sources" => search_sources(app, args).await,
+        "set_source_enabled" => set_source_enabled(app, args).await,
         "save_search_plan" => save_search_plan(app, args).await,
         "add_source" => add_source(app, args).await,
+        "set_job_rules" => set_job_rules(app, chat_id, args).await,
         _ => Ok(tool_text(format!("Unknown tool: {name}"), true)),
+    }
+}
+
+async fn set_job_rules(app: &AppState, chat_id: i64, args: Value) -> anyhow::Result<Value> {
+    let a: SetJobRulesArgs = match parse_args(args) {
+        Ok(a) => a,
+        Err(e) => return Ok(e),
+    };
+    match crate::setup::save_rules(app, Some(chat_id), a.rules).await? {
+        Ok(true) => Ok(tool_text(
+            "Saved. The setup page shows the rules, and scoring uses them from now on.",
+            false,
+        )),
+        Ok(false) => Ok(tool_text(
+            "Nothing changed: these rules are already saved.",
+            false,
+        )),
+        Err(message) => Ok(tool_text(message, true)),
     }
 }
 
@@ -376,15 +437,11 @@ async fn save_general_cv(app: &AppState, chat_id: i64, args: Value) -> anyhow::R
         )
         .await;
     app.events.send(crate::events::Event::ProfileChanged);
-    let max = kind.max_pages();
-    let text = if pages > max {
-        format!(
-            "Saved as version {version}, but it has {pages} pages; aim for {max}. Shorten it and save again."
-        )
-    } else {
-        format!(
+    let text = match documents::length_advice(kind, &rendered) {
+        Some(advice) => format!("Saved as version {version}, but: {advice}"),
+        None => format!(
             "Saved as version {version} with {pages} page(s). The user sees a link to the PDF in the chat and on the Profile page."
-        )
+        ),
     };
     Ok(tool_text(text, false))
 }
@@ -396,12 +453,14 @@ async fn get_search_plan(app: &AppState) -> anyhow::Result<Value> {
         .iter()
         .map(|s| {
             json!({
+                "id": s.id,
                 "name": s.name,
                 "url": s.url,
                 "status": s.status,
                 "statusDetail": s.status_detail,
                 "enabled": s.enabled,
                 "jobsFound": s.jobs,
+                "lastScan": s.last_scan,
             })
         })
         .collect();
@@ -418,6 +477,130 @@ async fn get_search_plan(app: &AppState) -> anyhow::Result<Value> {
             "scanEveryHours": view.interval_hours,
             "documentsFromScore": view.min_score,
         }))?,
+        false,
+    ))
+}
+
+async fn search_sources(app: &AppState, args: Value) -> anyhow::Result<Value> {
+    let a: SearchSourcesArgs = match parse_args(args) {
+        Ok(a) => a,
+        Err(e) => return Ok(e),
+    };
+    let before = sources::view(app).await?;
+    let targets: Vec<_> = before
+        .sources
+        .iter()
+        .filter(|s| {
+            s.enabled && s.status == sources::SourceStatus::Active && a.source_id.is_none_or(|id| id == s.id)
+        })
+        .map(|s| {
+            (
+                s.id,
+                s.name.clone(),
+                s.last_scan.as_ref().map(|scan| scan.id),
+                s.last_scan.as_ref().is_some_and(|scan| scan.status == "running"),
+            )
+        })
+        .collect();
+    if targets.is_empty() {
+        return Ok(tool_text("There are no active sources to search.", true));
+    }
+    let scheduled = match sources::trigger_scan(app, a.source_id).await {
+        Ok(count) => count,
+        Err(message) => return Ok(tool_text(message, true)),
+    };
+    let previous: HashMap<_, _> = targets
+        .iter()
+        .map(|(id, _, scan_id, running)| (*id, (*scan_id, *running)))
+        .collect();
+
+    // Keep the Assistant turn alive until a result is available, so it can
+    // explain the actual search in chat instead of sending the user to Sources.
+    for _ in 0..180 {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let current = sources::view(app).await?;
+        let finished: Vec<_> = targets
+            .iter()
+            .filter_map(|(id, name, _, _)| {
+                let source = current.sources.iter().find(|source| source.id == *id)?;
+                let scan = source.last_scan.as_ref()?;
+                let (old_id, was_running) = previous.get(id).copied().unwrap_or((None, false));
+                let is_new = was_running && old_id == Some(scan.id) || old_id.is_none_or(|old| scan.id > old);
+                (is_new && scan.status != "running").then(|| {
+                    json!({
+                        "id": id,
+                        "name": name,
+                        "status": scan.status,
+                        "found": scan.found,
+                        "new": scan.new,
+                        "error": scan.error,
+                    })
+                })
+            })
+            .collect();
+        if finished.len() == targets.len() {
+            return Ok(tool_text(
+                serde_json::to_string_pretty(&json!({ "sourcesScheduled": scheduled, "results": finished }))?,
+                false,
+            ));
+        }
+    }
+
+    let current = sources::view(app).await?;
+    let progress: Vec<_> = targets
+        .iter()
+        .filter_map(|(id, name, _, _)| {
+            let source = current.sources.iter().find(|source| source.id == *id)?;
+            Some(json!({
+                "id": id,
+                "name": name,
+                "status": source.last_scan.as_ref().map(|scan| scan.status.as_str()),
+            }))
+        })
+        .collect();
+    Ok(tool_text(
+        serde_json::to_string_pretty(&json!({
+            "sourcesScheduled": scheduled,
+            "stillRunning": true,
+            "progress": progress,
+            "message": "Search has not finished yet. Tell the user it is still running; do not ask them to switch pages."
+        }))?,
+        false,
+    ))
+}
+
+async fn set_source_enabled(app: &AppState, args: Value) -> anyhow::Result<Value> {
+    let a: SetSourceEnabledArgs = match parse_args(args) {
+        Ok(a) => a,
+        Err(e) => return Ok(e),
+    };
+    let Some(source) = sources::source(&app.db, a.source_id).await? else {
+        return Ok(tool_text("There is no source with that id.", true));
+    };
+    if source.enabled == a.enabled {
+        return Ok(tool_text(
+            format!(
+                "{} is already {}.",
+                source.name,
+                if a.enabled { "active" } else { "disabled" }
+            ),
+            false,
+        ));
+    }
+    sqlx::query("UPDATE sources SET enabled = ?, updated_at = ? WHERE id = ?")
+        .bind(a.enabled)
+        .bind(now())
+        .bind(a.source_id)
+        .execute(&app.db)
+        .await?;
+    app.events.send(crate::events::Event::SourcesChanged);
+    app.scanner.wake();
+    Ok(tool_text(
+        format!(
+            "{} is now {}. This is reversible; its jobs and history are kept.",
+            source.name,
+            if a.enabled { "active" } else { "disabled" }
+        ),
         false,
     ))
 }

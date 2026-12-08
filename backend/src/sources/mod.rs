@@ -736,31 +736,64 @@ pub struct ScanRequest {
     pub source_id: Option<i64>,
 }
 
+/// Schedules a search now, either for one ready source or every enabled
+/// ready source. Shared by the Sources UI and the Assistant tool.
+pub async fn trigger_scan(app: &AppState, source_id: Option<i64>) -> Result<usize, String> {
+    if crate::settings::paused(&app.db)
+        .await
+        .map_err(|e| format!("Could not read Questr's run state: {e}"))?
+    {
+        return Err("Questr is paused. Resume it on the Activity page first.".into());
+    }
+    let plan = load_plan(&app.db)
+        .await
+        .map_err(|e| format!("Could not read the search plan: {e}"))?;
+    if plan.terms.is_empty() {
+        return Err("Add search terms first, or ask the Assistant to set up the search.".into());
+    }
+
+    let changed = match source_id {
+        Some(id) => {
+            let Some(source) = source(&app.db, id)
+                .await
+                .map_err(|e| format!("Could not read source: {e}"))?
+            else {
+                return Err("There is no source with that id.".into());
+            };
+            if !source.enabled || source.status != "active" {
+                return Err(format!("{} is not an active source.", source.name));
+            }
+            sqlx::query(
+                "UPDATE sources SET next_scan_at = 0 WHERE id = ? AND enabled = 1 AND status = 'active'",
+            )
+            .bind(id)
+            .execute(&app.db)
+            .await
+            .map_err(|e| format!("Could not schedule the search: {e}"))?
+            .rows_affected() as usize
+        }
+        None => sqlx::query("UPDATE sources SET next_scan_at = 0 WHERE enabled = 1 AND status = 'active'")
+            .execute(&app.db)
+            .await
+            .map_err(|e| format!("Could not schedule the search: {e}"))?
+            .rows_affected() as usize,
+    };
+    if changed == 0 {
+        return Err("There are no active sources to search.".into());
+    }
+    app.scanner.wake();
+    app.events.send(Event::SourcesChanged);
+    Ok(changed)
+}
+
 /// Scans now instead of waiting for the schedule.
 pub async fn scan_now(
     State(app): State<AppState>,
     Json(req): Json<ScanRequest>,
 ) -> ApiResult<Json<serde_json::Value>> {
-    if crate::settings::paused(&app.db).await? {
-        return Err(ApiError::bad_request(
-            "Questr is paused. Resume it on the Activity page first.",
-        ));
-    }
-    let plan = load_plan(&app.db).await?;
-    if plan.terms.is_empty() {
-        return Err(ApiError::bad_request(
-            "Add search terms first, or ask the Assistant to set up the search.",
-        ));
-    }
-    let query = match req.source_id {
-        Some(id) => {
-            sqlx::query("UPDATE sources SET next_scan_at = 0 WHERE id = ? AND status = 'active'").bind(id)
-        }
-        None => sqlx::query("UPDATE sources SET next_scan_at = 0 WHERE enabled = 1 AND status = 'active'"),
-    };
-    query.execute(&app.db).await?;
-    app.scanner.wake();
-    app.events.send(Event::SourcesChanged);
+    trigger_scan(&app, req.source_id)
+        .await
+        .map_err(ApiError::bad_request)?;
     Ok(Json(json!({ "ok": true })))
 }
 

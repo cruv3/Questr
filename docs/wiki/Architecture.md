@@ -320,6 +320,29 @@ later from the settings.
 8. **Resources:** show the detected memory and the recommended worker
    settings, and let the user change them.
 
+### Ideas: a coach that reviews the profile
+
+An `ideas` task (skill `review-profile`) runs like the other source tasks
+in the scanner. It reads the profile, the search plan, signals (ratings
+with reasons, applied and dismissed jobs, the best and worst scores) and
+earlier ideas, and saves a review with `save_review`: a summary, a grade
+per area, and at most eight new ideas (twelve open at most).
+
+- An idea may carry one action: an edit of a profile field (`find` must
+  occur exactly once, so the change is exact) or search terms to add.
+  Questr checks it when the agent saves it and again on Apply, and keeps
+  what it changed so Undo restores it while nothing else changed the same
+  field.
+- Ideas that need facts from the user carry a question; answering opens
+  an Assistant chat with the idea as context, and the Assistant makes the
+  change the usual way.
+- Dismissed ideas are shown to the next review, which does not repeat
+  them. Ideas the profile now fulfils are resolved by the next review.
+- The scanner queues a review after the setup when the profile or plan
+  changed, five new ratings, or five jobs applied or dismissed since the
+  last one (at most daily), and at least weekly. Nothing runs while
+  Questr is paused.
+
 ### Chat assistant
 
 The web UI has a chat with an agent that knows the user's profile, rules and
@@ -409,9 +432,10 @@ edited in the profile.
   (`save_cover_letter`, `save_cv`). The backend turns it into a PDF with
   Typst, from templates in `backend/templates/`.
 - Typst runs as a Rust library inside the backend: an in-memory Typst
-  "world" with the template, the data as `data.json`, and fonts (Typst's
-  built-in fonts plus the system fonts; the templates prefer Liberation
-  Sans). No extra process and no files on disk. Text from the agent is
+  "world" with the template, the data as `data.json`, and fonts (Inter
+  from `backend/fonts/`, built into the binary under the SIL Open
+  Font License, then Typst's built-in fonts and the system fonts as
+  fallbacks). No extra process and no files on disk. Text from the agent is
   data, never Typst markup, so it cannot break the template.
 - The tool replies with the page count. A cover letter must fit on one page
   and a CV on two; otherwise the agent shortens it and saves again.

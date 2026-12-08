@@ -2,10 +2,12 @@ import { Navigate, Route, Routes } from 'react-router';
 import { AppLayout } from './layout/AppLayout';
 import { ActivityPage } from './pages/ActivityPage';
 import { AssistantPage } from './pages/AssistantPage';
+import { IdeasPage } from './pages/IdeasPage';
 import { JobsPage } from './pages/JobsPage';
 import { NeedsYouPage } from './pages/NeedsYouPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { SettingsPage } from './pages/SettingsPage';
+import { HomeRedirect, SetupPage } from './pages/SetupPage';
 import { SourcesPage } from './pages/SourcesPage';
 import { WorkerPage } from './pages/WorkerPage';
 
@@ -13,13 +15,16 @@ export function App() {
   return (
     <Routes>
       <Route element={<AppLayout />}>
-        <Route index element={<Navigate to="/activity" replace />} />
+        <Route index element={<HomeRedirect />} />
+        <Route path="setup" element={<SetupPage />} />
         <Route path="needs-you" element={<NeedsYouPage />} />
         <Route path="activity" element={<ActivityPage />} />
         <Route path="activity/:runId" element={<WorkerPage />} />
         <Route path="jobs" element={<JobsPage />} />
         <Route path="sources" element={<SourcesPage />} />
         <Route path="assistant" element={<AssistantPage />} />
+        <Route path="ideas" element={<IdeasPage />} />
+        <Route path="calibration" element={<Navigate to="/setup" replace />} />
         <Route path="profile" element={<ProfilePage />} />
         <Route path="settings" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/activity" replace />} />

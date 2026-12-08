@@ -23,6 +23,7 @@ Sidebar:
 | **Jobs**       | number of new jobs                     |
 | **Sources**    | "2 scanning"                           |
 | **Assistant**  |                                        |
+| **Ideas**      | number of open ideas                   |
 | **Profile**    |                                        |
 | **Settings**   |                                        |
 
@@ -109,10 +110,11 @@ What Questr searches for, and where.
   paused) with an active toggle, how it is read (JSON API, HTML page, feed),
   the last search ("12 found, 3 new"), the next one, **Search**,
   **Learn again** and remove. While an agent learns a site, its live log is
-  open on the card.
-- **Email** uses the Gmail plugin in Codex CLI. Its card opens the Assistant
-  to install the plugin and links to the Gmail draft approval setting; Questr
-  does not connect to mail itself.
+  open on the card. While a search runs, a spinning gear appears beside its
+  live status.
+- **Email** identifies the Codex CLI Gmail plugin, but the Questr Assistant
+  cannot use it yet. Draft creation, sending and inbox reading are not
+  connected.
 - **Add a source** by its address. Known sites (Bundesagentur für Arbeit,
   Arbeitnow, the web search) are offered with one click.
 - **Sorting new jobs**: the triage runs with their result ("14 kept, 26
@@ -133,9 +135,59 @@ The chat assistant from the architecture page. It is a general assistant,
 not only for setup. It can be opened as a side panel from any job or
 document, with that item as context.
 
+## Setup
+
+A guided page in four steps, with a stepper on top and a chat of its own on
+the right. The page shows every result itself; the agent in the chat does
+the work that needs judgment and answers in a sentence or two.
+
+1. **Profile & search:** drop a CV (the agent fills in the profile), what
+   you look for in your own words, the search plan (the agent can build it
+   from the profile), and a switch per site.
+2. **Rate jobs:** one job card at a time (title, company, place, score,
+   pros and cons, source). Swipe or press → (would apply), ← (would not), ↑
+   (not sure); Z takes the last one back. After a rating, optional reason
+   chips ("Too far", "Agency"). A disliked job is dismissed, as with
+   Dismiss. "Learn" has the agent turn the ratings, the reasons and past
+   applications into short rules ("You want: React or TypeScript", "You
+   avoid: Recruitment agencies"). The rules are stored in the profile's
+   preferences, below a fixed heading, so scoring uses them; each change can
+   be undone, and the user can remove or add rules by hand.
+3. **CV & letter:** pick a liked job; Questr writes a sample CV and cover
+   letter, shown as PDFs. "Looks good", or feedback chips ("Too formal",
+   "Too long") and a note: the agent updates the writing style when the
+   wish holds for every application, and writes that document again.
+4. **Done:** a summary. Finishing resumes Questr if it was paused.
+
+The start page opens the setup until it is finished. Settings links to it,
+to run it again.
+
+## Ideas
+
+Questr as a career coach. Now and then it reviews the profile, the search
+and what the user did (ratings, applied and dismissed jobs), and suggests
+what would make applications stronger.
+
+- **Where you stand:** a sentence or two, and a grade from 1 to 5 for each
+  area: CV, what you look for, search, writing style.
+- **Idea cards,** most important first: what to do, why (with the
+  evidence), and either a change Questr can make (shown as before and
+  after, or as search terms to add) or a question for the user.
+  - **Apply** / **Add to search** makes the change; it can be undone under
+    "Recently".
+  - **Send answer** (for a question) or **Discuss** opens the Assistant
+    with the idea as context; it puts the answer into the profile.
+  - **Not for me** dismisses it; Questr does not suggest it again.
+- **Review now** starts a review. Questr also starts one on its own after
+  the setup: when the profile or the search changed, or after several new
+  ratings (at most once a day), and once a week.
+
+Setup is for the first run; after it, the Assistant and Ideas keep the
+profile good.
+
 ## Profile and Settings
 
 - **Profile:** CV, experience, skills, job preferences, rules, writing style,
   saved answers. "Improve with the Assistant" button.
-- **Settings:** approvals per action, workers and browser slots (with the
-  recommended values), schedules, backups, Codex and Gmail status.
+- **Settings:** a link to the setup, workers and browser slots (with the
+  recommended values), schedules and backups.

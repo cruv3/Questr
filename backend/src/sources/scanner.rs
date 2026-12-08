@@ -143,6 +143,9 @@ impl Scanner {
             }
         }
         self.queue_triage().await?;
+        if crate::ideas::queue_if_due(&self.db).await? {
+            self.events.send(Event::IdeasChanged);
+        }
         self.start_tasks().await
     }
 

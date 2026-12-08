@@ -752,19 +752,31 @@ pub async fn mark(
     Path(job_id): Path<i64>,
     Json(req): Json<MarkJobRequest>,
 ) -> ApiResult<Json<JobSummary>> {
+    set_mark(&app, job_id, req.mark)
+        .await?
+        .map(Json)
+        .ok_or_else(|| ApiError::not_found("No such job."))
+}
+
+/// Sets a job's mark. Returns the changed job, or `None` if there is none.
+pub async fn set_mark(app: &AppState, job_id: i64, mark: JobMark) -> anyhow::Result<Option<JobSummary>> {
     if job_summary(&app.db, job_id).await?.is_none() {
-        return Err(ApiError::not_found("No such job."));
+        return Ok(None);
     }
-    let sql = match req.mark {
-        JobMark::Applied => "UPDATE jobs SET status = 'applied', applied_at = ?1, updated_at = ?1 WHERE id = ?2",
-        JobMark::Dismissed => "UPDATE jobs SET status = 'dismissed', applied_at = ?1, updated_at = ?1 WHERE id = ?2",
+    let sql = match mark {
+        JobMark::Applied => {
+            "UPDATE jobs SET status = 'applied', applied_at = ?1, updated_at = ?1 WHERE id = ?2"
+        }
+        JobMark::Dismissed => {
+            "UPDATE jobs SET status = 'dismissed', applied_at = ?1, updated_at = ?1 WHERE id = ?2"
+        }
         JobMark::Open => {
             "UPDATE jobs SET status = CASE WHEN score IS NULL THEN 'found' ELSE 'scored' END,
                  applied_at = NULL, updated_at = ?1 WHERE id = ?2"
         }
     };
     sqlx::query(sql).bind(now()).bind(job_id).execute(&app.db).await?;
-    if req.mark != JobMark::Open {
+    if mark != JobMark::Open {
         let runs: Vec<i64> =
             sqlx::query_scalar("SELECT id FROM runs WHERE job_id = ? AND status IN ('queued', 'running')")
                 .bind(job_id)
@@ -775,10 +787,7 @@ pub async fn mark(
         }
     }
     app.events.job_changed(job_id);
-    job_summary(&app.db, job_id)
-        .await?
-        .map(Json)
-        .ok_or_else(|| ApiError::not_found("No such job."))
+    job_summary(&app.db, job_id).await
 }
 
 /// Writes cover letter and CV for a scored job: the first step towards
@@ -857,6 +866,52 @@ pub async fn document_pdf(
     };
     let filename = format!("{}-v{version}.pdf", kind.replace('_', "-"));
     Ok(pdf_response(pdf, &filename))
+}
+
+/// One page of a document as a PNG: a preview without the browser's PDF
+/// viewer around it. Pages count from 1.
+pub async fn document_page(
+    State(app): State<AppState>,
+    Path((doc_id, page)): Path<(i64, u32)>,
+) -> ApiResult<impl IntoResponse> {
+    let row: Option<(Vec<u8>, i64)> = sqlx::query_as("SELECT pdf, pages FROM documents WHERE id = ?")
+        .bind(doc_id)
+        .fetch_optional(&app.db)
+        .await?;
+    let Some((pdf, pages)) = row else {
+        return Err(ApiError::not_found("No such document."));
+    };
+    if page == 0 || i64::from(page) > pages {
+        return Err(ApiError::not_found("No such page."));
+    }
+    let png = render_page(&pdf, page).await?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "image/png"),
+            // A document version never changes.
+            (header::CACHE_CONTROL, "private, max-age=31536000, immutable"),
+        ],
+        png,
+    ))
+}
+
+/// Renders one page with `pdftoppm` (poppler), sharp enough for HiDPI.
+async fn render_page(pdf: &[u8], page: u32) -> anyhow::Result<Vec<u8>> {
+    use anyhow::Context;
+    let path = std::env::temp_dir().join(format!("questr-page-{}.pdf", uuid::Uuid::new_v4().simple()));
+    tokio::fs::write(&path, pdf).await?;
+    let page = page.to_string();
+    let output = tokio::process::Command::new("pdftoppm")
+        .args(["-png", "-r", "150", "-singlefile", "-f", &page, "-l", &page])
+        .arg(&path)
+        .output()
+        .await;
+    let _ = tokio::fs::remove_file(&path).await;
+    let output = output.context("cannot run pdftoppm")?;
+    if !output.status.success() {
+        anyhow::bail!("pdftoppm failed: {}", String::from_utf8_lossy(&output.stderr).trim());
+    }
+    Ok(output.stdout)
 }
 
 /// A stored PDF, shown in the browser.

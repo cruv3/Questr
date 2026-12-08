@@ -35,6 +35,9 @@ use crate::jobs::LogKind;
 use crate::pipeline::{activity_of, log_of};
 use crate::profile::{self, Profile};
 
+/// Told to the agent with every message in the setup's chat.
+const SETUP_NOTE: &str = "[Questr: this chat is the side panel of the Setup page. The page itself shows the profile, the search plan, the sources, the jobs to rate, the learned rules and the sample documents. Keep every reply to one or two short sentences: no lists of numbers, links or job details, and nothing the page already shows. Do not add, enable or disable sources unless the user asks.]";
+
 /// A turn that takes longer than this is stopped.
 const TURN_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 /// How long a stopped turn may take to wind down.
@@ -86,6 +89,9 @@ pub struct Message {
     pub text: String,
     pub job_id: Option<i64>,
     pub attachment: Option<Attachment>,
+    /// For the agent only, before the user's text: what the page that sent
+    /// the message asks of it.
+    pub context: Option<String>,
 }
 
 pub struct Attachment {
@@ -161,7 +167,7 @@ impl Assistant {
             )
             .await;
         }
-        let input = self.agent_input(&message).await?;
+        let input = self.agent_input(chat_id, &message).await?;
         self.deliver(chat_id, input).await
     }
 
@@ -491,8 +497,12 @@ impl Assistant {
 
     /// The message as the agent gets it: what Questr has to tell it, the
     /// job the user looks at, the attachment, then the user's text.
-    async fn agent_input(&self, message: &Message) -> anyhow::Result<String> {
+    async fn agent_input(&self, chat_id: i64, message: &Message) -> anyhow::Result<String> {
         let mut parts = Vec::new();
+
+        if crate::setup::is_setup_chat(&self.db, chat_id).await? {
+            parts.push(SETUP_NOTE.to_string());
+        }
 
         let undone: Vec<(i64, String)> = sqlx::query_as(
             "SELECT id, summary FROM profile_changes WHERE undone_at IS NOT NULL AND undo_reported = 0 ORDER BY id",
@@ -533,6 +543,10 @@ impl Assistant {
                 a.name,
                 a.text.trim()
             ));
+        }
+
+        if let Some(context) = &message.context {
+            parts.push(context.clone());
         }
 
         let (y, m, d) = crate::db::today();
@@ -582,7 +596,7 @@ async fn append(
     })
 }
 
-async fn create_chat(db: &SqlitePool) -> anyhow::Result<i64> {
+pub(crate) async fn create_chat(db: &SqlitePool) -> anyhow::Result<i64> {
     let token = uuid::Uuid::new_v4().simple().to_string();
     let t = now();
     Ok(
@@ -595,11 +609,15 @@ async fn create_chat(db: &SqlitePool) -> anyhow::Result<i64> {
     )
 }
 
-/// The newest chat, created if there is none.
+/// The newest chat, created if there is none. The setup's chat belongs to
+/// the setup page and is never the Assistant page's chat.
 async fn current_chat(db: &SqlitePool) -> anyhow::Result<i64> {
-    let id: Option<i64> = sqlx::query_scalar("SELECT id FROM chats ORDER BY id DESC LIMIT 1")
-        .fetch_optional(db)
-        .await?;
+    let setup = crate::setup::setup_chat(db).await?;
+    let id: Option<i64> =
+        sqlx::query_scalar("SELECT id FROM chats WHERE id IS NOT ? ORDER BY id DESC LIMIT 1")
+            .bind(setup)
+            .fetch_optional(db)
+            .await?;
     match id {
         Some(id) => Ok(id),
         None => create_chat(db).await,
@@ -620,7 +638,7 @@ async fn chat_view(app: &AppState, chat_id: i64) -> anyhow::Result<ChatView> {
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT l.id, l.at, l.kind, l.text, l.detail, l.change_id, c.undone_at, l.link
          FROM chat_log l LEFT JOIN profile_changes c ON c.id = l.change_id
-         WHERE l.chat_id = ? ORDER BY l.id",
+         WHERE l.chat_id = ? AND l.kind != 'calibration' ORDER BY l.id",
     )
     .bind(chat_id)
     .fetch_all(&app.db)
@@ -787,24 +805,37 @@ pub async fn get(State(app): State<AppState>) -> ApiResult<Json<ChatView>> {
     Ok(Json(chat_view(&app, chat_id).await?))
 }
 
+pub async fn get_chat(State(app): State<AppState>, Path(chat_id): Path<i64>) -> ApiResult<Json<ChatView>> {
+    if !chat_exists(&app.db, chat_id).await? {
+        return Err(ApiError::not_found("No such chat."));
+    }
+    Ok(Json(chat_view(&app, chat_id).await?))
+}
+
 /// Starts a new chat. The old one stays in the database.
 pub async fn new_chat(State(app): State<AppState>) -> ApiResult<Json<ChatView>> {
+    let chat_id = fresh_chat(&app)
+        .await
+        .map_err(|e| ApiError::bad_request(format!("{e:#}")))?;
+    Ok(Json(chat_view(&app, chat_id).await?))
+}
+
+/// A chat to start something new in, which the Assistant page then shows:
+/// the current chat if it is still empty, otherwise a new one.
+pub async fn fresh_chat(app: &AppState) -> anyhow::Result<i64> {
     let current = current_chat(&app.db).await?;
     if app.assistant.is_busy(current) {
-        return Err(ApiError::bad_request(
-            "The Assistant is still answering. Stop it first.",
-        ));
+        anyhow::bail!("The Assistant is still answering. Stop it first.");
     }
     let empty: bool = sqlx::query_scalar("SELECT NOT EXISTS (SELECT 1 FROM chat_log WHERE chat_id = ?)")
         .bind(current)
         .fetch_one(&app.db)
         .await?;
-    let chat_id = if empty {
-        current
+    if empty {
+        Ok(current)
     } else {
-        create_chat(&app.db).await?
-    };
-    Ok(Json(chat_view(&app, chat_id).await?))
+        create_chat(&app.db).await
+    }
 }
 
 /// A message, sent as multipart form data: `text`, and optional `jobId`
@@ -861,6 +892,7 @@ pub async fn send(
                 text,
                 job_id,
                 attachment,
+                context: None,
             },
         )
         .await

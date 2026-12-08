@@ -8,11 +8,13 @@ pub mod db;
 pub mod documents;
 pub mod error;
 pub mod events;
+pub mod ideas;
 pub mod jobs;
 pub mod mcp;
 pub mod pipeline;
 pub mod profile;
 pub mod settings;
+pub mod setup;
 pub mod sources;
 pub mod system;
 
@@ -97,6 +99,7 @@ pub fn router(state: AppState) -> Router {
         .route("/steps/{id}/log", get(jobs::step_log))
         .route("/steps/{id}/steer", post(jobs::steer))
         .route("/documents/{id}/pdf", get(jobs::document_pdf))
+        .route("/documents/{id}/pages/{page}", get(jobs::document_page))
         .route("/sources", get(sources::get).post(sources::add))
         .route("/sources/plan", axum::routing::put(sources::put_plan))
         .route("/sources/scan", post(sources::scan_now))
@@ -110,12 +113,26 @@ pub fn router(state: AppState) -> Router {
         .route("/tasks/{id}/steer", post(sources::steer_task))
         .route("/assistant", get(assistant::get))
         .route("/assistant/chats", post(assistant::new_chat))
+        .route("/assistant/chats/{id}", get(assistant::get_chat))
         .route(
             "/assistant/chats/{id}/messages",
             post(assistant::send).layer(DefaultBodyLimit::max(assistant::UPLOAD_MAX_BYTES)),
         )
         .route("/assistant/chats/{id}/stop", post(assistant::stop))
         .route("/assistant/changes/{id}/undo", post(assistant::undo))
+        .route("/ideas", get(ideas::get))
+        .route("/ideas/review", post(ideas::review))
+        .route("/ideas/{id}/apply", post(ideas::apply))
+        .route("/ideas/{id}/undo", post(ideas::undo))
+        .route("/ideas/{id}/dismiss", post(ideas::dismiss))
+        .route("/ideas/{id}/discuss", post(ideas::discuss))
+        .route("/setup", get(setup::get).patch(setup::patch))
+        .route("/setup/ratings", post(setup::rate))
+        .route("/setup/ratings/{job_id}", axum::routing::delete(setup::unrate))
+        .route("/setup/rules", axum::routing::put(setup::put_rules))
+        .route("/setup/learn", post(setup::learn))
+        .route("/setup/search", post(setup::build_search))
+        .route("/setup/feedback", post(setup::feedback))
         .fallback(|| async { ApiError::not_found("No such API route.") });
 
     let web_dir = &state.config.web_dir;

@@ -168,7 +168,13 @@ async fn adding_a_job_queues_a_run() {
 #[tokio::test]
 async fn stop_all_pauses_until_resumed() {
     let (app, _) = app().await;
-    call(&app, "POST", "/api/jobs", Some(json!({ "url": "https://example.com/jobs/9" }))).await;
+    call(
+        &app,
+        "POST",
+        "/api/jobs",
+        Some(json!({ "url": "https://example.com/jobs/9" })),
+    )
+    .await;
     let (status, _) = call(&app, "POST", "/api/activity/stop", None).await;
     assert_eq!(status, StatusCode::OK);
     let (_, activity) = call(&app, "GET", "/api/activity", None).await;
@@ -791,12 +797,11 @@ async fn triage_keeps_and_skips() {
         .await
         .unwrap();
     assert_eq!(status, "skipped");
-    let kinds: Vec<String> = sqlx::query_scalar(
-        "SELECT s.kind FROM steps s JOIN runs r ON r.id = s.run_id WHERE r.job_id = ?",
-    )
-    .bind(keep)
-    .fetch_all(db)
-    .await
-    .unwrap();
+    let kinds: Vec<String> =
+        sqlx::query_scalar("SELECT s.kind FROM steps s JOIN runs r ON r.id = s.run_id WHERE r.job_id = ?")
+            .bind(keep)
+            .fetch_all(db)
+            .await
+            .unwrap();
     assert_eq!(kinds, ["score"]);
 }

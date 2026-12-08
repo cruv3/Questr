@@ -3,9 +3,11 @@ import {
   Activity,
   Bell,
   Briefcase,
+  Lightbulb,
   MessageSquare,
   Radar,
   Settings,
+  Sparkles,
   User,
   type LucideIcon,
 } from 'lucide-react';
@@ -16,11 +18,13 @@ import { formatBytes } from '../lib/format';
 import { Logo } from './Logo';
 
 const NAV: { to: string; label: string; icon: LucideIcon; attention?: boolean }[] = [
+  { to: '/setup', label: 'Setup', icon: Sparkles },
   { to: '/needs-you', label: 'Needs you', icon: Bell, attention: true },
   { to: '/activity', label: 'Activity', icon: Activity },
   { to: '/jobs', label: 'Jobs', icon: Briefcase },
   { to: '/sources', label: 'Sources', icon: Radar },
   { to: '/assistant', label: 'Assistant', icon: MessageSquare },
+  { to: '/ideas', label: 'Ideas', icon: Lightbulb },
   { to: '/profile', label: 'Profile', icon: User },
   { to: '/settings', label: 'Settings', icon: Settings },
 ];
@@ -28,9 +32,14 @@ const NAV: { to: string; label: string; icon: LucideIcon; attention?: boolean }[
 export function AppLayout() {
   useLiveEvents();
   const activity = useQuery({ queryKey: ['activity'], queryFn: api.activity });
+  const setup = useQuery({ queryKey: ['setup'], queryFn: api.setup });
+  const ideas = useQuery({ queryKey: ['ideas'], queryFn: api.ideas });
+  const openIdeas = ideas.data?.ideas.filter((i) => i.status === 'open').length ?? 0;
   const running = activity.data?.running.length ?? 0;
   const badges: Record<string, string | undefined> = {
+    '/setup': setup.data && !setup.data.finished ? 'to do' : undefined,
     '/activity': running > 0 ? `${running} running` : undefined,
+    '/ideas': openIdeas > 0 ? `${openIdeas}` : undefined,
   };
 
   return (

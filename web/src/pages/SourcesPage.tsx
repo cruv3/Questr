@@ -1,6 +1,7 @@
 import { useState, type FormEvent, type KeyboardEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  Cog,
   ExternalLink,
   LoaderCircle,
   Mail,
@@ -60,7 +61,7 @@ export function SourcesPage() {
 
 // ---------------------------------------------------------------- plan
 
-function PlanEditor({ view }: { view: SourcesView }) {
+export function PlanEditor({ view, compact = false }: { view: SourcesView; compact?: boolean }) {
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState<SearchPlan>(view.plan);
   const save = useMutation({
@@ -84,9 +85,11 @@ function PlanEditor({ view }: { view: SourcesView }) {
             matches from score {view.minScore} (<Link to="/settings">Settings</Link>).
           </p>
         </div>
-        <Link className="button quiet" to="/assistant" title="The Assistant builds the search from your profile">
-          <MessageSquare size={14} /> Set up with the Assistant
-        </Link>
+        {!compact && (
+          <Link className="button quiet" to="/setup" title="The Setup builds the search from your profile">
+            <MessageSquare size={14} /> Set up step by step
+          </Link>
+        )}
       </div>
 
       <div className="plan-grid">
@@ -334,7 +337,10 @@ function SourceCard({ source: s, hasTerms }: { source: SourceView; hasTerms: boo
         {scan_ && (
           <span className={scan_.status === 'failed' ? 'error' : undefined}>
             {scan_.status === 'running' ? (
-              <>Searching since {timeAgo(scan_.startedAt)}…</>
+              <span className="source-search-progress" role="status" aria-label="Source search in progress">
+                <Cog size={14} className="spin" aria-hidden="true" />
+                Searching since {timeAgo(scan_.startedAt)}…
+              </span>
             ) : (
               <>
                 Last search {timeAgo(scan_.finishedAt ?? scan_.startedAt)}: {scan_.found} found, {scan_.new} new
@@ -364,7 +370,7 @@ function SourceCard({ source: s, hasTerms }: { source: SourceView; hasTerms: boo
   );
 }
 
-/** Gmail stays a Codex CLI plugin; Questr only links to its setup and approval settings. */
+/** Gmail stays a Codex CLI plugin; it is not connected to the Questr Assistant yet. */
 function EmailSource() {
   return (
     <article className="card source-card email-source">
@@ -372,18 +378,15 @@ function EmailSource() {
         <div className="list-main">
           <div className="source-title">
             <strong>Email</strong>
-            <span className="pill">Codex CLI plugin</span>
+            <span className="pill">Not connected to Assistant</span>
           </div>
           <span className="muted small">
-            <Mail size={12} /> Gmail access and drafts use Codex CLI's plugin. Questr does not connect to mail itself.
+            <Mail size={12} /> Gmail is a Codex CLI plugin. Questr cannot create drafts, send mail or read replies yet.
           </span>
         </div>
         <div className="source-actions">
-          <Link className="quiet button" to="/assistant?setup=gmail">
-            <Wand2 size={14} /> Set up with Assistant
-          </Link>
-          <Link className="quiet button" to="/settings#gmail-approval">
-            Configure draft approval
+          <Link className="quiet button" to="/assistant">
+            <Wand2 size={14} /> Ask the Assistant
           </Link>
         </div>
       </div>
@@ -434,7 +437,7 @@ function TaskLog({ task }: { task: TaskView }) {
   );
 }
 
-const TASK_LABEL = { learn: 'Learning the site', search: 'Web search', triage: 'Sorting' } as const;
+const TASK_LABEL = { learn: 'Learning the site', search: 'Web search', triage: 'Sorting', ideas: 'Reviewing the profile' } as const;
 
 function AddSource({ view }: { view: SourcesView }) {
   const queryClient = useQueryClient();

@@ -66,6 +66,9 @@ export function useLiveEvents() {
       timer = undefined;
       refresh(queryClient, all ? null : [...changedJobs]);
       if (all || sources) queryClient.invalidateQueries({ queryKey: ['sources'] });
+      // Reviews are tasks too: their progress comes with sourcesChanged.
+      if (all || sources) queryClient.invalidateQueries({ queryKey: ['ideas'] });
+      if (all) queryClient.invalidateQueries({ queryKey: ['chat'] });
       changedJobs.clear();
       all = false;
       sources = false;
@@ -89,6 +92,7 @@ export function useLiveEvents() {
           break;
         case 'profileChanged':
           queryClient.invalidateQueries({ queryKey: ['profile'] });
+          queryClient.invalidateQueries({ queryKey: ['setup'] });
           break;
         case 'chatLog':
           emit(`chat:${event.chatId}`, { type: 'log', entry: event.entry });
@@ -98,10 +102,14 @@ export function useLiveEvents() {
           break;
         case 'chatChanged':
           queryClient.invalidateQueries({ queryKey: ['assistant'] });
+          queryClient.invalidateQueries({ queryKey: ['chat', event.chatId] });
           break;
         case 'sourcesChanged':
           sources = true;
           schedule();
+          break;
+        case 'ideasChanged':
+          queryClient.invalidateQueries({ queryKey: ['ideas'] });
           break;
         case 'taskLog':
           emit(`task:${event.taskId}`, { type: 'log', entry: event.entry });
@@ -131,6 +139,7 @@ function refresh(queryClient: QueryClient, jobIds: number[] | null) {
   queryClient.invalidateQueries({ queryKey: ['activity'] });
   queryClient.invalidateQueries({ queryKey: ['jobs'] });
   queryClient.invalidateQueries({ queryKey: ['run'] });
+  queryClient.invalidateQueries({ queryKey: ['setup'] });
   if (jobIds === null) {
     queryClient.invalidateQueries({ queryKey: ['job'] });
   } else {

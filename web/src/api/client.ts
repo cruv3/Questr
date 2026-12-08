@@ -4,7 +4,9 @@
 import type { Activity } from './generated/Activity';
 import type { ChatView } from './generated/ChatView';
 import type { AddJobResponse } from './generated/AddJobResponse';
+import type { DiscussResponse } from './generated/DiscussResponse';
 import type { GeneralCv } from './generated/GeneralCv';
+import type { IdeasView } from './generated/IdeasView';
 import type { JobDetail } from './generated/JobDetail';
 import type { JobMark } from './generated/JobMark';
 import type { JobSummary } from './generated/JobSummary';
@@ -15,6 +17,11 @@ import type { RunView } from './generated/RunView';
 import type { Settings } from './generated/Settings';
 import type { SearchPlan } from './generated/SearchPlan';
 import type { SettingsView } from './generated/SettingsView';
+import type { DocumentFeedback } from './generated/DocumentFeedback';
+import type { JobRule } from './generated/JobRule';
+import type { RateRequest } from './generated/RateRequest';
+import type { SetupPatch } from './generated/SetupPatch';
+import type { SetupView } from './generated/SetupView';
 import type { SourcesView } from './generated/SourcesView';
 import type { SystemStatus } from './generated/SystemStatus';
 
@@ -82,6 +89,7 @@ export const api = {
 
   assistant: () => request<ChatView>('GET', '/assistant'),
   newChat: () => request<ChatView>('POST', '/assistant/chats'),
+  chat: (chatId: number) => request<ChatView>('GET', `/assistant/chats/${chatId}`),
   sendMessage: (chatId: number, message: { text: string; jobId?: number | null; file?: File | null }) => {
     const form = new FormData();
     form.append('text', message.text);
@@ -91,6 +99,25 @@ export const api = {
   },
   stopChat: (chatId: number) => request<Ok>('POST', `/assistant/chats/${chatId}/stop`),
   undoChange: (changeId: number) => request<Ok>('POST', `/assistant/changes/${changeId}/undo`),
+
+  ideas: () => request<IdeasView>('GET', '/ideas'),
+  reviewIdeas: () => request<IdeasView>('POST', '/ideas/review'),
+  applyIdea: (id: number) => request<IdeasView>('POST', `/ideas/${id}/apply`),
+  undoIdea: (id: number) => request<IdeasView>('POST', `/ideas/${id}/undo`),
+  dismissIdea: (id: number) => request<IdeasView>('POST', `/ideas/${id}/dismiss`),
+  discussIdea: (id: number, answer?: string) =>
+    request<DiscussResponse>('POST', `/ideas/${id}/discuss`, { answer: answer ?? null }),
+
+  setup: () => request<SetupView>('GET', '/setup'),
+  patchSetup: (patch: SetupPatch) => request<SetupView>('PATCH', '/setup', patch),
+  rateJob: (rating: RateRequest) => request<Ok>('POST', '/setup/ratings', rating),
+  unrateJob: (jobId: number) => request<Ok>('DELETE', `/setup/ratings/${jobId}`),
+  saveRules: (rules: JobRule[]) => request<SetupView>('PUT', '/setup/rules', { rules }),
+  learnFromRatings: () => request<Ok>('POST', '/setup/learn'),
+  buildSearch: () => request<Ok>('POST', '/setup/search'),
+  documentFeedback: (feedback: DocumentFeedback) => request<Ok>('POST', '/setup/feedback', feedback),
 };
 
 export const pdfUrl = (documentId: number) => `/api/documents/${documentId}/pdf`;
+/** One page as an image, counted from 1. */
+export const pageUrl = (documentId: number, page: number) => `/api/documents/${documentId}/pages/${page}`;

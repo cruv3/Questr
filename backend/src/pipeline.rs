@@ -546,7 +546,11 @@ pub(crate) fn log_of(item: &Value) -> Option<(LogKind, String, Option<String>)> 
                 detail.push_str(&format!("\n[exit code {code}]"));
             }
             Some((
-                if skill.is_some() { LogKind::Skill } else { LogKind::Command },
+                if skill.is_some() {
+                    LogKind::Skill
+                } else {
+                    LogKind::Command
+                },
                 skill.unwrap_or(command),
                 Some(truncate(detail.trim(), LOG_DETAIL_MAX)),
             ))
@@ -629,7 +633,11 @@ fn skill_name_from_command(command: &str) -> Option<String> {
         let Some(name) = skills.and_then(|skills| skills.split('/').next()) else {
             continue;
         };
-        if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        if !name.is_empty()
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
             return Some(name.to_string());
         }
     }

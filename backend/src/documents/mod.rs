@@ -77,15 +77,18 @@ pub struct CoverLetter {
     #[serde(default)]
     pub sender_contact: Contact,
     pub recipient: Recipient,
-    /// Place and date line as it should appear, for example "Berlin, 8. Dezember 2026".
+    /// The date line as it should appear: "Berlin, 8. Dezember 2026" in
+    /// German, the date only in English ("8 December 2026").
     pub date_line: String,
     /// Subject line, for example "Application as Senior Backend Engineer".
     pub subject: String,
-    /// For example "Dear Ms Smith," or "Sehr geehrte Damen und Herren,".
+    /// With its comma: "Dear Ms Smith," or "Sehr geehrte Damen und Herren,".
     pub salutation: String,
     /// The body, one string per paragraph.
     pub paragraphs: Vec<String>,
-    /// For example "Kind regards" or "Mit freundlichen Grüßen".
+    /// With the language's punctuation: "Kind regards," in English, "Mit
+    /// freundlichen Grüßen" (no comma) in German. The sender's name follows
+    /// on its own.
     pub closing: String,
 }
 
@@ -151,6 +154,10 @@ pub struct Cv {
     pub experience: Vec<CvEntry>,
     #[serde(default)]
     pub education: Vec<CvEntry>,
+    /// True for career starters (up to about three years of work after the
+    /// degree, or none): education then comes before experience.
+    #[serde(default)]
+    pub education_first: bool,
     #[serde(default)]
     pub skills: Vec<CvGroup>,
     /// For example "German (native)", "English (C1)".
@@ -158,6 +165,26 @@ pub struct Cv {
     pub languages: Vec<String>,
     #[serde(default)]
     pub sections: Vec<CvSection>,
+}
+
+/// What to tell the agent that saved a document about its length, or
+/// `None` when it is fine.
+pub fn length_advice(kind: DocumentKind, rendered: &Rendered) -> Option<String> {
+    let pages = rendered.pages;
+    let max = kind.max_pages();
+    if pages > max {
+        return Some(format!(
+            "The PDF has {pages} pages and should have at most {max}. Shorten it and save again."
+        ));
+    }
+    let fill = (rendered.last_page_fill * 100.0).round() as u32;
+    if pages > 1 && fill < 30 {
+        return Some(format!(
+            "The PDF has {pages} pages, but the last one is only {fill}% full, which looks careless. Shorten it so it ends on page {}: cut the least relevant bullets or entries. Then save again.",
+            pages - 1
+        ));
+    }
+    None
 }
 
 /// Parses an agent's document data, with an error message the agent can act on.

@@ -412,13 +412,9 @@ async fn save_document(
     app.events.job_changed(ctx.job_id);
 
     let pages = rendered.pages;
-    let max = kind.max_pages();
-    let text = if pages > max {
-        format!(
-            "Saved as version {version}, but the PDF has {pages} pages and should have at most {max}. Shorten it and save again."
-        )
-    } else {
-        format!("Saved as version {version}. The PDF has {pages} page(s). You are done with this step.")
+    let text = match documents::length_advice(kind, &rendered) {
+        Some(advice) => format!("Saved as version {version}, but: {advice}"),
+        None => format!("Saved as version {version}. The PDF has {pages} page(s). You are done with this step."),
     };
     Ok(tool_text(text, false))
 }
@@ -439,6 +435,7 @@ mod tests {
             tasks::TaskKind::Learn,
             tasks::TaskKind::Search,
             tasks::TaskKind::Triage,
+            tasks::TaskKind::Ideas,
         ] {
             for tool in tasks::tools(kind) {
                 let s = tool["inputSchema"].to_string();

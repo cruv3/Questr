@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ArrowRight, Sparkles } from 'lucide-react';
+import { Link } from 'react-router';
 import { api } from '../api/client';
-import type { ApprovalMode } from '../api/generated/ApprovalMode';
-import type { Approvals } from '../api/generated/Approvals';
 import type { ResourceOverrides } from '../api/generated/ResourceOverrides';
 import type { Settings } from '../api/generated/Settings';
 import type { SettingsView } from '../api/generated/SettingsView';
@@ -13,19 +13,6 @@ const RESOURCES: { key: keyof ResourceOverrides; label: string; hint: string; ma
   { key: 'workers', label: 'Workers', hint: 'Jobs handled at the same time.', max: 16 },
   { key: 'parallelSteps', label: 'Parallel steps per job', hint: 'For example cover letter and CV at once.', max: 4 },
   { key: 'browserSlots', label: 'Browser slots', hint: 'Steps that may use the browser at once.', max: 8 },
-];
-
-const APPROVALS: { key: keyof Approvals; label: string }[] = [
-  { key: 'scoreJobs', label: 'Search and score jobs' },
-  { key: 'writeDocuments', label: 'Write cover letter and CV' },
-  { key: 'gmailDrafts', label: 'Create Gmail drafts (Questr never sends mail)' },
-  { key: 'submitApplications', label: 'Submit an application' },
-];
-
-const MODES: { value: ApprovalMode; label: string }[] = [
-  { value: 'automatic', label: 'Automatic' },
-  { value: 'ask', label: 'Ask me' },
-  { value: 'never', label: 'Never' },
 ];
 
 export function SettingsPage() {
@@ -101,29 +88,18 @@ function SettingsForm({ view }: { view: SettingsView }) {
         </div>
       </section>
 
-      <section className="card">
-        <h2>Approvals</h2>
-        <p className="muted">What the agent may do on its own, and what needs your OK first.</p>
-        <div className="approval-list">
-          {APPROVALS.map(({ key, label }) => (
-            <div className="approval-row" key={key} id={key === 'gmailDrafts' ? 'gmail-approval' : undefined}>
-              <span>{label}</span>
-              <div className="segmented" role="radiogroup" aria-label={label}>
-                {MODES.map((mode) => (
-                  <button
-                    key={mode.value}
-                    role="radio"
-                    aria-checked={draft.approvals[key] === mode.value}
-                    className={draft.approvals[key] === mode.value ? 'selected' : ''}
-                    onClick={() => set({ approvals: { ...draft.approvals, [key]: mode.value } })}
-                  >
-                    {mode.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ))}
+      <section className="card setup-settings-card">
+        <div className="setup-settings-copy">
+          <div className="setup-card-icon"><Sparkles size={17} /></div>
+          <div>
+            <h2>Setup</h2>
+            <p className="muted">
+              Your profile and search, a few example jobs to rate, and a sample CV and cover letter. Run it again any
+              time to tune what Questr looks for and how it writes.
+            </p>
+          </div>
         </div>
+        <Link className="button primary" to="/setup">Open setup <ArrowRight size={14} /></Link>
       </section>
 
       <section className="card">

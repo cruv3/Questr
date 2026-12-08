@@ -30,7 +30,7 @@ import type { ChatEntry } from '../api/generated/ChatEntry';
 import type { ChatView } from '../api/generated/ChatView';
 import { PageHeader } from '../components/Page';
 import { clock } from '../lib/format';
-import { jobTitle } from '../lib/labels';
+import { jobTitle, shortUrl } from '../lib/labels';
 
 export function AssistantPage() {
   const queryClient = useQueryClient();
@@ -66,7 +66,17 @@ const WORK_KINDS: ChatEntry['kind'][] = ['reasoning', 'command', 'tool', 'skill'
 
 type Block = { type: 'entry'; entry: ChatEntry } | { type: 'work'; entries: ChatEntry[] };
 
-function Chat({ view }: { view: ChatView }) {
+/** A chat with the Assistant: its log and the message box. */
+export function Chat({
+  view,
+  welcome,
+  placeholder,
+}: {
+  view: ChatView;
+  /** Shown while the chat is empty. */
+  welcome?: ReactNode;
+  placeholder?: string;
+}) {
   const [live, setLive] = useState<ChatEntry[]>([]);
   const [file, setFile] = useState<File | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -155,10 +165,10 @@ function Chat({ view }: { view: ChatView }) {
         </div>
       )}
       <div className="chat-log" ref={box} onScroll={onScroll}>
-        {blocks.length === 0 && !view.busy && <Welcome />}
+        {blocks.length === 0 && !view.busy && (welcome ?? <Welcome />)}
         {blocks.map((block) =>
           block.type === 'work' ? (
-            <WorkLines key={`w${block.entries[0].id}`} entries={block.entries} />
+            <WorkLines key={`w${block.entries[0].id}`} entries={block.entries} active={view.busy} />
           ) : (
             <Entry key={block.entry.id} entry={block.entry} />
           ),
@@ -178,6 +188,7 @@ function Chat({ view }: { view: ChatView }) {
       <Composer
         chatId={view.id}
         busy={view.busy}
+        placeholder={placeholder}
         file={file}
         setFile={setFile}
         onSent={() => (stick.current = true)}
@@ -242,12 +253,24 @@ function Entry({ entry }: { entry: ChatEntry }) {
   }
 }
 
-function WorkLines({ entries }: { entries: ChatEntry[] }) {
+function WorkLines({ entries, active }: { entries: ChatEntry[]; active: boolean }) {
+  const [open, setOpen] = useState(active);
+  // Folds up once the agent is done.
+  const [wasActive, setWasActive] = useState(active);
+  if (wasActive !== active) {
+    setWasActive(active);
+    if (!active) setOpen(false);
+  }
+
   const toolCalls = entries.filter((entry) => entry.kind === 'tool').length;
   const skills = entries.filter((entry) => entry.kind === 'skill').length;
   const otherActions = entries.length - toolCalls - skills;
   return (
-    <details className="chat-work" open>
+    <details
+      className="chat-work"
+      open={open}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
       <summary className="muted small">
         <span>Assistant activity</span>
         {toolCalls > 0 && (
@@ -330,14 +353,25 @@ function ChangeCard({ entry }: { entry: ChatEntry }) {
   );
 }
 
-/** Plain text with **bold** and `code`; line breaks are kept by CSS. */
-function RichText({ text }: { text: string }) {
+/** Plain text with **bold**, `code`, [links](https://…) and bare links;
+ * line breaks are kept by CSS. */
+export function RichText({ text }: { text: string }) {
   const parts: ReactNode[] = [];
-  const pattern = /\*\*([^*]+)\*\*|`([^`]+)`/g;
+  const pattern = /\*\*([^*]+)\*\*|`([^`]+)`|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s)]+[^\s).,;:!?])/g;
   let last = 0;
   for (const match of text.matchAll(pattern)) {
     parts.push(text.slice(last, match.index));
-    parts.push(match[1] !== undefined ? <strong key={match.index}>{match[1]}</strong> : <code key={match.index}>{match[2]}</code>);
+    const key = match.index;
+    if (match[1] !== undefined) parts.push(<strong key={key}>{match[1]}</strong>);
+    else if (match[2] !== undefined) parts.push(<code key={key}>{match[2]}</code>);
+    else {
+      const href = match[4] ?? match[5];
+      parts.push(
+        <a key={key} href={href} target="_blank" rel="noreferrer">
+          {match[3] ?? shortUrl(href)}
+        </a>,
+      );
+    }
     last = match.index + match[0].length;
   }
   parts.push(text.slice(last));
@@ -349,32 +383,37 @@ const ACCEPT = '.pdf,.txt,.md,application/pdf,text/plain,text/markdown';
 function Composer({
   chatId,
   busy,
+  placeholder,
   file,
   setFile,
   onSent,
 }: {
   chatId: number;
   busy: boolean;
+  placeholder?: string;
   file: File | null;
   setFile: (file: File | null) => void;
   onSent: () => void;
 }) {
   const [params, setParams] = useSearchParams();
-  const setup = params.get('setup');
+  const prompt = params.get('prompt');
   const jobId = params.get('job') ? Number(params.get('job')) : null;
   const job = useQuery({ queryKey: ['job', jobId], queryFn: () => api.job(jobId!), enabled: jobId !== null });
   const clearJob = () => setParams({});
 
-  const [text, setText] = useState('');
+  const [text, setText] = useState(prompt ?? '');
   const fileInput = useRef<HTMLInputElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
 
+  // A prompt from a link replaces the text.
+  const [shownPrompt, setShownPrompt] = useState(prompt);
+  if (prompt && prompt !== shownPrompt) {
+    setShownPrompt(prompt);
+    setText(prompt);
+  }
   useEffect(() => {
-    if (setup === 'gmail') {
-      setText('Please install and set up the Gmail plugin for Codex CLI. Keep email access in the plugin; Questr must not handle email directly.');
-      input.current?.focus();
-    }
-  }, [setup]);
+    if (prompt) input.current?.focus();
+  }, [prompt]);
 
   // Grows with the text, up to a limit.
   useLayoutEffect(() => {
@@ -389,9 +428,9 @@ function Composer({
     onSuccess: () => {
       setText('');
       setFile(null);
-      if (setup) {
+      if (prompt) {
         const next = new URLSearchParams(params);
-        next.delete('setup');
+        next.delete('prompt');
         setParams(next);
       }
       onSent();
@@ -440,7 +479,7 @@ function Composer({
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={onKeyDown}
-          placeholder={busy ? 'Add something while it works…' : 'Write a message, or drop your CV here…'}
+          placeholder={busy ? 'Add something while it works…' : (placeholder ?? 'Write a message, or drop your CV here…')}
         />
         <div className="composer-tools">
           <button
