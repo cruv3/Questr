@@ -19,5 +19,4 @@ node_modules/
 *.swp
 .idea/
 .vscode/
-/spikes/server/target/
 *.tsbuildinfo

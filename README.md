@@ -98,8 +98,8 @@ npm run dev
 | `agent/` | Instructions and skills for the agent (one skill per pipeline step) |
 | `docker/` | Dockerfile, entrypoint and Codex config for the image |
 | `compose.yaml` | docker-compose file |
-| `spikes/` | Phase 0 prototypes, to be removed |
-| `docs/wiki/` | Wiki pages (published to the GitHub Wiki) |
+| `docs/wiki/` | Wiki pages (source of the [GitHub Wiki](https://github.com/cruv3/Questr/wiki), published with `scripts/publish-wiki.sh`) |
+| `scripts/` | Helper scripts for maintainers |
 
 ## Documentation
 

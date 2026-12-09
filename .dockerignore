@@ -1,6 +1,5 @@
 .git
 autojob
-spikes
 data
 **/node_modules
 backend/target

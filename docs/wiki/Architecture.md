@@ -240,20 +240,19 @@ cannot be connected either.
 ### Driving Codex: `codex app-server`
 
 The backend does not call `codex exec`. It starts `codex app-server` and
-talks JSON-RPC with it over stdin and stdout. Checked in the Phase 0 spike:
+talks JSON-RPC with it over stdin and stdout. The parts Questr uses:
 
 - `thread/start`, `turn/start`: start a step.
 - Live events (`item/started`, `item/completed`, `turn/completed`): every
   message, command and tool call as it happens. They feed the worker
   terminal and the "Now" line in the UI.
 - `turn/steer`: send a message into a turn that is still running. The agent
-  takes it into account right away (in the spike it stopped counting and
-  did what the new message said). This is **steering** in the UI.
+  takes it into account right away. This is **steering** in the UI.
 - `turn/interrupt`: stop a turn.
 - `thread/resume`: continue a thread later, for example after a checkpoint
   or for the next chat message.
 
-How Questr uses it (Phase 2):
+How Questr uses it:
 
 - **One app-server process** serves every step. It starts on first use and
   again if it exits. Each step is its own thread; the backend routes events
@@ -275,9 +274,9 @@ How Questr uses it (Phase 2):
 The app-server is marked experimental by Codex. We pin the Codex version in
 the image and update it on purpose, with a test run.
 
-Only the plugins and apps Questr needs are enabled (Gmail). In the spike,
-other apps of the ChatGPT account (for example Canva) started too and failed
-with auth errors.
+Codex's own apps and plugins are turned off. Otherwise the apps of the
+ChatGPT account (for example Canva) start too and fail with auth errors.
+Mail goes through Questr's own tools.
 
 **Signing in from the web UI.** Nobody needs a terminal to sign Codex in.
 `POST /api/codex/login` runs `codex login --device-auth` with Questr's
@@ -384,7 +383,7 @@ then has to parse.
   responses only). Each step gets a new random token, so every tool call
   belongs to exactly one step and job. The token stops working when the
   step ends.
-- Each step sees only the tools it needs. In Phase 2: `get_profile` and
+- Each step sees only the tools it needs. For example: `get_profile` and
   `get_job` for all; `save_job_details` and `save_score` for scoring;
   `save_cover_letter` or `save_cv` for the documents. Source tasks have
   their own (see "Job search").
