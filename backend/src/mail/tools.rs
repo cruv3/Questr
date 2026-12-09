@@ -178,7 +178,13 @@ pub fn list(access: MailAccess) -> Vec<Value> {
     tools
 }
 
-pub async fn call(app: &AppState, access: MailAccess, scope: Scope, name: &str, args: Value) -> anyhow::Result<Value> {
+pub async fn call(
+    app: &AppState,
+    access: MailAccess,
+    scope: Scope,
+    name: &str,
+    args: Value,
+) -> anyhow::Result<Value> {
     let offered = list(access)
         .iter()
         .any(|t| t.get("name").and_then(Value::as_str) == Some(name));
@@ -224,7 +230,12 @@ async fn search(account: &Account, args: Value) -> anyhow::Result<Value> {
     let since = match &a.since {
         Some(v) => match parse_since(v) {
             Some(s) => Some(s),
-            None => return Ok(tool_text("since must be a date like 2026-12-01 or unix seconds.", true)),
+            None => {
+                return Ok(tool_text(
+                    "since must be a date like 2026-12-01 or unix seconds.",
+                    true,
+                ));
+            }
         },
         None => None,
     };
@@ -233,7 +244,12 @@ async fn search(account: &Account, args: Value) -> anyhow::Result<Value> {
         // IMAP searches by day; the exact time is checked below.
         criteria.push(format!("SINCE {}", client::imap_date(s)));
     }
-    for (key, value) in [("FROM", &a.from), ("TO", &a.to), ("SUBJECT", &a.subject), ("TEXT", &a.text)] {
+    for (key, value) in [
+        ("FROM", &a.from),
+        ("TO", &a.to),
+        ("SUBJECT", &a.subject),
+        ("TEXT", &a.text),
+    ] {
         if let Some(v) = value.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
             criteria.push(format!("{key} {}", client::quote(v)));
         }
@@ -277,7 +293,10 @@ async fn read(account: &Account, args: Value) -> anyhow::Result<Value> {
         Err(e) => return Ok(e),
     };
     let Some((folder, uid)) = parse_id(&a.id) else {
-        return Ok(tool_text("Use an id from mail_search, for example inbox/123.", true));
+        return Ok(tool_text(
+            "Use an id from mail_search, for example inbox/123.",
+            true,
+        ));
     };
     let name = folder.name(account)?;
     let mut imap = client::imap(account).await?;
@@ -323,16 +342,18 @@ fn attachments(app: &AppState, scope: Scope, paths: &[String]) -> Result<Vec<(St
         return Err("Attachments are only possible when applying.".into());
     };
     let dir = crate::apply::step_dir(&app.config.data_dir, step_id);
-    let dir = dir.canonicalize().map_err(|_| "Call get_application first.".to_string())?;
+    let dir = dir
+        .canonicalize()
+        .map_err(|_| "Call get_application first.".to_string())?;
     paths
         .iter()
         .map(|p| {
             let path = PathBuf::from(p.trim());
-            let real = path
-                .canonicalize()
-                .map_err(|_| format!("{p}: no such file"))?;
+            let real = path.canonicalize().map_err(|_| format!("{p}: no such file"))?;
             if !real.starts_with(&dir) || real.extension().and_then(|e| e.to_str()) != Some("pdf") {
-                return Err(format!("{p}: only the PDF files from get_application can be attached"));
+                return Err(format!(
+                    "{p}: only the PDF files from get_application can be attached"
+                ));
             }
             let name = file_name(&real);
             let bytes = std::fs::read(&real).map_err(|e| format!("{p}: {e}"))?;
@@ -347,7 +368,13 @@ fn file_name(p: &Path) -> String {
         .unwrap_or_else(|| "attachment.pdf".into())
 }
 
-async fn compose(app: &AppState, account: &Account, scope: Scope, args: Value, send: bool) -> anyhow::Result<Value> {
+async fn compose(
+    app: &AppState,
+    account: &Account,
+    scope: Scope,
+    args: Value,
+    send: bool,
+) -> anyhow::Result<Value> {
     let a: ComposeArgs = match parse_args(args) {
         Ok(a) => a,
         Err(e) => return Ok(e),
@@ -356,12 +383,11 @@ async fn compose(app: &AppState, account: &Account, scope: Scope, args: Value, s
         return Ok(tool_text("subject and text are needed.", true));
     }
     if send && let Scope::Step { step_id, .. } = scope {
-        let sent: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM mail_log WHERE step_id = ? AND kind = 'sent')",
-        )
-        .bind(step_id)
-        .fetch_one(&app.db)
-        .await?;
+        let sent: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM mail_log WHERE step_id = ? AND kind = 'sent')")
+                .bind(step_id)
+                .fetch_one(&app.db)
+                .await?;
         if sent {
             return Ok(tool_text(
                 "This step already sent a mail. Never send a second one: check the sent folder with mail_search instead.",
@@ -379,7 +405,10 @@ async fn compose(app: &AppState, account: &Account, scope: Scope, args: Value, s
     let reply_to = match a.reply_to.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
         Some(id) => {
             let Some((folder, uid)) = parse_id(id) else {
-                return Ok(tool_text("reply_to must be an id from mail_search, for example inbox/123.", true));
+                return Ok(tool_text(
+                    "reply_to must be an id from mail_search, for example inbox/123.",
+                    true,
+                ));
             };
             let name = folder.name(account)?;
             let session = imap.insert(client::imap(account).await?);
@@ -419,7 +448,16 @@ async fn compose(app: &AppState, account: &Account, scope: Scope, args: Value, s
             i.logout().await;
         }
         client::send(account, &built).await?;
-        log(app, scope, "sent", &built.message_id, &built.thread_id, &a.to, &a.subject).await?;
+        log(
+            app,
+            scope,
+            "sent",
+            &built.message_id,
+            &built.thread_id,
+            &a.to,
+            &a.subject,
+        )
+        .await?;
         if !account.server_saves_sent() {
             let copy = async {
                 let folder = Folder::Sent.name(account)?;
@@ -444,12 +482,24 @@ async fn compose(app: &AppState, account: &Account, scope: Scope, args: Value, s
             i.logout().await;
         }
         r?;
-        log(app, scope, "draft", &built.message_id, &built.thread_id, &a.to, &a.subject).await?;
+        log(
+            app,
+            scope,
+            "draft",
+            &built.message_id,
+            &built.thread_id,
+            &a.to,
+            &a.subject,
+        )
+        .await?;
     }
     let what = if send {
         format!("Sent to {}.{note}", a.to.join(", "))
     } else {
-        format!("Saved as a draft in the user's drafts folder, to {}.", a.to.join(", "))
+        format!(
+            "Saved as a draft in the user's drafts folder, to {}.",
+            a.to.join(", ")
+        )
     };
     Ok(tool_text(
         format!(
@@ -520,7 +570,13 @@ mod tests {
         };
         assert!(names(MailAccess::Off).is_empty());
         assert_eq!(names(MailAccess::Read), vec!["mail_search", "mail_read"]);
-        assert_eq!(names(MailAccess::Drafts), vec!["mail_search", "mail_read", "mail_draft"]);
-        assert_eq!(names(MailAccess::Send), vec!["mail_search", "mail_read", "mail_draft", "mail_send"]);
+        assert_eq!(
+            names(MailAccess::Drafts),
+            vec!["mail_search", "mail_read", "mail_draft"]
+        );
+        assert_eq!(
+            names(MailAccess::Send),
+            vec!["mail_search", "mail_read", "mail_draft", "mail_send"]
+        );
     }
 }

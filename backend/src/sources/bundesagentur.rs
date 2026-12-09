@@ -137,17 +137,24 @@ mod tests {
     #[test]
     fn references_and_addresses() {
         assert_eq!(
-            reference("https://www.arbeitsagentur.de/jobsuche/jobdetail/13035-124002677109ba23-SO-S").as_deref(),
+            reference("https://www.arbeitsagentur.de/jobsuche/jobdetail/13035-124002677109ba23-SO-S")
+                .as_deref(),
             Some("13035-124002677109ba23-SO-S")
         );
         assert_eq!(reference("https://www.stepstone.de/jobdetail/1"), None);
-        assert_eq!(web_address("www.ferchau.de").as_deref(), Some("https://www.ferchau.de/"));
+        assert_eq!(
+            web_address("www.ferchau.de").as_deref(),
+            Some("https://www.ferchau.de/")
+        );
         assert_eq!(web_address("http://www.arbeitsagentur.de"), None);
         assert_eq!(
             web_address("https://germantechjobs.de/jobs/X?utm_source=ba_int&utm_medium=ba_int").as_deref(),
             Some("https://germantechjobs.de/jobs/X")
         );
-        assert_eq!(base64_encode(b"13035-124002677109ba23-SO-S"), "MTMwMzUtMTI0MDAyNjc3MTA5YmEyMy1TTy1T");
+        assert_eq!(
+            base64_encode(b"13035-124002677109ba23-SO-S"),
+            "MTMwMzUtMTI0MDAyNjc3MTA5YmEyMy1TTy1T"
+        );
         assert_eq!(base64_encode(b"ab"), "YWI=");
     }
 
@@ -172,11 +179,12 @@ mod tests {
             .await
             .unwrap();
         fill_details(&db, 1).await.unwrap();
-        let row: (Option<String>, Option<String>, Option<String>) =
-            sqlx::query_as("SELECT substr(description, 1, 80), apply_url, company_site FROM jobs WHERE id = 1")
-                .fetch_one(&db)
-                .await
-                .unwrap();
+        let row: (Option<String>, Option<String>, Option<String>) = sqlx::query_as(
+            "SELECT substr(description, 1, 80), apply_url, company_site FROM jobs WHERE id = 1",
+        )
+        .fetch_one(&db)
+        .await
+        .unwrap();
         println!("{row:?}");
         assert!(row.0.is_some() && (row.1.is_some() || row.2.is_some()));
     }

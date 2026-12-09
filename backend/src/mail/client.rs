@@ -31,13 +31,12 @@ fn tls() -> TlsConnector {
     let roots = RootCertStore {
         roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
     };
-    let config = ClientConfig::builder_with_provider(Arc::new(
-        tokio_rustls::rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .expect("TLS versions")
-    .with_root_certificates(roots)
-    .with_no_client_auth();
+    let config =
+        ClientConfig::builder_with_provider(Arc::new(tokio_rustls::rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions()
+            .expect("TLS versions")
+            .with_root_certificates(roots)
+            .with_no_client_auth();
     TlsConnector::from(Arc::new(config))
 }
 
@@ -55,7 +54,11 @@ pub struct Imap {
 
 /// Logs in to the IMAP server.
 pub async fn imap(account: &Account) -> anyhow::Result<Imap> {
-    with_timeout("IMAP", imap_login(&account.imap, &account.username, &account.password)).await
+    with_timeout(
+        "IMAP",
+        imap_login(&account.imap, &account.username, &account.password),
+    )
+    .await
 }
 
 async fn imap_login(server: &Server, username: &str, password: &str) -> anyhow::Result<Imap> {
@@ -71,12 +74,18 @@ async fn imap_login(server: &Server, username: &str, password: &str) -> anyhow::
                 .await
                 .with_context(|| format!("TLS with {host} failed"))?;
             let mut client = async_imap::Client::new(stream);
-            client.read_response().await?.ok_or_else(|| anyhow!("{host} sent no greeting"))?;
+            client
+                .read_response()
+                .await?
+                .ok_or_else(|| anyhow!("{host} sent no greeting"))?;
             client
         }
         Security::Starttls => {
             let mut plain = async_imap::Client::new(tcp);
-            plain.read_response().await?.ok_or_else(|| anyhow!("{host} sent no greeting"))?;
+            plain
+                .read_response()
+                .await?
+                .ok_or_else(|| anyhow!("{host} sent no greeting"))?;
             plain
                 .run_command_and_check_ok("STARTTLS", None)
                 .await
@@ -159,7 +168,11 @@ pub fn html_links(html: &str) -> Vec<(String, String)> {
 }
 
 fn strip_id(s: &str) -> String {
-    s.trim().trim_start_matches('<').trim_end_matches('>').trim().to_string()
+    s.trim()
+        .trim_start_matches('<')
+        .trim_end_matches('>')
+        .trim()
+        .to_string()
 }
 
 fn addresses(list: Option<mail_parser::AddressList<'_>>) -> String {
@@ -225,7 +238,9 @@ fn header_of(uid: u32, received_at: Option<i64>, raw: &[u8]) -> Header {
 
 /// "9-Dec-2026" for an IMAP search.
 pub fn imap_date(secs: i64) -> String {
-    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
     let (y, m, d) = crate::db::civil_from_days(secs.div_euclid(86_400));
     format!("{d}-{}-{y}", MONTHS[usize::from(m.clamp(1, 12)) - 1])
 }
@@ -263,13 +278,27 @@ impl Imap {
                 wanted.contains(&last.as_str())
             })
         };
-        let sent = sent.or_else(|| by_name(&["sent", "sent items", "sent messages", "gesendet", "gesendete objekte", "gesendete elemente"]));
+        let sent = sent.or_else(|| {
+            by_name(&[
+                "sent",
+                "sent items",
+                "sent messages",
+                "gesendet",
+                "gesendete objekte",
+                "gesendete elemente",
+            ])
+        });
         let drafts = drafts.or_else(|| by_name(&["drafts", "entwürfe", "entwuerfe"]));
         Ok((sent, drafts))
     }
 
     /// The newest mails in a folder that match an IMAP search, newest first.
-    pub async fn search(&mut self, folder: &str, criteria: &str, limit: usize) -> anyhow::Result<Vec<Header>> {
+    pub async fn search(
+        &mut self,
+        folder: &str,
+        criteria: &str,
+        limit: usize,
+    ) -> anyhow::Result<Vec<Header>> {
         self.session
             .examine(folder)
             .await
@@ -301,7 +330,11 @@ impl Imap {
             .iter()
             .filter_map(|f| {
                 let uid = f.uid?;
-                Some(header_of(uid, f.internal_date().map(|d| d.timestamp()), f.header().unwrap_or(b"")))
+                Some(header_of(
+                    uid,
+                    f.internal_date().map(|d| d.timestamp()),
+                    f.header().unwrap_or(b""),
+                ))
             })
             .collect();
         out.sort_by(|a, b| b.received_at.cmp(&a.received_at).then(b.uid.cmp(&a.uid)));
@@ -409,11 +442,17 @@ pub fn build(account: &Account, d: &Draft<'_>) -> anyhow::Result<Built> {
     if d.to.is_empty() {
         bail!("Give at least one address in `to`.");
     }
-    let from_address = account.address.parse().map_err(|_| anyhow!("the mailbox address is not valid"))?;
+    let from_address = account
+        .address
+        .parse()
+        .map_err(|_| anyhow!("the mailbox address is not valid"))?;
     let name = d.from_name.trim();
     let message_id = format!("{}@{}", uuid::Uuid::new_v4().simple(), account.domain());
     let mut b = Message::builder()
-        .from(Mailbox::new((!name.is_empty()).then(|| name.to_string()), from_address))
+        .from(Mailbox::new(
+            (!name.is_empty()).then(|| name.to_string()),
+            from_address,
+        ))
         .subject(d.subject.trim())
         .message_id(Some(format!("<{message_id}>")));
     for to in d.to {
@@ -428,9 +467,12 @@ pub fn build(account: &Account, d: &Draft<'_>) -> anyhow::Result<Built> {
     {
         let mut refs = r.references.clone();
         refs.push(mid.clone());
-        b = b
-            .in_reply_to(format!("<{mid}>"))
-            .references(refs.iter().map(|r| format!("<{r}>")).collect::<Vec<_>>().join(" "));
+        b = b.in_reply_to(format!("<{mid}>")).references(
+            refs.iter()
+                .map(|r| format!("<{r}>"))
+                .collect::<Vec<_>>()
+                .join(" "),
+        );
         thread_id = r.thread_id.clone().unwrap_or_else(|| mid.clone());
     }
     let (plain, html) = super::body(d.text, d.signature);
@@ -459,7 +501,11 @@ pub fn build(account: &Account, d: &Draft<'_>) -> anyhow::Result<Built> {
 
 // ---------------------------------------------------------------- SMTP
 
-fn smtp_transport(server: &Server, username: &str, password: &str) -> anyhow::Result<AsyncSmtpTransport<Tokio1Executor>> {
+fn smtp_transport(
+    server: &Server,
+    username: &str,
+    password: &str,
+) -> anyhow::Result<AsyncSmtpTransport<Tokio1Executor>> {
     let host = server.host.trim();
     let builder = match server.security {
         Security::Tls => AsyncSmtpTransport::<Tokio1Executor>::relay(host)?,
@@ -493,7 +539,11 @@ pub async fn test_smtp(server: &Server, username: &str, password: &str) -> anyho
 }
 
 /// Logs in to the IMAP server and finds the special folders.
-pub async fn test_imap(server: &Server, username: &str, password: &str) -> anyhow::Result<(Option<String>, Option<String>)> {
+pub async fn test_imap(
+    server: &Server,
+    username: &str,
+    password: &str,
+) -> anyhow::Result<(Option<String>, Option<String>)> {
     with_timeout("IMAP", async {
         let mut imap = imap_login(server, username, password).await?;
         let folders = imap.special_folders().await;
@@ -516,8 +566,14 @@ mod tests {
         assert_eq!(
             html_links(html),
             vec![
-                ("Rust Developer at Acme".to_string(), "https://e.example.com/c?u=1&t=2".to_string()),
-                ("Unsubscribe".to_string(), "https://example.com/unsubscribe".to_string()),
+                (
+                    "Rust Developer at Acme".to_string(),
+                    "https://e.example.com/c?u=1&t=2".to_string()
+                ),
+                (
+                    "Unsubscribe".to_string(),
+                    "https://example.com/unsubscribe".to_string()
+                ),
             ]
         );
     }
@@ -547,7 +603,11 @@ mod tests {
     }
 
     fn account() -> Account {
-        let server = Server { host: "mail.example.org".into(), port: 465, security: Security::Tls };
+        let server = Server {
+            host: "mail.example.org".into(),
+            port: 465,
+            security: Security::Tls,
+        };
         Account {
             address: "anna@example.org".into(),
             imap: server.clone(),
@@ -624,7 +684,16 @@ mod live {
             ("mail.your-server.de", 993, Security::Tls),
             ("mail.your-server.de", 143, Security::Starttls),
         ] {
-            let r = test_imap(&Server { host: host.into(), port, security }, "nobody@example.org", "wrong").await;
+            let r = test_imap(
+                &Server {
+                    host: host.into(),
+                    port,
+                    security,
+                },
+                "nobody@example.org",
+                "wrong",
+            )
+            .await;
             println!("IMAP {host}:{port}: {r:?}");
         }
         for (host, port, security) in [
@@ -632,7 +701,16 @@ mod live {
             ("smtp.gmail.com", 587, Security::Starttls),
             ("mail.your-server.de", 465, Security::Tls),
         ] {
-            let r = test_smtp(&Server { host: host.into(), port, security }, "nobody@example.org", "wrong").await;
+            let r = test_smtp(
+                &Server {
+                    host: host.into(),
+                    port,
+                    security,
+                },
+                "nobody@example.org",
+                "wrong",
+            )
+            .await;
             println!("SMTP {host}:{port}: {r:?}");
         }
     }

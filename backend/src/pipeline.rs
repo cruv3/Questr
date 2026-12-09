@@ -778,7 +778,9 @@ mod tests {
     fn login_sites() {
         assert!(is_login_site("https://www.linkedin.com/jobs/view/4012345678/"));
         assert!(is_login_site("https://www.xing.com/jobs/berlin-rust-123"));
-        assert!(!is_login_site("https://www.stepstone.de/stellenangebote--x--1-inline.html"));
+        assert!(!is_login_site(
+            "https://www.stepstone.de/stellenangebote--x--1-inline.html"
+        ));
         assert!(!is_login_site("https://notlinkedin.com/jobs/1"));
     }
 

@@ -54,7 +54,10 @@ pub async fn latest_task(db: &SqlitePool) -> anyhow::Result<Option<TaskView>> {
 
 /// "stepstone.de" for "https://www.stepstone.de/jobs".
 pub fn host_of(url: &str) -> Option<String> {
-    let host = reqwest::Url::parse(url.trim()).ok()?.host_str()?.to_ascii_lowercase();
+    let host = reqwest::Url::parse(url.trim())
+        .ok()?
+        .host_str()?
+        .to_ascii_lowercase();
     Some(host.strip_prefix("www.").unwrap_or(&host).to_string())
 }
 
@@ -167,7 +170,8 @@ async fn suggest(app: &AppState, task_id: i64, args: Value) -> anyhow::Result<Va
     let (mut saved, mut problems) = (0, Vec::new());
     for site in &a.sites {
         let url = site.url.trim();
-        let Some(host) = host_of(url).filter(|_| url.starts_with("https://") || url.starts_with("http://")) else {
+        let Some(host) = host_of(url).filter(|_| url.starts_with("https://") || url.starts_with("http://"))
+        else {
             problems.push(format!("{}: not a web address", site.url));
             continue;
         };
@@ -216,7 +220,12 @@ async fn suggest(app: &AppState, task_id: i64, args: Value) -> anyhow::Result<Va
 }
 
 /// A finished task that never called `suggest_sources` failed.
-pub async fn finish(db: &SqlitePool, row: &TaskRow, status: &mut &'static str, error: &mut Option<String>) -> anyhow::Result<()> {
+pub async fn finish(
+    db: &SqlitePool,
+    row: &TaskRow,
+    status: &mut &'static str,
+    error: &mut Option<String>,
+) -> anyhow::Result<()> {
     let result = tasks::task(db, row.id).await?.and_then(|t| t.result);
     if *status == "done" && result.is_none() {
         *status = "failed";
@@ -230,10 +239,14 @@ pub async fn finish(db: &SqlitePool, row: &TaskRow, status: &mut &'static str, e
 /// Starts a search for new job sites.
 pub async fn start(State(app): State<AppState>) -> ApiResult<Json<Value>> {
     if crate::settings::paused(&app.db).await? {
-        return Err(ApiError::bad_request("Questr is paused. Resume it on the Activity page first."));
+        return Err(ApiError::bad_request(
+            "Questr is paused. Resume it on the Activity page first.",
+        ));
     }
     if load_plan(&app.db).await?.terms.is_empty() {
-        return Err(ApiError::bad_request("Add search terms first, so Questr knows what to look for."));
+        return Err(ApiError::bad_request(
+            "Add search terms first, so Questr knows what to look for.",
+        ));
     }
     if latest_task(&app.db)
         .await?
@@ -285,7 +298,10 @@ mod tests {
 
     #[test]
     fn hosts_compare_with_subdomains() {
-        assert_eq!(host_of("https://www.StepStone.de/jobs").as_deref(), Some("stepstone.de"));
+        assert_eq!(
+            host_of("https://www.StepStone.de/jobs").as_deref(),
+            Some("stepstone.de")
+        );
         let known = vec!["stepstone.de".to_string(), "jobs.workable.com".to_string()];
         assert!(is_known("stepstone.de", &known));
         assert!(is_known("karriere.stepstone.de", &known));

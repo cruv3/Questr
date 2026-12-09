@@ -373,29 +373,33 @@ pub async fn source_views(db: &SqlitePool) -> anyhow::Result<Vec<SourceView>> {
             kind: row.kind(),
             status: SourceStatus::parse(&row.status),
             status_detail: if row.kind() == SourceKind::Email && !mail_on {
-                Some("Connect your mailbox below and turn it on: job alerts are read during the inbox check.".into())
+                Some(
+                    "Connect your mailbox below and turn it on: job alerts are read during the inbox check."
+                        .into(),
+                )
             } else {
                 row.status_detail.clone()
             },
             enabled: row.enabled,
             notes: recipe.as_ref().map(|r| r.notes.clone()).filter(|n| !n.is_empty()),
-            method: recipe.as_ref().map(|r| {
-                let what = match r.format {
-                    recipe::Format::Json => "JSON API",
-                    recipe::Format::Html => "HTML page",
-                };
-                if r.is_feed() {
-                    format!("{what}, feed")
-                } else {
-                    what.to_string()
-                }
-            }).or_else(|| {
-                match row.kind() {
+            method: recipe
+                .as_ref()
+                .map(|r| {
+                    let what = match r.format {
+                        recipe::Format::Json => "JSON API",
+                        recipe::Format::Html => "HTML page",
+                    };
+                    if r.is_feed() {
+                        format!("{what}, feed")
+                    } else {
+                        what.to_string()
+                    }
+                })
+                .or_else(|| match row.kind() {
                     SourceKind::Browser => Some("agent in the browser, with your login".to_string()),
                     SourceKind::Email => Some("read during the inbox check".to_string()),
                     _ => None,
-                }
-            }),
+                }),
             interval_hours: row.interval_hours,
             next_scan_at: row.next_scan_at,
             last_scan: last_scan(db, row.id).await?,
@@ -627,7 +631,10 @@ fn needs_relearn(url: &str, recipe: &Recipe, learned: Option<&str>, places: &[Pl
         return false;
     }
     let takes_place = recipe.url.contains("{location}")
-        || recipe.remote_url.as_deref().is_some_and(|u| u.contains("{location}"));
+        || recipe
+            .remote_url
+            .as_deref()
+            .is_some_and(|u| u.contains("{location}"));
     if takes_place {
         return false;
     }
@@ -822,7 +829,9 @@ pub async fn update(
     }
     if req.use_browser == Some(true) {
         if tasks::active_for_source(&app.db, id).await? {
-            return Err(ApiError::bad_request("An agent is working on this source; wait or stop it first."));
+            return Err(ApiError::bad_request(
+                "An agent is working on this source; wait or stop it first.",
+            ));
         }
         sqlx::query(
             "UPDATE sources SET kind = 'browser', status = 'active', status_detail = NULL,
@@ -863,7 +872,9 @@ pub async fn learn(State(app): State<AppState>, Path(id): Path<i64>) -> ApiResul
         return Err(ApiError::not_found("No such source."));
     };
     if row.kind() != SourceKind::Recipe {
-        return Err(ApiError::bad_request("This source is read by an agent; it needs no learning."));
+        return Err(ApiError::bad_request(
+            "This source is read by an agent; it needs no learning.",
+        ));
     }
     if tasks::active_for_source(&app.db, id).await? {
         return Err(ApiError::bad_request(
@@ -944,10 +955,10 @@ pub async fn trigger_scan(app: &AppState, source_id: Option<i64>) -> Result<usiz
         None => sqlx::query(
             "UPDATE sources SET next_scan_at = 0 WHERE enabled = 1 AND status = 'active' AND kind != 'email'",
         )
-            .execute(&app.db)
-            .await
-            .map_err(|e| format!("Could not schedule the search: {e}"))?
-            .rows_affected() as usize,
+        .execute(&app.db)
+        .await
+        .map_err(|e| format!("Could not schedule the search: {e}"))?
+        .rows_affected() as usize,
     };
     if changed == 0 && !mail_queued {
         return Err("There are no active sources to search.".into());
@@ -1030,7 +1041,12 @@ mod tests {
         let moved = [place("Dresden", 30)];
         assert!(needs_relearn(url, &fixed, Some(&learned), &moved));
         // Same places (remote and case do not matter): nothing to learn.
-        assert!(!needs_relearn(url, &fixed, Some(&learned), &[place("amberg", 100)]));
+        assert!(!needs_relearn(
+            url,
+            &fixed,
+            Some(&learned),
+            &[place("amberg", 100)]
+        ));
         // A recipe that takes the place as a parameter fits any place.
         let flexible = Recipe {
             url: "https://jobs.example.com/search?q={query}&where={location}".into(),
@@ -1038,7 +1054,12 @@ mod tests {
         };
         assert!(!needs_relearn(url, &flexible, Some(&learned), &moved));
         // Known sites and recipes without a record are left alone.
-        assert!(!needs_relearn("https://www.arbeitnow.com/", &fixed, Some(&learned), &moved));
+        assert!(!needs_relearn(
+            "https://www.arbeitnow.com/",
+            &fixed,
+            Some(&learned),
+            &moved
+        ));
         assert!(!needs_relearn(url, &fixed, None, &moved));
     }
 

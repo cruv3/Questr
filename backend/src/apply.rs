@@ -58,7 +58,11 @@ impl ApplyMode {
     }
 
     pub fn parse(s: &str) -> Self {
-        if s == "submit" { Self::Submit } else { Self::FillOnly }
+        if s == "submit" {
+            Self::Submit
+        } else {
+            Self::FillOnly
+        }
     }
 }
 
@@ -206,13 +210,15 @@ pub async fn start(
 }
 
 pub async fn mode_of_step(db: &SqlitePool, step_id: i64) -> anyhow::Result<ApplyMode> {
-    let mode: Option<String> = sqlx::query_scalar(
-        "SELECT r.apply_mode FROM steps s JOIN runs r ON r.id = s.run_id WHERE s.id = ?",
-    )
-    .bind(step_id)
-    .fetch_one(db)
-    .await?;
-    Ok(mode.as_deref().map(ApplyMode::parse).unwrap_or(ApplyMode::FillOnly))
+    let mode: Option<String> =
+        sqlx::query_scalar("SELECT r.apply_mode FROM steps s JOIN runs r ON r.id = s.run_id WHERE s.id = ?")
+            .bind(step_id)
+            .fetch_one(db)
+            .await?;
+    Ok(mode
+        .as_deref()
+        .map(ApplyMode::parse)
+        .unwrap_or(ApplyMode::FillOnly))
 }
 
 /// The prompt that starts an apply step.
@@ -364,18 +370,20 @@ pub async fn open_requests(db: &SqlitePool) -> anyhow::Result<Vec<UserRequest>> 
     Ok(rows
         .into_iter()
         .map(
-            |(id, step_id, job_id, job_title, company, kind, message, target_id, url, created_at)| UserRequest {
-                id,
-                step_id,
-                job_id,
-                job_title,
-                company,
-                kind: RequestKind::parse(&kind),
-                message,
-                target_id,
-                url,
-                created_at,
-                expires_at: created_at + wait,
+            |(id, step_id, job_id, job_title, company, kind, message, target_id, url, created_at)| {
+                UserRequest {
+                    id,
+                    step_id,
+                    job_id,
+                    job_title,
+                    company,
+                    kind: RequestKind::parse(&kind),
+                    message,
+                    target_id,
+                    url,
+                    created_at,
+                    expires_at: created_at + wait,
+                }
             },
         )
         .collect())
@@ -636,7 +644,13 @@ pub fn is_tool(name: &str) -> bool {
         .any(|t| t.get("name").and_then(Value::as_str) == Some(name))
 }
 
-pub async fn call(app: &AppState, step_id: i64, job_id: i64, name: &str, args: Value) -> anyhow::Result<Value> {
+pub async fn call(
+    app: &AppState,
+    step_id: i64,
+    job_id: i64,
+    name: &str,
+    args: Value,
+) -> anyhow::Result<Value> {
     match name {
         "get_application" => get_application(app, step_id, job_id).await,
         "get_site_notes" => {
@@ -1029,7 +1043,12 @@ async fn report_result(app: &AppState, step_id: i64, job_id: i64, args: Value) -
     .bind(a.outcome.as_str())
     .bind(details)
     .bind(a.url.as_deref().map(str::trim))
-    .bind(a.email_thread_id.as_deref().map(str::trim).filter(|t| !t.is_empty()))
+    .bind(
+        a.email_thread_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|t| !t.is_empty()),
+    )
     .bind(now())
     .execute(&mut *tx)
     .await?;
@@ -1055,7 +1074,10 @@ mod tests {
 
     #[test]
     fn hosts_are_normalized() {
-        assert_eq!(normalize_host("https://www.Example.com/jobs/1?x=1"), "example.com");
+        assert_eq!(
+            normalize_host("https://www.Example.com/jobs/1?x=1"),
+            "example.com"
+        );
         assert_eq!(normalize_host("jobs.example.com"), "jobs.example.com");
         assert_eq!(normalize_host("http://user@host.de:8080/x"), "host.de");
     }

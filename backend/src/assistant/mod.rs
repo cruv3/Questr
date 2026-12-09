@@ -651,11 +651,12 @@ pub(crate) async fn create_chat(db: &SqlitePool) -> anyhow::Result<i64> {
 /// to the setup page and is never the Assistant page's chat.
 async fn current_chat(db: &SqlitePool) -> anyhow::Result<i64> {
     let setup = crate::setup::setup_chat(db).await?;
-    let id: Option<i64> =
-        sqlx::query_scalar("SELECT id FROM chats WHERE id IS NOT ? ORDER BY updated_at DESC, id DESC LIMIT 1")
-            .bind(setup)
-            .fetch_optional(db)
-            .await?;
+    let id: Option<i64> = sqlx::query_scalar(
+        "SELECT id FROM chats WHERE id IS NOT ? ORDER BY updated_at DESC, id DESC LIMIT 1",
+    )
+    .bind(setup)
+    .fetch_optional(db)
+    .await?;
     match id {
         Some(id) => Ok(id),
         None => create_chat(db).await,
@@ -908,10 +909,14 @@ pub async fn delete_chat(State(app): State<AppState>, Path(chat_id): Path<i64>) 
         return Err(ApiError::not_found("No such chat."));
     }
     if crate::setup::is_setup_chat(&app.db, chat_id).await? {
-        return Err(ApiError::bad_request("The setup's chat belongs to the Setup page."));
+        return Err(ApiError::bad_request(
+            "The setup's chat belongs to the Setup page.",
+        ));
     }
     if app.assistant.is_busy(chat_id) {
-        return Err(ApiError::bad_request("The Assistant is still answering in this chat. Stop it first."));
+        return Err(ApiError::bad_request(
+            "The Assistant is still answering in this chat. Stop it first.",
+        ));
     }
     sqlx::query("DELETE FROM chats WHERE id = ?")
         .bind(chat_id)

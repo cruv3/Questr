@@ -483,10 +483,12 @@ pub async fn job_detail(db: &SqlitePool, job_id: i64) -> anyhow::Result<Option<J
         Option<String>,
         Option<String>,
         Option<String>,
-    ) = sqlx::query_as("SELECT language, description, score_details, apply_url, company_site FROM jobs WHERE id = ?")
-            .bind(job_id)
-            .fetch_one(db)
-            .await?;
+    ) = sqlx::query_as(
+        "SELECT language, description, score_details, apply_url, company_site FROM jobs WHERE id = ?",
+    )
+    .bind(job_id)
+    .fetch_one(db)
+    .await?;
     let details: serde_json::Value = details
         .and_then(|d| serde_json::from_str(&d).ok())
         .unwrap_or_default();
@@ -634,12 +636,16 @@ pub async fn failed(State(app): State<AppState>) -> ApiResult<Json<Vec<RunCard>>
 }
 
 /// Puts a failed run aside.
-pub async fn hide_run(State(app): State<AppState>, Path(run_id): Path<i64>) -> ApiResult<Json<serde_json::Value>> {
-    let job_id: Option<i64> = sqlx::query_scalar("UPDATE runs SET hidden_at = ? WHERE id = ? RETURNING job_id")
-        .bind(now())
-        .bind(run_id)
-        .fetch_optional(&app.db)
-        .await?;
+pub async fn hide_run(
+    State(app): State<AppState>,
+    Path(run_id): Path<i64>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let job_id: Option<i64> =
+        sqlx::query_scalar("UPDATE runs SET hidden_at = ? WHERE id = ? RETURNING job_id")
+            .bind(now())
+            .bind(run_id)
+            .fetch_optional(&app.db)
+            .await?;
     let Some(job_id) = job_id else {
         return Err(ApiError::not_found("No such run."));
     };
@@ -990,7 +996,10 @@ async fn render_page(pdf: &[u8], page: u32) -> anyhow::Result<Vec<u8>> {
     let _ = tokio::fs::remove_file(&path).await;
     let output = output.context("cannot run pdftoppm")?;
     if !output.status.success() {
-        anyhow::bail!("pdftoppm failed: {}", String::from_utf8_lossy(&output.stderr).trim());
+        anyhow::bail!(
+            "pdftoppm failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
     }
     Ok(output.stdout)
 }

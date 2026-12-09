@@ -261,10 +261,12 @@ pub async fn activity_cards(db: &SqlitePool) -> anyhow::Result<Vec<TaskCard>> {
     let mut out = Vec::new();
     for row in rows {
         let source = match row.source_id {
-            Some(id) => sqlx::query_scalar("SELECT name FROM sources WHERE id = ?")
-                .bind(id)
-                .fetch_optional(db)
-                .await?,
+            Some(id) => {
+                sqlx::query_scalar("SELECT name FROM sources WHERE id = ?")
+                    .bind(id)
+                    .fetch_optional(db)
+                    .await?
+            }
             None => None,
         };
         if let Some(task) = row.view() {
@@ -338,7 +340,8 @@ pub async fn prompt(db: &SqlitePool, row: &TaskRow) -> anyhow::Result<String> {
                     "\n\nThe recipe saved before (it may no longer work):\n{}{}",
                     serde_json::to_string_pretty(&r)?,
                     match detail.as_deref() {
-                        Some(d) if d.contains("places changed") => "\n\nThe user changed the places in the search plan since. Make the recipe fit the new places: put the new values (coordinates, ids) in the address, or better, use {location} if the site takes a city name.",
+                        Some(d) if d.contains("places changed") =>
+                            "\n\nThe user changed the places in the search plan since. Make the recipe fit the new places: put the new values (coordinates, ids) in the address, or better, use {location} if the site takes a city name.",
                         _ => "",
                     }
                 ),
@@ -1034,13 +1037,11 @@ pub async fn finish(
         }
         Some(TaskKind::Mail) => crate::mail::finish(db, row, &mut status, &mut error).await?,
         Some(TaskKind::Discover) => super::discover::finish(db, row, &mut status, &mut error).await?,
-        Some(TaskKind::Ideas) => {
-            if status == "done" && result.is_empty() {
-                status = "failed";
-                error = Some("The agent ended without saving a review.".into());
-            }
+        Some(TaskKind::Ideas) if status == "done" && result.is_empty() => {
+            status = "failed";
+            error = Some("The agent ended without saving a review.".into());
         }
-        None => {}
+        Some(TaskKind::Ideas) | None => {}
     }
     Ok((status, error))
 }

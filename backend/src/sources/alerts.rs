@@ -223,8 +223,18 @@ pub async fn report(app: &AppState, task_id: i64, args: Value) -> anyhow::Result
         let listing = Listing {
             url,
             title: job.title.trim().to_string(),
-            company: job.company.as_deref().map(str::trim).filter(|c| !c.is_empty()).map(str::to_string),
-            location: job.location.as_deref().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string),
+            company: job
+                .company
+                .as_deref()
+                .map(str::trim)
+                .filter(|c| !c.is_empty())
+                .map(str::to_string),
+            location: job
+                .location
+                .as_deref()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .map(str::to_string),
             ..Default::default()
         };
         match record_listing(&app.db, source_id, &listing, &plan).await? {
@@ -284,9 +294,33 @@ fn is_tracking_param(key: &str) -> bool {
     let key = key.to_ascii_lowercase();
     const PREFIXES: &[&str] = &["utm_", "trk", "tracking", "mc_", "_hs", "sc_", "ref"];
     const EXACT: &[&str] = &[
-        "src", "source", "from", "campaign", "cmp", "gclid", "fbclid", "msclkid", "lipi", "midtoken", "midsig",
-        "eid", "emailid", "alertid", "alert_id", "rltr", "cid", "iid", "tk", "mid", "otpToken", "position",
-        "pagenum", "ctt", "lgr", "ao", "jobsearchid",
+        "src",
+        "source",
+        "from",
+        "campaign",
+        "cmp",
+        "gclid",
+        "fbclid",
+        "msclkid",
+        "lipi",
+        "midtoken",
+        "midsig",
+        "eid",
+        "emailid",
+        "alertid",
+        "alert_id",
+        "rltr",
+        "cid",
+        "iid",
+        "tk",
+        "mid",
+        "otpToken",
+        "position",
+        "pagenum",
+        "ctt",
+        "lgr",
+        "ao",
+        "jobsearchid",
     ];
     PREFIXES.iter().any(|p| key.starts_with(p)) || EXACT.iter().any(|e| e.eq_ignore_ascii_case(&key))
 }
@@ -331,7 +365,9 @@ fn clean(raw: &str) -> Option<Clean> {
             .and_then(|w| trailing_digits(&w[2]).map(str::to_string))
             .or_else(|| query_value(&url, "currentJobId").filter(|v| v.chars().all(|c| c.is_ascii_digit())));
         if let Some(id) = id {
-            return Some(Clean::Posting(format!("https://www.linkedin.com/jobs/view/{id}/")));
+            return Some(Clean::Posting(format!(
+                "https://www.linkedin.com/jobs/view/{id}/"
+            )));
         }
     }
     if host.contains("indeed.")
@@ -345,7 +381,10 @@ fn clean(raw: &str) -> Option<Clean> {
         && segments[0] == "jobs"
         && trailing_digits(&segments[1]).is_some()
     {
-        return Some(Clean::Posting(format!("https://www.xing.com/jobs/{}", segments[1])));
+        return Some(Clean::Posting(format!(
+            "https://www.xing.com/jobs/{}",
+            segments[1]
+        )));
     }
     if host.contains("glassdoor.")
         && let Some(id) = query_value(&url, "jobListingId").or_else(|| query_value(&url, "jl"))
@@ -459,11 +498,15 @@ mod tests {
     #[test]
     fn linkedin_links_become_the_posting() {
         assert_eq!(
-            posting("https://www.linkedin.com/comm/jobs/view/4012345678/?trackingId=abc%3D%3D&refId=x&lipi=y").as_deref(),
+            posting(
+                "https://www.linkedin.com/comm/jobs/view/4012345678/?trackingId=abc%3D%3D&refId=x&lipi=y"
+            )
+            .as_deref(),
             Some("https://www.linkedin.com/jobs/view/4012345678/")
         );
         assert_eq!(
-            posting("https://de.linkedin.com/jobs/view/rust-entwickler-at-acme-4012345678?trk=public").as_deref(),
+            posting("https://de.linkedin.com/jobs/view/rust-entwickler-at-acme-4012345678?trk=public")
+                .as_deref(),
             Some("https://www.linkedin.com/jobs/view/4012345678/")
         );
         assert_eq!(
@@ -480,7 +523,8 @@ mod tests {
             Some("https://de.indeed.com/viewjob?jk=a1b2c3d4e5f60718")
         );
         assert_eq!(
-            posting("https://www.xing.com/jobs/berlin-rust-entwickler-123456789?sc_o=jobs_alert&ijt=jb_18").as_deref(),
+            posting("https://www.xing.com/jobs/berlin-rust-entwickler-123456789?sc_o=jobs_alert&ijt=jb_18")
+                .as_deref(),
             Some("https://www.xing.com/jobs/berlin-rust-entwickler-123456789")
         );
         assert_eq!(

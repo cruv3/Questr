@@ -164,10 +164,12 @@ impl Sender {
     /// What an apply step should do about the sender address.
     pub fn advice(&self) -> String {
         match &self.from_address {
-            Some(from) if self.profile_email_arrives && !from.eq_ignore_ascii_case(&self.profile_email) => format!(
-                "The mail comes from {from}. Mail to the profile email {} reaches the same mailbox, so keep {} as the email in the signature.",
-                self.profile_email, self.profile_email
-            ),
+            Some(from) if self.profile_email_arrives && !from.eq_ignore_ascii_case(&self.profile_email) => {
+                format!(
+                    "The mail comes from {from}. Mail to the profile email {} reaches the same mailbox, so keep {} as the email in the signature.",
+                    self.profile_email, self.profile_email
+                )
+            }
             Some(from) if self.mismatch() => format!(
                 "The mail comes from {from}, not from the profile email {}: give {from} as the email in the signature, so replies reach the mailbox Questr reads.",
                 self.profile_email
@@ -195,7 +197,9 @@ pub async fn learn_arrivals(db: &SqlitePool) -> anyhow::Result<()> {
     }
     let mut imap = client::imap(&account).await?;
     let quoted = client::quote(&profile_email);
-    let found = imap.search("INBOX", &format!("OR TO {quoted} CC {quoted}"), 1).await;
+    let found = imap
+        .search("INBOX", &format!("OR TO {quoted} CC {quoted}"), 1)
+        .await;
     imap.logout().await;
     if !found?.is_empty() {
         state.arrives.push(profile_email);
@@ -324,7 +328,10 @@ pub fn body(text: &str, signature: &[String]) -> (String, String) {
     }
     if !sig.is_empty() {
         let lines: Vec<String> = sig.iter().map(|l| escape_html(l)).collect();
-        html.push_str(&format!("<p style=\"margin:20px 0 0\">{}</p>", lines.join("<br>")));
+        html.push_str(&format!(
+            "<p style=\"margin:20px 0 0\">{}</p>",
+            lines.join("<br>")
+        ));
     }
     html.push_str("</div>");
     (plain, html)
@@ -342,7 +349,9 @@ pub async fn prompt(db: &SqlitePool, row: &TaskRow) -> anyhow::Result<String> {
         date_of(since)
     );
     if first {
-        text.push_str("\n\nThis is the first check: it looks back 30 days, so there may be more mail than usual.");
+        text.push_str(
+            "\n\nThis is the first check: it looks back 30 days, so there may be more mail than usual.",
+        );
     }
     if let Some(alerts) = alerts::prompt(db, &input).await? {
         text.push_str("\n\n");
@@ -505,19 +514,21 @@ async fn get_applications(db: &SqlitePool) -> anyhow::Result<Value> {
         .await?;
     let jobs: Vec<Value> = jobs
         .into_iter()
-        .map(|(id, title, company, url, location, status, applied_at, response, thread)| {
-            json!({
-                "jobId": id,
-                "title": title,
-                "company": company,
-                "url": url,
-                "location": location,
-                "applied": status == "applied",
-                "appliedOn": applied_at.filter(|_| status == "applied").map(date_of),
-                "thread_id": thread,
-                "response": response,
-            })
-        })
+        .map(
+            |(id, title, company, url, location, status, applied_at, response, thread)| {
+                json!({
+                    "jobId": id,
+                    "title": title,
+                    "company": company,
+                    "url": url,
+                    "location": location,
+                    "applied": status == "applied",
+                    "appliedOn": applied_at.filter(|_| status == "applied").map(date_of),
+                    "thread_id": thread,
+                    "response": response,
+                })
+            },
+        )
         .collect();
     let open: Vec<(i64, String, String, String)> = sqlx::query_as(
         "SELECT id, thread_id, sender, subject FROM emails WHERE status = 'open' ORDER BY received_at",
@@ -600,7 +611,11 @@ async fn save_emails(app: &AppState, task_id: i64, args: Value) -> anyhow::Resul
             .clone()
             .unwrap_or_else(|| format!("{}/{}", account.address, e.id));
         let thread_id = header.thread_id.clone().unwrap_or_else(|| message_id.clone());
-        let received_at = if header.received_at > 0 { header.received_at } else { now() };
+        let received_at = if header.received_at > 0 {
+            header.received_at
+        } else {
+            now()
+        };
         let open = e.needs_reply || e.kind.needs_user();
         let inserted = sqlx::query(
             "INSERT INTO emails (message_id, thread_id, job_id, task_id, sender, subject, received_at, kind,
@@ -723,7 +738,12 @@ async fn update_job(db: &SqlitePool, job_id: i64, kind: EmailKind, received_at: 
 }
 
 /// The end of a check: a good one moves the window on.
-pub async fn finish(db: &SqlitePool, row: &TaskRow, status: &mut &'static str, error: &mut Option<String>) -> anyhow::Result<()> {
+pub async fn finish(
+    db: &SqlitePool,
+    row: &TaskRow,
+    status: &mut &'static str,
+    error: &mut Option<String>,
+) -> anyhow::Result<()> {
     let result = tasks::task(db, row.id).await?.and_then(|t| t.result);
     if result.is_none() && *status == "done" {
         *status = "failed";
@@ -751,10 +771,18 @@ pub async fn finish(db: &SqlitePool, row: &TaskRow, status: &mut &'static str, e
         (0, _) => "No new mail".to_string(),
         (1, 0) => "1 email".to_string(),
         (n, 0) => format!("{n} emails"),
-        (n, w) => format!("{n} email{}, {w} need{} you", if n == 1 { "" } else { "s" }, if w == 1 { "s" } else { "" }),
+        (n, w) => format!(
+            "{n} email{}, {w} need{} you",
+            if n == 1 { "" } else { "s" },
+            if w == 1 { "s" } else { "" }
+        ),
     };
     if let Some(line) = alert_line {
-        text = if saved == 0 { line } else { format!("{text}; {line}") };
+        text = if saved == 0 {
+            line
+        } else {
+            format!("{text}; {line}")
+        };
     }
     sqlx::query("UPDATE tasks SET result = ? WHERE id = ?")
         .bind(text)
@@ -789,7 +817,8 @@ pub struct EmailView {
     pub web_url: Option<String>,
 }
 
-const EMAIL_SELECT: &str = "SELECT e.id, e.job_id, j.title, j.company, e.sender, e.subject, e.received_at, e.kind,
+const EMAIL_SELECT: &str =
+    "SELECT e.id, e.job_id, j.title, j.company, e.sender, e.subject, e.received_at, e.kind,
     e.summary, e.needs_reply, e.draft_id, e.status, e.message_id
     FROM emails e LEFT JOIN jobs j ON j.id = e.job_id";
 
@@ -844,7 +873,21 @@ async fn emails_where(db: &SqlitePool, filter: &str, bind: Option<i64>) -> anyho
         .await?
         .into_iter()
         .map(
-            |(id, job_id, job_title, company, sender, subject, received_at, kind, summary, needs_reply, draft, status, message_id)| {
+            |(
+                id,
+                job_id,
+                job_title,
+                company,
+                sender,
+                subject,
+                received_at,
+                kind,
+                summary,
+                needs_reply,
+                draft,
+                status,
+                message_id,
+            )| {
                 EmailView {
                     id,
                     job_id,
@@ -932,7 +975,9 @@ pub async fn patch(State(app): State<AppState>, Json(p): Json<MailPatch>) -> Api
     }
     if let Some(minutes) = p.interval_minutes {
         if minutes != 0 && !(15..=24 * 60).contains(&minutes) {
-            return Err(ApiError::bad_request("Check every 15 minutes to 24 hours, or only when asked."));
+            return Err(ApiError::bad_request(
+                "Check every 15 minutes to 24 hours, or only when asked.",
+            ));
         }
         s.mail.interval_minutes = minutes;
     }
@@ -1003,8 +1048,12 @@ pub async fn connect(State(app): State<AppState>, Json(c): Json<ConnectMail>) ->
     if address.parse::<lettre::Address>().is_err() {
         return Err(ApiError::bad_request("That is not an email address."));
     }
-    c.imap.check("IMAP").map_err(|e| ApiError::bad_request(e.to_string()))?;
-    c.smtp.check("SMTP").map_err(|e| ApiError::bad_request(e.to_string()))?;
+    c.imap
+        .check("IMAP")
+        .map_err(|e| ApiError::bad_request(e.to_string()))?;
+    c.smtp
+        .check("SMTP")
+        .map_err(|e| ApiError::bad_request(e.to_string()))?;
     let username = c.username.trim().to_string();
     if username.is_empty() {
         return Err(ApiError::bad_request("The user name is missing."));
@@ -1012,8 +1061,13 @@ pub async fn connect(State(app): State<AppState>, Json(c): Json<ConnectMail>) ->
     let stored = account::load(&app.db).await.ok().flatten();
     // A password the user did not type again: the stored one, if it is the
     // same mailbox.
-    let same = stored.as_ref().filter(|s| s.username == username && s.imap.host == c.imap.host);
-    let password = match (non_empty(c.password.clone()).or_else(|| c.password.clone().filter(|p| !p.is_empty())), same) {
+    let same = stored
+        .as_ref()
+        .filter(|s| s.username == username && s.imap.host == c.imap.host);
+    let password = match (
+        non_empty(c.password.clone()).or_else(|| c.password.clone().filter(|p| !p.is_empty())),
+        same,
+    ) {
         (Some(p), _) => p,
         (None, Some(s)) => s.password.clone(),
         (None, None) => return Err(ApiError::bad_request("Enter the password.")),
@@ -1063,7 +1117,9 @@ pub async fn connect(State(app): State<AppState>, Json(c): Json<ConnectMail>) ->
         provider: non_empty(c.provider),
     };
     // Another mailbox: its first check looks back 30 days again.
-    let new_mailbox = stored.as_ref().is_none_or(|s| !s.address.eq_ignore_ascii_case(&a.address));
+    let new_mailbox = stored
+        .as_ref()
+        .is_none_or(|s| !s.address.eq_ignore_ascii_case(&a.address));
     account::store(&app.db, &a).await?;
     if new_mailbox {
         store_state(&app.db, &MailState::default()).await?;
@@ -1183,12 +1239,22 @@ mod tests {
             plain,
             "Sehr geehrtes Team,\n\nich bewerbe mich als Entwickler <TS & .NET>.\n\nViele Grüße\n\nMit freundlichen Grüßen\nAnna Müller"
         );
-        assert!(html.contains("als Entwickler &lt;TS &amp; .NET&gt;.</p>"), "{html}");
-        assert!(html.contains(">Mit freundlichen Grüßen<br>Anna Müller</p>"), "{html}");
+        assert!(
+            html.contains("als Entwickler &lt;TS &amp; .NET&gt;.</p>"),
+            "{html}"
+        );
+        assert!(
+            html.contains(">Mit freundlichen Grüßen<br>Anna Müller</p>"),
+            "{html}"
+        );
     }
 
     fn view_of(host: &str) -> account::AccountView {
-        let server = account::Server { host: host.into(), port: 993, security: account::Security::Tls };
+        let server = account::Server {
+            host: host.into(),
+            port: 993,
+            security: account::Security::Tls,
+        };
         account::AccountView {
             address: "a.b@gmail.com".into(),
             imap: server.clone(),
@@ -1205,7 +1271,9 @@ mod tests {
     fn gmail_links_find_the_message() {
         assert_eq!(
             gmail_url(&view_of("imap.gmail.com"), "x+1@mail.acme.com").as_deref(),
-            Some("https://mail.google.com/mail/u/?authuser=a.b%40gmail.com#search/rfc822msgid%3Ax%252B1%2540mail.acme.com")
+            Some(
+                "https://mail.google.com/mail/u/?authuser=a.b%40gmail.com#search/rfc822msgid%3Ax%252B1%2540mail.acme.com"
+            )
         );
         assert_eq!(gmail_url(&view_of("imap.example.org"), "x@y"), None);
     }
@@ -1219,7 +1287,11 @@ mod tests {
         let s = Sender::new("job@cruve.dev".into(), None, &[]);
         assert!(!s.mismatch());
         // job@cruve.dev is forwarded to the Gmail mailbox: nothing is missed.
-        let s = Sender::new("job@cruve.dev".into(), Some("me@gmail.com".into()), &["job@cruve.dev".into()]);
+        let s = Sender::new(
+            "job@cruve.dev".into(),
+            Some("me@gmail.com".into()),
+            &["job@cruve.dev".into()],
+        );
         assert!(!s.mismatch() && s.profile_email_arrives);
         assert!(s.advice().contains("keep job@cruve.dev"), "{}", s.advice());
     }

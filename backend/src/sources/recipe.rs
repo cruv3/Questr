@@ -553,7 +553,8 @@ pub fn html_text(html: &str) -> String {
         .into_owned()
 }
 
-static NUMERIC_ENTITY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"&#(x[0-9a-fA-F]{1,6}|[0-9]{1,7});").unwrap());
+static NUMERIC_ENTITY: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"&#(x[0-9a-fA-F]{1,6}|[0-9]{1,7});").unwrap());
 
 fn decode_entities(text: &str) -> String {
     // "&#8217;" and "&#x2019;" first; "&amp;" stays last below.
@@ -563,7 +564,8 @@ fn decode_entities(text: &str) -> String {
             Some(hex) => u32::from_str_radix(hex, 16).ok(),
             None => n.parse().ok(),
         };
-        code.and_then(char::from_u32).map_or_else(|| c[0].to_string(), |ch| ch.to_string())
+        code.and_then(char::from_u32)
+            .map_or_else(|| c[0].to_string(), |ch| ch.to_string())
     });
     text.replace("&nbsp;", " ")
         .replace("&lt;", "<")
@@ -707,7 +709,13 @@ mod live {
     async fn first_page(recipe: &Recipe, search: Search) -> Vec<Listing> {
         let mut listings = Vec::new();
         for query in [search.query.as_str(), "Software Engineer"] {
-            let address = recipe.address(&Search { query: query.into(), ..search.clone() }, 0);
+            let address = recipe.address(
+                &Search {
+                    query: query.into(),
+                    ..search.clone()
+                },
+                0,
+            );
             listings = fetch_page(&client(), recipe, &address).await.unwrap();
             println!("{address}: {} listings", listings.len());
             for l in listings.iter().take(3) {

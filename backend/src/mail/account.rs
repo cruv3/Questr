@@ -83,7 +83,9 @@ fn decode_key(hex: &str) -> anyhow::Result<[u8; 32]> {
 }
 
 fn cipher() -> anyhow::Result<LessSafeKey> {
-    let key = SECRET.get().ok_or_else(|| anyhow!("the secret key is not loaded"))?;
+    let key = SECRET
+        .get()
+        .ok_or_else(|| anyhow!("the secret key is not loaded"))?;
     Ok(LessSafeKey::new(
         UnboundKey::new(&CHACHA20_POLY1305, key).map_err(|_| anyhow!("bad key"))?,
     ))
@@ -269,7 +271,11 @@ pub async fn store(db: &SqlitePool, a: &Account) -> anyhow::Result<()> {
         username: a.username.clone(),
         password: encrypt(&a.password)?,
         smtp_username: separate_smtp.then(|| a.smtp_username.clone()),
-        smtp_password: if separate_smtp { Some(encrypt(&a.smtp_password)?) } else { None },
+        smtp_password: if separate_smtp {
+            Some(encrypt(&a.smtp_password)?)
+        } else {
+            None
+        },
         sent_folder: a.sent_folder.clone(),
         drafts_folder: a.drafts_folder.clone(),
         provider: a.provider.clone(),

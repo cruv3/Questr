@@ -80,7 +80,13 @@ impl AppState {
             requests.clone(),
         );
         let assistant = Assistant::new(db.clone(), config.clone(), events.clone(), codex.clone());
-        let scanner = Scanner::new(db.clone(), config.clone(), events.clone(), codex.clone(), browser.clone());
+        let scanner = Scanner::new(
+            db.clone(),
+            config.clone(),
+            events.clone(),
+            codex.clone(),
+            browser.clone(),
+        );
         let codex_login = codex_login::CodexLogin::new(codex, config.clone());
         Ok(Self {
             db,
@@ -114,7 +120,9 @@ pub fn router(state: AppState) -> Router {
         .route("/logs/client", post(logs::report))
         .route(
             "/codex/login",
-            get(codex_login::get).post(codex_login::start).delete(codex_login::cancel),
+            get(codex_login::get)
+                .post(codex_login::start)
+                .delete(codex_login::cancel),
         )
         .route("/codex/api-key", post(codex_login::api_key))
         .route("/settings", get(settings::get).put(settings::put))
@@ -160,12 +168,18 @@ pub fn router(state: AppState) -> Router {
         .route("/sources/{id}/learn", post(sources::learn))
         .route("/sources/discover", post(sources::discover::start))
         .route("/sources/suggestions/{id}/add", post(sources::discover::add))
-        .route("/sources/suggestions/{id}/dismiss", post(sources::discover::dismiss))
+        .route(
+            "/sources/suggestions/{id}/dismiss",
+            post(sources::discover::dismiss),
+        )
         .route("/tasks/{id}/log", get(sources::task_log))
         .route("/tasks/{id}/stop", post(sources::stop_task))
         .route("/tasks/{id}/steer", post(sources::steer_task))
         .route("/assistant", get(assistant::get))
-        .route("/assistant/chats", get(assistant::list_chats).post(assistant::new_chat))
+        .route(
+            "/assistant/chats",
+            get(assistant::list_chats).post(assistant::new_chat),
+        )
         .route(
             "/assistant/chats/{id}",
             get(assistant::get_chat).delete(assistant::delete_chat),
@@ -179,7 +193,10 @@ pub fn router(state: AppState) -> Router {
         .route("/mail", get(mail::get).patch(mail::patch))
         .route("/mail/check", post(mail::check))
         .route("/mail/discover", post(mail::discover))
-        .route("/mail/account", axum::routing::put(mail::connect).delete(mail::disconnect))
+        .route(
+            "/mail/account",
+            axum::routing::put(mail::connect).delete(mail::disconnect),
+        )
         .route("/mail/{id}/message", get(mail::message))
         .route("/mail/open", get(mail::list_open))
         .route("/mail/{id}/done", post(mail::done))

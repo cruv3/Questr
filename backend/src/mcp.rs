@@ -133,7 +133,11 @@ pub async fn post(
             Ok(json!({ "tools": tools }))
         }
         "tools/call" => Ok(match &caller {
-            _ if params.get("name").and_then(Value::as_str).is_some_and(|n| n.starts_with("mail_")) => {
+            _ if params
+                .get("name")
+                .and_then(Value::as_str)
+                .is_some_and(|n| n.starts_with("mail_")) =>
+            {
                 call_mail_tool(&app, mail, &params).await
             }
             Caller::Step(ctx) => call_tool(&app, ctx, &params).await,
@@ -308,7 +312,10 @@ async fn call_mail_tool(app: &AppState, (access, scope): (MailAccess, MailScope)
         .await
         .unwrap_or_else(|err| {
             tracing::error!(tool = name, "mcp tool failed: {err:#}");
-            tool_text("Internal error in Questr. Try again once; if it fails again, stop.", true)
+            tool_text(
+                "Internal error in Questr. Try again once; if it fails again, stop.",
+                true,
+            )
         })
 }
 
@@ -476,7 +483,9 @@ async fn save_document(
     let pages = rendered.pages;
     let text = match documents::length_advice(kind, &rendered) {
         Some(advice) => format!("Saved as version {version}, but: {advice}"),
-        None => format!("Saved as version {version}. The PDF has {pages} page(s). You are done with this step."),
+        None => {
+            format!("Saved as version {version}. The PDF has {pages} page(s). You are done with this step.")
+        }
     };
     Ok(tool_text(text, false))
 }

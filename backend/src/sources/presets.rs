@@ -210,7 +210,14 @@ pub fn email_alerts() -> Preset {
 }
 
 /// A JSON recipe with the usual defaults.
-fn json_recipe(url: &str, remote_url: Option<&str>, items: &str, fields: Fields, max_pages: u32, notes: &str) -> Recipe {
+fn json_recipe(
+    url: &str,
+    remote_url: Option<&str>,
+    items: &str,
+    fields: Fields,
+    max_pages: u32,
+    notes: &str,
+) -> Recipe {
     Recipe {
         url: url.into(),
         remote_url: remote_url.map(Into::into),
@@ -306,7 +313,9 @@ pub fn freehire() -> Preset {
         browser: false,
         recipe: Some(json_recipe(
             "https://freehire.me/api/v1/agent/jobs/search?q=%22{query}%22&q_fields=title&countries=DE&sort=created_at",
-            Some("https://freehire.me/api/v1/agent/jobs/search?q=%22{query}%22&q_fields=title&countries=DE&work_mode=remote&sort=created_at"),
+            Some(
+                "https://freehire.me/api/v1/agent/jobs/search?q=%22{query}%22&q_fields=title&countries=DE&work_mode=remote&sort=created_at",
+            ),
             "data",
             Fields {
                 url: "https://freehire.me/jobs/{public_slug}".into(),

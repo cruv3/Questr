@@ -820,7 +820,13 @@ async fn mail_needs_a_mailbox() {
     let (status, _) = call(&app, "POST", "/api/mail/check", None).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
-    let (status, _) = call(&app, "POST", "/api/mail/discover", Some(json!({ "address": "no address" }))).await;
+    let (status, _) = call(
+        &app,
+        "POST",
+        "/api/mail/discover",
+        Some(json!({ "address": "no address" })),
+    )
+    .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
     let server = json!({ "host": "mail.example.org", "port": 993, "security": "tls" });
@@ -852,7 +858,13 @@ async fn job_alerts_by_email() {
     let db = &state.db;
     let plan = json!({ "terms": ["Rust Entwickler"], "places": [], "exclude": [] });
     call(&app, "PUT", "/api/sources/plan", Some(plan)).await;
-    let (status, added) = call(&app, "POST", "/api/sources", Some(json!({ "preset": "email_alerts" }))).await;
+    let (status, added) = call(
+        &app,
+        "POST",
+        "/api/sources",
+        Some(json!({ "preset": "email_alerts" })),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{added}");
     let source_id = added["id"].as_i64().unwrap();
 
@@ -861,9 +873,18 @@ async fn job_alerts_by_email() {
     let source = &view["sources"][0];
     assert_eq!(source["kind"], "email");
     assert_eq!(source["status"], "active");
-    assert!(source["statusDetail"].as_str().unwrap().contains("mailbox"), "{source}");
+    assert!(
+        source["statusDetail"].as_str().unwrap().contains("mailbox"),
+        "{source}"
+    );
     assert_eq!(source["nextScanAt"], Value::Null);
-    let (status, _) = call(&app, "POST", "/api/sources/scan", Some(json!({ "sourceId": source_id }))).await;
+    let (status, _) = call(
+        &app,
+        "POST",
+        "/api/sources/scan",
+        Some(json!({ "sourceId": source_id })),
+    )
+    .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     let (status, _) = call(&app, "POST", "/api/sources/scan", Some(json!({}))).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -871,9 +892,14 @@ async fn job_alerts_by_email() {
     // An inbox check with the source on reports the jobs of alert mails.
     let alerts = questr::sources::alerts::start_scan(db).await.unwrap().unwrap();
     let input = json!({ "since": 0, "until": 1, "first": false, "alerts": alerts });
-    let task_id = questr::sources::tasks::create(db, questr::sources::tasks::TaskKind::Mail, None, Some(input.clone()))
-        .await
-        .unwrap();
+    let task_id = questr::sources::tasks::create(
+        db,
+        questr::sources::tasks::TaskKind::Mail,
+        None,
+        Some(input.clone()),
+    )
+    .await
+    .unwrap();
     sqlx::query("UPDATE tasks SET status = 'running', token = 'mail' WHERE id = ?")
         .bind(task_id)
         .execute(db)
@@ -885,8 +911,11 @@ async fn job_alerts_by_email() {
         company: Some("Acme".into()),
         ..Default::default()
     };
-    let plan: questr::sources::SearchPlan = serde_json::from_value(json!({ "terms": ["Rust Entwickler"] })).unwrap();
-    questr::sources::record_listing(db, source_id, &known, &plan).await.unwrap();
+    let plan: questr::sources::SearchPlan =
+        serde_json::from_value(json!({ "terms": ["Rust Entwickler"] })).unwrap();
+    questr::sources::record_listing(db, source_id, &known, &plan)
+        .await
+        .unwrap();
 
     let (err, text) = tool(
         &app,
@@ -899,18 +928,30 @@ async fn job_alerts_by_email() {
         ] }] }),
     )
     .await;
-    assert!(!err && text.contains("1 new, 1 known") && text.contains("1 had no title"), "{text}");
+    assert!(
+        !err && text.contains("1 new, 1 known") && text.contains("1 had no title"),
+        "{text}"
+    );
     let url: String = sqlx::query_scalar("SELECT url FROM jobs WHERE company = 'Beta'")
         .fetch_one(db)
         .await
         .unwrap();
     assert_eq!(url, "https://www.linkedin.com/jobs/view/222/");
 
-    let line = questr::sources::alerts::finish_scan(db, &input, "done", None).await.unwrap();
+    let line = questr::sources::alerts::finish_scan(db, &input, "done", None)
+        .await
+        .unwrap();
     assert_eq!(line.as_deref(), Some("2 jobs from 1 job alert (1 new)"));
     let (_, view) = call(&app, "GET", "/api/sources", None).await;
     let scan = &view["sources"][0]["lastScan"];
-    assert_eq!((scan["searches"].as_i64(), scan["found"].as_i64(), scan["new"].as_i64()), (Some(1), Some(2), Some(1)));
+    assert_eq!(
+        (
+            scan["searches"].as_i64(),
+            scan["found"].as_i64(),
+            scan["new"].as_i64()
+        ),
+        (Some(1), Some(2), Some(1))
+    );
     // The new job still waits for triage, so nothing is kept yet.
     assert_eq!(scan["kept"], Value::Null);
 }
@@ -921,7 +962,13 @@ async fn new_job_sites_are_suggested_once() {
     let db = &state.db;
     let (status, _) = call(&app, "POST", "/api/sources/discover", None).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "needs search terms");
-    call(&app, "PUT", "/api/sources/plan", Some(json!({ "terms": ["Rust Entwickler"] }))).await;
+    call(
+        &app,
+        "PUT",
+        "/api/sources/plan",
+        Some(json!({ "terms": ["Rust Entwickler"] })),
+    )
+    .await;
     let (status, _) = call(&app, "POST", "/api/sources/discover", None).await;
     assert_eq!(status, StatusCode::OK);
     let (status, _) = call(&app, "POST", "/api/sources/discover", None).await;
@@ -945,7 +992,10 @@ async fn new_job_sites_are_suggested_once() {
         ] }),
     )
     .await;
-    assert!(!err && text.contains("Saved 1") && text.contains("stepstone.de/jobs"), "{text}");
+    assert!(
+        !err && text.contains("Saved 1") && text.contains("stepstone.de/jobs"),
+        "{text}"
+    );
 
     let (_, view) = call(&app, "GET", "/api/sources", None).await;
     let suggestions = view["suggestions"].as_array().unwrap();

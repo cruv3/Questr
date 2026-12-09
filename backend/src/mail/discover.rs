@@ -158,7 +158,8 @@ async fn mx_hosts(domain: &str) -> Vec<String> {
     let Ok(resolver) = builder.build() else {
         return Vec::new();
     };
-    let Ok(Ok(lookup)) = tokio::time::timeout(Duration::from_secs(5), resolver.mx_lookup(domain)).await else {
+    let Ok(Ok(lookup)) = tokio::time::timeout(Duration::from_secs(5), resolver.mx_lookup(domain)).await
+    else {
         return Vec::new();
     };
     let mut hosts: Vec<(u16, String)> = lookup
@@ -327,26 +328,45 @@ mod tests {
         assert_eq!(d.username, "%EMAILADDRESS%");
         assert_eq!(
             d.imap.unwrap(),
-            Server { host: "imap.gmail.com".into(), port: 993, security: Security::Tls }
+            Server {
+                host: "imap.gmail.com".into(),
+                port: 993,
+                security: Security::Tls
+            }
         );
         assert_eq!(
             d.smtp.unwrap(),
-            Server { host: "smtp.gmail.com".into(), port: 465, security: Security::Tls }
+            Server {
+                host: "smtp.gmail.com".into(),
+                port: 465,
+                security: Security::Tls
+            }
         );
         assert!(parse_config("<html>not found</html>").is_none());
     }
 
     #[test]
     fn base_domains_of_mx_hosts() {
-        assert_eq!(base_domains("www763.your-server.de"), vec!["your-server.de", "www763.your-server.de"]);
+        assert_eq!(
+            base_domains("www763.your-server.de"),
+            vec!["your-server.de", "www763.your-server.de"]
+        );
         assert_eq!(base_domains("mx.example"), vec!["mx.example"]);
     }
 
     #[test]
     fn knows_the_hard_cases() {
         assert!(known("outlook.com", &[]).unwrap().unsupported);
-        assert!(known("firma.de", &["firma-de.mail.protection.outlook.com".into()]).unwrap().unsupported);
-        assert!(known("cruve.dev", &["route1.mx.cloudflare.net".into()]).unwrap().unsupported);
+        assert!(
+            known("firma.de", &["firma-de.mail.protection.outlook.com".into()])
+                .unwrap()
+                .unsupported
+        );
+        assert!(
+            known("cruve.dev", &["route1.mx.cloudflare.net".into()])
+                .unwrap()
+                .unsupported
+        );
         let g = known("gmail.com", &[]).unwrap();
         assert!(!g.unsupported && g.url.is_some());
         assert!(known("example.org", &["mx.example.org".into()]).is_none());
@@ -359,7 +379,14 @@ mod live {
     #[tokio::test]
     #[ignore = "needs the network"]
     async fn discover_live() {
-        for a in ["someone@gmail.com", "someone@web.de", "someone@posteo.de", "someone@cruve.io", "job@cruve.dev", "x@outlook.com"] {
+        for a in [
+            "someone@gmail.com",
+            "someone@web.de",
+            "someone@posteo.de",
+            "someone@cruve.io",
+            "job@cruve.dev",
+            "x@outlook.com",
+        ] {
             println!("{a}: {:?}", super::discover(a).await);
         }
     }

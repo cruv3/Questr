@@ -15,9 +15,14 @@ fn main() {
     };
     let kind = DocumentKind::parse(kind).expect("the kind is cover_letter or cv");
     let data: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(input).expect("cannot read the data")).expect("the data is not JSON");
+        serde_json::from_slice(&std::fs::read(input).expect("cannot read the data"))
+            .expect("the data is not JSON");
     let data = documents::parse(kind, &data).unwrap_or_else(|e| panic!("{e}"));
     let rendered = documents::render(kind, &data).unwrap_or_else(|e| panic!("{e}"));
     std::fs::write(output, rendered.pdf).expect("cannot write the PDF");
-    println!("{} page(s), the last {:.0}% full", rendered.pages, rendered.last_page_fill * 100.0);
+    println!(
+        "{} page(s), the last {:.0}% full",
+        rendered.pages,
+        rendered.last_page_fill * 100.0
+    );
 }

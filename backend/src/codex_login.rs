@@ -43,7 +43,9 @@ pub enum CodexLoginView {
         expires_at: i64,
     },
     Done,
-    Failed { error: String },
+    Failed {
+        error: String,
+    },
 }
 
 pub struct CodexLogin {
@@ -186,7 +188,11 @@ impl CodexLogin {
                 String::from_utf8_lossy(&out.stdout),
                 String::from_utf8_lossy(&out.stderr)
             ));
-            let lines: Vec<String> = text.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
+            let lines: Vec<String> = text
+                .lines()
+                .map(|l| l.trim().to_string())
+                .filter(|l| !l.is_empty())
+                .collect();
             anyhow::bail!(last_error(&lines).unwrap_or_else(|| "Codex did not accept the key.".to_string()));
         }
         self.codex.restart().await;
@@ -212,7 +218,10 @@ async fn check_api_key(key: &str) -> anyhow::Result<()> {
     }
 }
 
-fn forward_lines<R: AsyncRead + Unpin + Send + 'static>(reader: Option<R>, tx: mpsc::UnboundedSender<String>) {
+fn forward_lines<R: AsyncRead + Unpin + Send + 'static>(
+    reader: Option<R>,
+    tx: mpsc::UnboundedSender<String>,
+) {
     let Some(reader) = reader else { return };
     tokio::spawn(async move {
         let mut lines = BufReader::new(reader).lines();
@@ -293,7 +302,10 @@ pub struct ApiKeyInput {
     pub key: String,
 }
 
-pub async fn api_key(State(app): State<AppState>, Json(input): Json<ApiKeyInput>) -> ApiResult<Json<CodexLoginView>> {
+pub async fn api_key(
+    State(app): State<AppState>,
+    Json(input): Json<ApiKeyInput>,
+) -> ApiResult<Json<CodexLoginView>> {
     let key = input.key.trim();
     if key.is_empty() {
         return Err(ApiError::bad_request("Enter an API key."));
@@ -321,7 +333,10 @@ mod tests {
         for line in output.lines() {
             prompt.read(&strip_ansi(line));
         }
-        assert_eq!(prompt.url.as_deref(), Some("https://auth.openai.com/codex/device"));
+        assert_eq!(
+            prompt.url.as_deref(),
+            Some("https://auth.openai.com/codex/device")
+        );
         assert_eq!(prompt.code.as_deref(), Some("SBHN-ECQJQ"));
     }
 }

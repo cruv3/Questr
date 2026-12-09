@@ -276,7 +276,12 @@ fn format_time(ms: i64) -> String {
     let secs = ms.div_euclid(1000);
     let (y, m, d) = civil_from_days(secs.div_euclid(86_400));
     let s = secs.rem_euclid(86_400);
-    format!("{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+    format!(
+        "{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02}",
+        s / 3600,
+        s / 60 % 60,
+        s % 60
+    )
 }
 
 /// One line as text, for the download and for "Copy".
@@ -286,7 +291,12 @@ fn format_line(line: &LogLine) -> String {
         LogLevel::Warn => "WARN ",
         LogLevel::Info => "INFO ",
     };
-    let mut text = format!("{} UTC {level} {}: {}", format_time(line.time), line.target, line.message);
+    let mut text = format!(
+        "{} UTC {level} {}: {}",
+        format_time(line.time),
+        line.target,
+        line.message
+    );
     if !line.fields.is_empty() {
         text.push_str("  ");
         text.push_str(&line.fields);
@@ -343,7 +353,9 @@ pub async fn list(Query(query): Query<LogsQuery>) -> Json<LogsView> {
 
 /// All log files as readable text, oldest line first.
 pub async fn download() -> ApiResult<impl IntoResponse> {
-    let store = STORE.get().ok_or_else(|| ApiError::not_found("The log is off."))?;
+    let store = STORE
+        .get()
+        .ok_or_else(|| ApiError::not_found("The log is off."))?;
     let files = store.files();
     let text = tokio::task::spawn_blocking(move || {
         let mut text = String::new();
@@ -405,7 +417,11 @@ pub async fn report(Json(report): Json<ClientReport>) -> Json<serde_json::Value>
         return Json(serde_json::json!({ "ok": false }));
     }
     let message = clip(&report.message, 1000);
-    let detail = report.detail.as_deref().map(|d| clip(d, 4000)).unwrap_or_default();
+    let detail = report
+        .detail
+        .as_deref()
+        .map(|d| clip(d, 4000))
+        .unwrap_or_default();
     let page = report.page.as_deref().map(|p| clip(p, 300)).unwrap_or_default();
     match report.level {
         LogLevel::Error => tracing::error!(target: WEB_TARGET, page, detail, "{message}"),

@@ -35,8 +35,11 @@ async fn viewer(mut socket: WebSocket, app: AppState) -> anyhow::Result<()> {
     let cdp = match app.browser.ensure().await {
         Ok(cdp) => cdp,
         Err(err) => {
-            send(&mut socket, json!({ "type": "error", "message": format!("Chrome did not start: {err:#}") }))
-                .await?;
+            send(
+                &mut socket,
+                json!({ "type": "error", "message": format!("Chrome did not start: {err:#}") }),
+            )
+            .await?;
             return Err(err);
         }
     };
@@ -127,8 +130,12 @@ async fn command(cdp: &Arc<Cdp>, attached: &mut Option<Attached>, cmd: &Value) -
             cdp.call("Page.enable", json!({}), s).await?;
             // Headless tabs never get real focus; without this, carets and
             // focus events do not work.
-            cdp.call("Emulation.setFocusEmulationEnabled", json!({ "enabled": true }), s)
-                .await?;
+            cdp.call(
+                "Emulation.setFocusEmulationEnabled",
+                json!({ "enabled": true }),
+                s,
+            )
+            .await?;
             cdp.call(
                 "Page.startScreencast",
                 json!({ "format": "jpeg", "quality": 60, "maxWidth": 1280, "maxHeight": 900 }),
@@ -142,7 +149,8 @@ async fn command(cdp: &Arc<Cdp>, attached: &mut Option<Attached>, cmd: &Value) -
         }
         "newTab" => {
             let url = cmd["url"].as_str().unwrap_or("about:blank");
-            cdp.call("Target.createTarget", json!({ "url": url }), None).await?;
+            cdp.call("Target.createTarget", json!({ "url": url }), None)
+                .await?;
         }
         "closeTab" => {
             cdp.call("Target.closeTarget", json!({ "targetId": cmd["targetId"] }), None)
@@ -188,7 +196,11 @@ async fn detach(cdp: &Arc<Cdp>, attached: Option<Attached>) {
         .call("Page.stopScreencast", json!({}), Some(&a.session_id))
         .await;
     let _ = cdp
-        .call("Target.detachFromTarget", json!({ "sessionId": a.session_id }), None)
+        .call(
+            "Target.detachFromTarget",
+            json!({ "sessionId": a.session_id }),
+            None,
+        )
         .await;
 }
 

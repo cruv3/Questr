@@ -135,8 +135,14 @@ pub enum IdeaAction {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(tag = "type", rename_all = "camelCase")]
 enum Undo {
-    Edit { field: ProfileField, before: String, after: String },
-    AddSearchTerms { terms: Vec<String> },
+    Edit {
+        field: ProfileField,
+        before: String,
+        after: String,
+    },
+    AddSearchTerms {
+        terms: Vec<String>,
+    },
 }
 
 #[derive(Serialize, TS, Clone, Debug)]
@@ -423,7 +429,10 @@ pub async fn call(app: &AppState, task_id: i64, name: &str, args: Value) -> anyh
             serde_json::to_string_pretty(&load_plan(db).await?)?,
             false,
         )),
-        "get_signals" => Ok(tool_text(serde_json::to_string_pretty(&signals(db).await?)?, false)),
+        "get_signals" => Ok(tool_text(
+            serde_json::to_string_pretty(&signals(db).await?)?,
+            false,
+        )),
         "get_ideas" => {
             let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
                 "{SELECT} WHERE status = 'open' OR resolved_at > ? ORDER BY id DESC LIMIT 60"
@@ -452,6 +461,9 @@ pub async fn call(app: &AppState, task_id: i64, name: &str, args: Value) -> anyh
     }
 }
 
+/// A job the user marked: title, company, status, score.
+type MarkedJob = (Option<String>, Option<String>, String, Option<i64>);
+
 async fn signals(db: &SqlitePool) -> anyhow::Result<Value> {
     let ratings: Vec<(Option<String>, Option<String>, String, String)> = sqlx::query_as(
         "SELECT j.title, j.company, r.rating, r.reasons FROM job_ratings r JOIN jobs j ON j.id = r.job_id
@@ -459,19 +471,19 @@ async fn signals(db: &SqlitePool) -> anyhow::Result<Value> {
     )
     .fetch_all(db)
     .await?;
-    let marked: Vec<(Option<String>, Option<String>, String, Option<i64>)> = sqlx::query_as(
+    let marked: Vec<MarkedJob> = sqlx::query_as(
         "SELECT title, company, status, score FROM jobs WHERE status IN ('applied', 'dismissed')
          ORDER BY updated_at DESC LIMIT 40",
     )
     .fetch_all(db)
     .await?;
     let scored = |order: &'static str| {
-        sqlx::query_as::<_, (Option<String>, Option<String>, Option<i64>, Option<String>)>(sqlx::AssertSqlSafe(
-            format!(
+        sqlx::query_as::<_, (Option<String>, Option<String>, Option<i64>, Option<String>)>(
+            sqlx::AssertSqlSafe(format!(
                 "SELECT title, company, score, score_summary FROM jobs WHERE score IS NOT NULL
                  ORDER BY score {order}, id DESC LIMIT 12"
-            ),
-        ))
+            )),
+        )
         .fetch_all(db)
     };
     let best = scored("DESC").await?;
@@ -513,7 +525,9 @@ fn check_action(action: &IdeaAction, p: &Profile, terms: &[String]) -> Option<St
     match action {
         IdeaAction::Edit { field, find, replace } => {
             if replace.trim().is_empty() {
-                return Some("replace is empty; an idea that removes text needs the user, so ask instead.".into());
+                return Some(
+                    "replace is empty; an idea that removes text needs the user, so ask instead.".into(),
+                );
             }
             if find.is_empty() {
                 return None;
@@ -562,9 +576,17 @@ async fn save_review(app: &AppState, task_id: i64, args: Value) -> anyhow::Resul
     let mut problems = Vec::new();
     for (i, idea) in a.ideas.iter().enumerate() {
         if !(1..=3).contains(&idea.priority) {
-            problems.push(format!("idea {} (\"{}\"): priority is 1, 2 or 3.", i + 1, idea.title));
+            problems.push(format!(
+                "idea {} (\"{}\"): priority is 1, 2 or 3.",
+                i + 1,
+                idea.title
+            ));
         }
-        if let Some(why) = idea.action.as_ref().and_then(|x| check_action(x, &p, &plan.terms)) {
+        if let Some(why) = idea
+            .action
+            .as_ref()
+            .and_then(|x| check_action(x, &p, &plan.terms))
+        {
             problems.push(format!("idea {} (\"{}\"): {why}", i + 1, idea.title));
         }
     }
@@ -722,7 +744,11 @@ pub async fn apply(State(app): State<AppState>, Path(id): Path<i64>) -> ApiResul
             field.set(&mut p, after.clone());
             profile::save(db, &p).await?;
             app.events.send(Event::ProfileChanged);
-            Undo::Edit { field: *field, before, after }
+            Undo::Edit {
+                field: *field,
+                before,
+                after,
+            }
         }
         IdeaAction::AddSearchTerms { terms } => {
             let mut added = Vec::new();
@@ -831,7 +857,10 @@ pub async fn discuss(
             field.label()
         ),
         Some(IdeaAction::AddSearchTerms { terms }) => {
-            format!("\nThe change Questr proposed: add the search terms {}.", terms.join(", "))
+            format!(
+                "\nThe change Questr proposed: add the search terms {}.",
+                terms.join(", ")
+            )
         }
         None => String::new(),
     };
@@ -844,9 +873,16 @@ pub async fn discuss(
         "[Questr: {source}.\nIdea: {}\nWhy: {}{}{}\n{} Help them with it: use what they tell you, change the profile or the search the usual way (each change can be undone), and {}. Keep it short.]",
         idea.title,
         idea.reason,
-        idea.question.as_deref().map(|q| format!("\nQuestion to the user: {q}")).unwrap_or_default(),
+        idea.question
+            .as_deref()
+            .map(|q| format!("\nQuestion to the user: {q}"))
+            .unwrap_or_default(),
         change,
-        if answer.is_some() { "The message below is their answer." } else { "They want to talk about it." },
+        if answer.is_some() {
+            "The message below is their answer."
+        } else {
+            "They want to talk about it."
+        },
         if wizard {
             "use what is there without asking back; reply in one sentence. More answers may follow in this chat"
         } else {
@@ -893,8 +929,16 @@ mod tests {
     fn edits_must_match_once() {
         let p = profile("Siemens: built a tool. Cruve: built a tool.");
         assert!(check_action(&edit("Siemens: built a tool.", "x"), &p, &[]).is_none());
-        assert!(check_action(&edit("built a tool.", "x"), &p, &[]).unwrap().contains("2 times"));
-        assert!(check_action(&edit("Bosch", "x"), &p, &[]).unwrap().contains("does not occur"));
+        assert!(
+            check_action(&edit("built a tool.", "x"), &p, &[])
+                .unwrap()
+                .contains("2 times")
+        );
+        assert!(
+            check_action(&edit("Bosch", "x"), &p, &[])
+                .unwrap()
+                .contains("does not occur")
+        );
         assert!(check_action(&edit("", "appended"), &p, &[]).is_none());
         assert!(check_action(&edit("Siemens", " "), &p, &[]).is_some());
     }
@@ -907,7 +951,15 @@ mod tests {
             terms: t.iter().map(|s| s.to_string()).collect(),
         };
         assert!(check_action(&add(&["DevOps Engineer"]), &p, &five).is_none());
-        assert!(check_action(&add(&["A", "B"]), &p, &five).unwrap().contains("at most"));
-        assert!(check_action(&add(&["term 0"]), &p, &five).unwrap().contains("already"));
+        assert!(
+            check_action(&add(&["A", "B"]), &p, &five)
+                .unwrap()
+                .contains("at most")
+        );
+        assert!(
+            check_action(&add(&["term 0"]), &p, &five)
+                .unwrap()
+                .contains("already")
+        );
     }
 }

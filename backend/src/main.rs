@@ -1,6 +1,6 @@
 use questr::config::Config;
-use questr::{AppState, db, router};
 use questr::logs;
+use questr::{AppState, db, router};
 use tracing_subscriber::filter::filter_fn;
 use tracing_subscriber::prelude::*;
 use tracing_subscriber::{EnvFilter, fmt};
@@ -11,7 +11,8 @@ async fn main() -> anyhow::Result<()> {
 
     // The console as before, plus Questr's own log file for the Logs page.
     logs::init(&config.data_dir);
-    let console = EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,sqlx=warn,tower_http=warn".into());
+    let console =
+        EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,sqlx=warn,tower_http=warn".into());
     tracing_subscriber::registry()
         .with(fmt::layer().with_filter(console))
         .with(logs::LogLayer.with_filter(filter_fn(logs::wanted)))
