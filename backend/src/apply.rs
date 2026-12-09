@@ -175,30 +175,9 @@ pub async fn start(
     if active {
         return Err(ApiError::bad_request("This job already has a pipeline running."));
     }
-    let approvals = settings::load(&app.db).await?.approvals;
-    let mode = if approvals.submit_applications == ApprovalMode::Never {
-        ApplyMode::FillOnly
-    } else {
-        req.mode
-    };
-    let (letters, cvs): (i64, i64) = sqlx::query_as(
-        "SELECT COUNT(*) FILTER (WHERE kind = 'cover_letter'), COUNT(*) FILTER (WHERE kind = 'cv')
-         FROM documents WHERE job_id = ?",
-    )
-    .bind(job_id)
-    .fetch_one(&app.db)
-    .await?;
-    let mut kinds = vec![StepKind::Apply];
-    if letters == 0 {
-        kinds.push(StepKind::CoverLetter);
-    }
-    if cvs == 0 {
-        kinds.push(StepKind::Cv);
-    }
-    let run_id = jobs::create_run_with(&app.db, job_id, &kinds, None).await?;
-    sqlx::query("UPDATE runs SET apply_mode = ? WHERE id = ?")
-        .bind(mode.as_str())
-        .bind(run_id)
+    let run_id = queue(&app.db, job_id, req.mode, false).await?;
+    sqlx::query("UPDATE jobs SET approval = 'approved' WHERE id = ? AND approval = 'waiting'")
+        .bind(job_id)
         .execute(&app.db)
         .await?;
     app.events.job_changed(job_id);
@@ -207,6 +186,47 @@ pub async fn start(
         .await?
         .map(Json)
         .ok_or_else(|| ApiError::not_found("No such run."))
+}
+
+/// Queues an application, with cover letter and CV first if the job has
+/// none yet. `auto`: Questr started it by itself (counts for the daily
+/// limit).
+pub async fn queue(db: &SqlitePool, job_id: i64, mode: ApplyMode, auto: bool) -> anyhow::Result<i64> {
+    let approvals = settings::load(db).await?.approvals;
+    let mode = if approvals.submit_applications == ApprovalMode::Never {
+        ApplyMode::FillOnly
+    } else {
+        mode
+    };
+    let mut kinds = vec![StepKind::Apply];
+    kinds.extend(missing_documents(db, job_id).await?);
+    let run_id = jobs::create_run_with(db, job_id, &kinds, None).await?;
+    sqlx::query("UPDATE runs SET apply_mode = ?, auto = ? WHERE id = ?")
+        .bind(mode.as_str())
+        .bind(auto)
+        .bind(run_id)
+        .execute(db)
+        .await?;
+    Ok(run_id)
+}
+
+/// The document steps a job still needs: cover letter and CV.
+pub async fn missing_documents(db: &SqlitePool, job_id: i64) -> anyhow::Result<Vec<StepKind>> {
+    let (letters, cvs): (i64, i64) = sqlx::query_as(
+        "SELECT COUNT(*) FILTER (WHERE kind = 'cover_letter'), COUNT(*) FILTER (WHERE kind = 'cv')
+         FROM documents WHERE job_id = ?",
+    )
+    .bind(job_id)
+    .fetch_one(db)
+    .await?;
+    let mut kinds = Vec::new();
+    if letters == 0 {
+        kinds.push(StepKind::CoverLetter);
+    }
+    if cvs == 0 {
+        kinds.push(StepKind::Cv);
+    }
+    Ok(kinds)
 }
 
 pub async fn mode_of_step(db: &SqlitePool, step_id: i64) -> anyhow::Result<ApplyMode> {
@@ -848,7 +868,7 @@ fn cover_letter_text(data: &str) -> Option<String> {
 
 /// "Anna-Lena Müller" → "Anna-Lena_Mueller": safe in file names and
 /// readable for recruiters.
-fn file_name_part(name: &str) -> String {
+pub(crate) fn file_name_part(name: &str) -> String {
     let mut out = String::new();
     for c in name.trim().chars() {
         match c {

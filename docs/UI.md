@@ -108,16 +108,24 @@ agent needs and until when it waits:
   view, submits it there or not, and clicks **Done**.
 - Every request has **Cancel application**: nothing is submitted.
 
+Then **Ready to apply** (Settings → Automation → After approval, or
+Automatic above the daily limit): good matches with cover letter and CV
+written, each with its score and summary, **Apply**, **Fill in only**,
+**Check the documents** (opens the job) and **Not this one**.
+
 Then **Mail** from employers that waits for the user (interview
 invitations, questions, offers, anything that needs an answer): the kind,
 the job, the sender and subject, a short summary, whether a reply draft is
 waiting in the drafts folder, and **Read the mail** (its full text from
-the mailbox), **Open in Gmail** (Gmail mailboxes only), **Reply with the
-Assistant** (when there is no draft), **Open the job** and **Done**.
+the mailbox), **Let Questr reply** (an instruction such as "send my
+certificates again"; Questr writes and sends that one reply, then the mail
+is done, or the card says why it was not sent), **Open in Gmail** (Gmail
+mailboxes only), **Open the job**, **I'll do it myself** and **Already
+done**.
 
 Below them, **Failed:** the newest run of an open job that failed, with
 the step, its error, **Retry**, **Show the log**, **Open the job** and
-**Hide**. The sidebar badge counts requests, open mail and failed runs.
+**Hide**. The sidebar badge counts requests, jobs ready to apply, open mail and failed runs.
 
 ## Browser
 
@@ -192,7 +200,8 @@ What Questr searches for, and where.
   **Disconnect**, the last inbox check ("3 emails, 1 needs you") with its
   log, **Check now**, how often to check, and the latest mails with their
   job (each can be opened to read it). Mail that needs the user is on
-  Needs you (Read the mail, Reply with the Assistant, Done); a job shows
+  Needs you (Let Questr reply with an instruction, Read the mail, I'll do
+  it myself, Already done); a job shows
   its mail and the employer's answer (Rejected, Interview, Offer), also as
   a pill in the job list. When the mailbox is not the profile's email,
   the card says so and what to do; the Assistant mentions it once per
@@ -308,7 +317,9 @@ profile good.
 - **Profile:** CV, experience, skills, job preferences, rules, writing style,
   extra documents (references, certificates, transcripts as PDFs, added to
   every application that can take them), saved answers. "Improve with the Assistant" opens the improvement wizard.
-- **Settings:** a link to the setup, workers and browser slots (with the
+- **Settings:** Automation (Applying: Off, After approval or Automatic,
+  with an optional limit per day; replies to employers always wait for
+  the user), a link to the setup, workers and browser slots (with the
   recommended values), schedules and backups.
 
 ## Logs

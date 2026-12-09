@@ -18,6 +18,7 @@
 pub mod account;
 pub mod client;
 pub mod discover;
+pub mod reply;
 pub mod tools;
 
 use axum::Json;
@@ -70,6 +71,8 @@ pub async fn access_for_task(db: &SqlitePool, kind: TaskKind) -> anyhow::Result<
             ApprovalMode::Automatic => MailAccess::Drafts,
             _ => MailAccess::Read,
         },
+        // The user said what to answer: the task may send that one reply.
+        TaskKind::Reply if on => MailAccess::Send,
         _ => MailAccess::Off,
     })
 }
@@ -815,12 +818,17 @@ pub struct EmailView {
     /// The mail in the provider's web mail, when Questr knows how to link
     /// it (Gmail).
     pub web_url: Option<String>,
+    /// The reply the user asked Questr for: queued, running, done or
+    /// failed.
+    pub reply_status: Option<String>,
+    /// Why that reply was not sent.
+    pub reply_error: Option<String>,
 }
 
 const EMAIL_SELECT: &str =
     "SELECT e.id, e.job_id, j.title, j.company, e.sender, e.subject, e.received_at, e.kind,
-    e.summary, e.needs_reply, e.draft_id, e.status, e.message_id
-    FROM emails e LEFT JOIN jobs j ON j.id = e.job_id";
+    e.summary, e.needs_reply, e.draft_id, e.status, e.message_id, t.status, t.error
+    FROM emails e LEFT JOIN jobs j ON j.id = e.job_id LEFT JOIN tasks t ON t.id = e.reply_task_id";
 
 #[allow(clippy::type_complexity)]
 type EmailRow = (
@@ -837,6 +845,8 @@ type EmailRow = (
     Option<String>,
     String,
     String,
+    Option<String>,
+    Option<String>,
 );
 
 fn percent_encode(s: &str) -> String {
@@ -887,6 +897,8 @@ async fn emails_where(db: &SqlitePool, filter: &str, bind: Option<i64>) -> anyho
                 draft,
                 status,
                 message_id,
+                reply_status,
+                reply_error,
             )| {
                 EmailView {
                     id,
@@ -902,6 +914,8 @@ async fn emails_where(db: &SqlitePool, filter: &str, bind: Option<i64>) -> anyho
                     has_draft: draft.is_some(),
                     status,
                     web_url: account.as_ref().and_then(|a| gmail_url(a, &message_id)),
+                    reply_status,
+                    reply_error,
                 }
             },
         )

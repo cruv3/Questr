@@ -5,4 +5,14 @@ export type Approvals = { scoreJobs: ApprovalMode, writeDocuments: ApprovalMode,
 /**
  * Reply drafts and drafts of applications by email.
  */
-mailDrafts: ApprovalMode, submitApplications: ApprovalMode, };
+mailDrafts: ApprovalMode, submitApplications: ApprovalMode, 
+/**
+ * Applying to jobs that scored at least the minimum score: never
+ * (only when the user clicks Apply), after the user's approval, or
+ * automatically.
+ */
+applications: ApprovalMode, 
+/**
+ * Automatic applications in 24 hours, at most; 0 = no limit.
+ */
+applyPerDay: number, };

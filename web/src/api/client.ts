@@ -101,6 +101,8 @@ export const api = {
   rerunJob: (id: number) => request<RunView>('POST', `/jobs/${id}/runs`),
   prepareJob: (id: number) => request<RunView>('POST', `/jobs/${id}/prepare`),
   applyJob: (id: number, mode: ApplyMode) => request<RunView>('POST', `/jobs/${id}/apply`, { mode }),
+  approvals: () => request<JobSummary[]>('GET', '/approvals'),
+  declineJob: (id: number) => request<JobSummary[]>('POST', `/jobs/${id}/decline`),
   markJob: (id: number, mark: JobMark) => request<JobSummary>('POST', `/jobs/${id}/mark`, { mark }),
   stopAll: () => request<Ok>('POST', '/activity/stop'),
   resume: () => request<Ok>('POST', '/activity/resume'),
@@ -114,6 +116,8 @@ export const api = {
   emailMessage: (id: number) => request<EmailMessage>('GET', `/mail/${id}/message`),
   openEmails: () => request<EmailView[]>('GET', '/mail/open'),
   emailDone: (id: number) => request<EmailView[]>('POST', `/mail/${id}/done`),
+  replyEmail: (id: number, instruction: string) =>
+    request<EmailView[]>('POST', `/mail/${id}/reply`, { instruction }),
 
   run: (id: number) => request<RunCard>('GET', `/runs/${id}`),
   failedRuns: () => request<RunCard[]>('GET', '/runs/failed'),

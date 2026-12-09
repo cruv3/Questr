@@ -76,6 +76,8 @@ export function useLiveEvents() {
       if (all) queryClient.invalidateQueries({ queryKey: ['requests'] });
       // The inbox check is a task too.
       if (all || sources) queryClient.invalidateQueries({ queryKey: ['mail'] });
+      // Jobs that wait for approval change with their runs.
+      if (all || changedJobs.size > 0) queryClient.invalidateQueries({ queryKey: ['approvals'] });
       changedJobs.clear();
       all = false;
       sources = false;

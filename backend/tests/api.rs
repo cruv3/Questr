@@ -1066,3 +1066,105 @@ async fn new_job_sites_are_suggested_once() {
     .await;
     assert!(text.contains("Saved 0"), "{text}");
 }
+
+/// Adds a job whose score run ended with `score`; returns job and run id.
+async fn scored_job(app: &Router, state: &AppState, n: u32, score: i64) -> (i64, i64) {
+    let (_, body) = call(
+        app,
+        "POST",
+        "/api/jobs",
+        Some(json!({ "url": format!("https://example.com/jobs/auto-{n}") })),
+    )
+    .await;
+    let job_id = body["jobId"].as_i64().unwrap();
+    sqlx::query("UPDATE jobs SET score = ?, status = 'scored', description = 'x' WHERE id = ?")
+        .bind(score)
+        .bind(job_id)
+        .execute(&state.db)
+        .await
+        .unwrap();
+    let run_id: i64 = sqlx::query_scalar("UPDATE runs SET status = 'done' WHERE job_id = ? RETURNING id")
+        .bind(job_id)
+        .fetch_one(&state.db)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE steps SET status = 'done' WHERE run_id = ?")
+        .bind(run_id)
+        .execute(&state.db)
+        .await
+        .unwrap();
+    (job_id, run_id)
+}
+
+async fn queued_kinds(state: &AppState, job_id: i64) -> Vec<String> {
+    sqlx::query_scalar(
+        "SELECT s.kind FROM steps s JOIN runs r ON r.id = s.run_id
+         WHERE r.job_id = ? AND r.status = 'queued' ORDER BY s.kind",
+    )
+    .bind(job_id)
+    .fetch_all(&state.db)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn good_matches_wait_for_approval_or_are_applied_to() {
+    use questr::automation::after_run;
+    use questr::settings::{self, ApprovalMode};
+    let (app, state) = app().await;
+    let db = &state.db;
+
+    // Off (the default): nothing happens.
+    let (job, run) = scored_job(&app, &state, 1, 90).await;
+    assert!(!after_run(db, run, job).await.unwrap());
+
+    // After approval: documents are written, the job waits.
+    let mut s = settings::load(db).await.unwrap();
+    s.approvals.applications = ApprovalMode::Ask;
+    settings::save(db, &s).await.unwrap();
+    let (low, run) = scored_job(&app, &state, 2, 10).await;
+    assert!(!after_run(db, run, low).await.unwrap(), "below the minimum score");
+    let (job, run) = scored_job(&app, &state, 3, 90).await;
+    assert!(after_run(db, run, job).await.unwrap());
+    assert_eq!(queued_kinds(&state, job).await, ["cover_letter", "cv"]);
+    let approval: Option<String> = sqlx::query_scalar("SELECT approval FROM jobs WHERE id = ?")
+        .bind(job)
+        .fetch_one(db)
+        .await
+        .unwrap();
+    assert_eq!(approval.as_deref(), Some("waiting"));
+    let (status, _) = call(&app, "POST", &format!("/api/jobs/{job}/decline"), None).await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Automatic with a limit of one a day: the second waits for approval.
+    s.approvals.applications = ApprovalMode::Automatic;
+    s.approvals.apply_per_day = 1;
+    settings::save(db, &s).await.unwrap();
+    let (first, run) = scored_job(&app, &state, 4, 90).await;
+    assert!(after_run(db, run, first).await.unwrap());
+    assert_eq!(queued_kinds(&state, first).await, ["apply", "cover_letter", "cv"]);
+    let (second, run) = scored_job(&app, &state, 5, 90).await;
+    assert!(after_run(db, run, second).await.unwrap());
+    assert_eq!(queued_kinds(&state, second).await, ["cover_letter", "cv"]);
+}
+
+#[tokio::test]
+async fn replies_need_an_open_mail_and_a_mailbox() {
+    let (app, _) = app().await;
+    let (status, _) = call(
+        &app,
+        "POST",
+        "/api/mail/99/reply",
+        Some(json!({ "instruction": "Send it" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = call(
+        &app,
+        "POST",
+        "/api/mail/99/reply",
+        Some(json!({ "instruction": " " })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}

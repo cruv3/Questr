@@ -3,12 +3,27 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, Check, Palette, Sparkles } from 'lucide-react';
 import { Link } from 'react-router';
 import { api } from '../api/client';
+import type { ApprovalMode } from '../api/generated/ApprovalMode';
 import type { ResourceOverrides } from '../api/generated/ResourceOverrides';
 import type { Settings } from '../api/generated/Settings';
 import type { SettingsView } from '../api/generated/SettingsView';
 import { PageHeader } from '../components/Page';
 import { formatBytes } from '../lib/format';
 import { THEMES, setTheme, useTheme } from '../lib/theme';
+
+const APPLY_MODES: { mode: ApprovalMode; label: string; hint: string }[] = [
+  { mode: 'never', label: 'Off', hint: 'Questr applies only when you click Apply on a job.' },
+  {
+    mode: 'ask',
+    label: 'After approval',
+    hint: 'Questr writes cover letter and CV for good matches; you approve each application on Needs you.',
+  },
+  {
+    mode: 'automatic',
+    label: 'Automatic',
+    hint: 'Questr writes the documents and applies to good matches by itself.',
+  },
+];
 
 const RESOURCES: { key: keyof ResourceOverrides; label: string; hint: string; max: number }[] = [
   { key: 'workers', label: 'Workers', hint: 'Jobs handled at the same time.', max: 16 },
@@ -56,6 +71,65 @@ function SettingsForm({ view }: { view: SettingsView }) {
       {save.isError && <p className="error">{save.error.message}</p>}
 
       <Appearance />
+
+      <section className="card">
+        <h2>Automation</h2>
+        <p className="muted">
+          What Questr does by itself with jobs that score at least {draft.search.minScore} (Job search → Match from
+          score).
+        </p>
+        <div className="approval-list">
+          <div className="approval-row">
+            <div>
+              <strong>Applying</strong>
+              <p className="muted small">{APPLY_MODES.find((m) => m.mode === draft.approvals.applications)?.hint}</p>
+            </div>
+            <div className="segmented" role="radiogroup" aria-label="Applying">
+              {APPLY_MODES.map((m) => (
+                <button
+                  key={m.mode}
+                  role="radio"
+                  aria-checked={draft.approvals.applications === m.mode}
+                  className={draft.approvals.applications === m.mode ? 'selected' : ''}
+                  onClick={() => set({ approvals: { ...draft.approvals, applications: m.mode } })}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          {draft.approvals.applications === 'automatic' && (
+            <div className="approval-row">
+              <div>
+                <strong>Applications per day, at most</strong>
+                <p className="muted small">
+                  Empty or 0: no limit. Above the limit, jobs wait for your approval on Needs you.
+                </p>
+              </div>
+              <input
+                type="number"
+                min={0}
+                max={500}
+                style={{ width: 110 }}
+                placeholder="No limit"
+                value={draft.approvals.applyPerDay || ''}
+                onChange={(e) =>
+                  set({ approvals: { ...draft.approvals, applyPerDay: e.target.value === '' ? 0 : Number(e.target.value) } })
+                }
+              />
+            </div>
+          )}
+          <div className="approval-row">
+            <div>
+              <strong>Replies to employers</strong>
+              <p className="muted small">
+                Always with you: mail from employers waits on Needs you. Tell Questr what to answer (for example
+                “send my certificates again”), or answer it yourself.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
 
       <section className="card">
         <div className="card-head">

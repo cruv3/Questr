@@ -159,6 +159,11 @@ impl Pipeline {
                     .execute(&this.db)
                     .await;
                 this.runs.lock().unwrap().remove(&run_id);
+                if status == RunStatus::Done
+                    && let Err(err) = crate::automation::after_run(&this.db, run_id, job_id).await
+                {
+                    tracing::error!(run_id, "automation after the run failed: {err:#}");
+                }
                 this.events.job_changed(job_id);
                 this.wake();
             });

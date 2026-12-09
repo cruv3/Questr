@@ -105,6 +105,14 @@ minutes, most of it rating a few jobs.
    both.
 5. **Done.** Click **Finish and start Questr**.
 
+Questr does not apply by itself until you say so: under **Settings →
+Automation**, **Applying** is *Off* (only when you click Apply), *After
+approval* (Questr writes the documents for good matches and you approve
+each on **Needs you**) or *Automatic* (Questr applies by itself, with an
+optional limit per day). Mail to employers never goes out by itself: on
+**Needs you**, click **Let Questr reply** and say what to answer, or answer
+it yourself.
+
 Then, on the **Profile** page under **Extra documents**, upload your job
 references, degree certificates and transcripts as PDFs. Questr adds them
 to every application whose form or email can take them, also when the
@@ -114,7 +122,7 @@ posting calls them optional.
 
 | Page | What it is for |
 |---|---|
-| **Needs you** | Look here first: questions from a running application (a fact, a login, a captcha), replies from companies, failed runs with **Retry**. |
+| **Needs you** | Look here first: questions from a running application (a fact, a login, a captcha), jobs ready to apply (when Applying is *After approval*), replies from companies (let Questr answer them with your instruction), failed runs with **Retry**. |
 | **Jobs** | Every job Questr found, best matches first. Open one to see why it scored as it did, write the documents, or apply. **Apply with Questr** fills in and submits the form; **Fill in only** leaves the submit to you. Mark jobs you applied to by hand as **Applied**. |
 | **Activity** | What the agents do right now, with a live log, and what they did in the last 24 hours. |
 | **Assistant** | A chat for anything else: "make my CV shorter", "add Python to my skills", "write a reply to this mail". |

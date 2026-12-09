@@ -1,5 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { BellOff, CircleX, EyeOff, RotateCcw } from 'lucide-react';
+import { BellOff, CircleX, EyeOff, PenLine, RotateCcw, Send, ThumbsDown } from 'lucide-react';
+import type { ApplyMode } from '../api/generated/ApplyMode';
+import type { JobSummary } from '../api/generated/JobSummary';
 import { Link } from 'react-router';
 import { api } from '../api/client';
 import type { RunCard } from '../api/generated/RunCard';
@@ -13,6 +15,8 @@ export function NeedsYouPage() {
   const requests = useQuery({ queryKey: ['requests'], queryFn: api.requests });
   const failed = useQuery({ queryKey: ['run', 'failed'], queryFn: api.failedRuns });
   const mail = useQuery({ queryKey: ['mail', 'open'], queryFn: api.openEmails });
+  const approvals = useQuery({ queryKey: ['approvals'], queryFn: api.approvals });
+  const ready = approvals.data ?? [];
   const open = requests.data ?? [];
   const runs = failed.data ?? [];
   const emails = mail.data ?? [];
@@ -21,12 +25,12 @@ export function NeedsYouPage() {
     <>
       <PageHeader
         title="Needs you"
-        description="What waits for you: logins, captchas, questions and forms to check while Questr applies, mail from employers, and work that failed."
+        description="What waits for you: logins, captchas, questions and forms to check while Questr applies, jobs ready to apply to, mail from employers, and work that failed."
       />
       {(requests.error ?? failed.error ?? mail.error) && (
         <p className="error">{(requests.error ?? failed.error ?? mail.error)?.message}</p>
       )}
-      {open.length === 0 && runs.length === 0 && emails.length === 0 ? (
+      {open.length === 0 && runs.length === 0 && emails.length === 0 && ready.length === 0 ? (
         <EmptyState icon={BellOff} title="Nothing waits for you">
           When an agent fills in an application and needs a login, a captcha solved or a fact that is not in your
           profile, it asks here and waits. Mail from employers that needs an answer and failed work show up here too.
@@ -39,6 +43,19 @@ export function NeedsYouPage() {
                 <RequestCard key={r.id} request={r} />
               ))}
             </div>
+          )}
+          {ready.length > 0 && (
+            <section className="email-cards">
+              <h2>Ready to apply</h2>
+              <p className="muted small">
+                Good matches with cover letter and CV written. Check them on the job, then apply or leave them.
+              </p>
+              <div className="request-list">
+                {ready.map((job) => (
+                  <ApprovalCard key={job.id} job={job} />
+                ))}
+              </div>
+            </section>
           )}
           {emails.length > 0 && (
             <section className="email-cards">
@@ -61,6 +78,45 @@ export function NeedsYouPage() {
         </>
       )}
     </>
+  );
+}
+
+/** A good match with its documents written, waiting for the user's go. */
+function ApprovalCard({ job }: { job: JobSummary }) {
+  const queryClient = useQueryClient();
+  const done = () => {
+    queryClient.invalidateQueries({ queryKey: ['approvals'] });
+    queryClient.invalidateQueries({ queryKey: ['job', job.id] });
+    queryClient.invalidateQueries({ queryKey: ['activity'] });
+  };
+  const apply = useMutation({ mutationFn: (mode: ApplyMode) => api.applyJob(job.id, mode), onSuccess: done });
+  const decline = useMutation({ mutationFn: () => api.declineJob(job.id), onSuccess: done });
+  const busy = apply.isPending || decline.isPending;
+  return (
+    <div className="request-card">
+      <div className="request-head">
+        <Send size={16} />
+        <strong>{jobTitle(job)}</strong>
+        {job.score !== null && <span className="pill">{job.score}</span>}
+        {job.location && <span className="muted small">· {job.location}</span>}
+      </div>
+      {job.scoreSummary && <p>{job.scoreSummary}</p>}
+      <div className="request-actions">
+        <button className="primary" disabled={busy} onClick={() => apply.mutate('submit')}>
+          <Send size={14} /> Apply
+        </button>
+        <button disabled={busy} onClick={() => apply.mutate('fill_only')} title="Questr fills in the form; you submit it">
+          <PenLine size={14} /> Fill in only
+        </button>
+        <Link className="button" to={`/jobs?job=${job.id}`}>
+          Check the documents
+        </Link>
+        <button className="quiet" disabled={busy} onClick={() => decline.mutate()} title="Do not apply to this job">
+          <ThumbsDown size={14} /> Not this one
+        </button>
+      </div>
+      {(apply.error ?? decline.error) && <p className="error small">{(apply.error ?? decline.error)?.message}</p>}
+    </div>
   );
 }
 

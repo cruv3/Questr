@@ -341,10 +341,11 @@ fn attachments(app: &AppState, scope: Scope, paths: &[String]) -> Result<Vec<(St
     if paths.is_empty() {
         return Ok(Vec::new());
     }
-    let Scope::Step { step_id, .. } = scope else {
-        return Err("Attachments are only possible when applying.".into());
+    let dir = match scope {
+        Scope::Step { step_id, .. } => crate::apply::step_dir(&app.config.data_dir, step_id),
+        Scope::Task { task_id } => app.config.data_dir.join("work").join(format!("task-{task_id}")),
+        Scope::Chat { .. } => return Err("Attachments are only possible when applying or replying.".into()),
     };
-    let dir = crate::apply::step_dir(&app.config.data_dir, step_id);
     let dir = dir
         .canonicalize()
         .map_err(|_| "Call get_application first.".to_string())?;
@@ -355,7 +356,7 @@ fn attachments(app: &AppState, scope: Scope, paths: &[String]) -> Result<Vec<(St
             let real = path.canonicalize().map_err(|_| format!("{p}: no such file"))?;
             if !real.starts_with(&dir) || real.extension().and_then(|e| e.to_str()) != Some("pdf") {
                 return Err(format!(
-                    "{p}: only the PDF files from get_application can be attached"
+                    "{p}: only the PDF files Questr gave you (get_application or get_reply) can be attached"
                 ));
             }
             let name = file_name(&real);
@@ -394,15 +395,22 @@ async fn compose(
     if a.text.trim().is_empty() || a.subject.trim().is_empty() {
         return Ok(tool_text("subject and text are needed.", true));
     }
-    if send && let Scope::Step { step_id, .. } = scope {
-        let sent: bool =
-            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM mail_log WHERE step_id = ? AND kind = 'sent')")
-                .bind(step_id)
-                .fetch_one(&app.db)
-                .await?;
+    let sent_query = match scope {
+        Scope::Step { step_id, .. } => Some((
+            "SELECT EXISTS (SELECT 1 FROM mail_log WHERE step_id = ? AND kind = 'sent')",
+            step_id,
+        )),
+        Scope::Task { task_id } => Some((
+            "SELECT EXISTS (SELECT 1 FROM mail_log WHERE task_id = ? AND kind = 'sent')",
+            task_id,
+        )),
+        Scope::Chat { .. } => None,
+    };
+    if send && let Some((sql, id)) = sent_query {
+        let sent: bool = sqlx::query_scalar(sql).bind(id).fetch_one(&app.db).await?;
         if sent {
             return Ok(tool_text(
-                "This step already sent a mail. Never send a second one: check the sent folder with mail_search instead.",
+                "This already sent a mail. Never send a second one: check the sent folder with mail_search instead.",
                 true,
             ));
         }

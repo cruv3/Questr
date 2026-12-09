@@ -3,6 +3,7 @@
 pub mod agent;
 pub mod apply;
 pub mod assistant;
+pub mod automation;
 pub mod browser;
 pub mod codex;
 pub mod codex_login;
@@ -148,6 +149,8 @@ pub fn router(state: AppState) -> Router {
         .route("/jobs/{id}/mark", post(jobs::mark))
         .route("/jobs/{id}/prepare", post(jobs::prepare))
         .route("/jobs/{id}/apply", post(apply::start))
+        .route("/approvals", get(automation::list))
+        .route("/jobs/{id}/decline", post(automation::decline))
         .route("/requests", get(apply::list_requests))
         .route("/requests/{id}/answer", post(apply::answer))
         .route("/answers", get(apply::list_answers))
@@ -209,6 +212,7 @@ pub fn router(state: AppState) -> Router {
         .route("/mail/{id}/message", get(mail::message))
         .route("/mail/open", get(mail::list_open))
         .route("/mail/{id}/done", post(mail::done))
+        .route("/mail/{id}/reply", post(mail::reply::start))
         .route("/ideas", get(ideas::get))
         .route("/ideas/review", post(ideas::review))
         .route("/ideas/{id}/apply", post(ideas::apply))

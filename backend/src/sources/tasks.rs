@@ -54,6 +54,8 @@ pub enum TaskKind {
     Mail,
     /// Look for new job sites that fit the user (`discover.rs`).
     Discover,
+    /// Write and send the reply the user asked for (`mail/reply.rs`).
+    Reply,
 }
 
 impl TaskKind {
@@ -66,6 +68,7 @@ impl TaskKind {
             Self::Ideas => "ideas",
             Self::Mail => "mail",
             Self::Discover => "discover",
+            Self::Reply => "reply",
         }
     }
     pub fn parse(s: &str) -> Option<Self> {
@@ -77,6 +80,7 @@ impl TaskKind {
             "ideas" => Self::Ideas,
             "mail" => Self::Mail,
             "discover" => Self::Discover,
+            "reply" => Self::Reply,
             _ => return None,
         })
     }
@@ -89,6 +93,7 @@ impl TaskKind {
             Self::Ideas => "review-profile",
             Self::Mail => "check-mail",
             Self::Discover => "find-sources",
+            Self::Reply => "reply-mail",
         }
     }
     /// Tasks that need Questr's Chrome.
@@ -104,6 +109,7 @@ impl TaskKind {
             Self::Ideas => 15 * 60,
             Self::Mail => 15 * 60,
             Self::Discover => 20 * 60,
+            Self::Reply => 10 * 60,
         })
     }
 }
@@ -384,6 +390,7 @@ pub async fn prompt(db: &SqlitePool, row: &TaskRow) -> anyhow::Result<String> {
         TaskKind::Ideas => crate::ideas::prompt(),
         TaskKind::Mail => crate::mail::prompt(db, row).await?,
         TaskKind::Discover => super::discover::prompt(db).await?,
+        TaskKind::Reply => crate::mail::reply::prompt(row),
     })
 }
 
@@ -520,6 +527,7 @@ pub fn tools(kind: TaskKind) -> Vec<Value> {
         TaskKind::Ideas => crate::ideas::tools(),
         TaskKind::Mail => crate::mail::tools(),
         TaskKind::Discover => super::discover::tools(),
+        TaskKind::Reply => crate::mail::reply::tools(),
     }
 }
 
@@ -535,6 +543,12 @@ pub async fn call(app: &AppState, ctx: &TaskContext, name: &str, args: Value) ->
     }
     if ctx.kind == TaskKind::Mail {
         return crate::mail::call(app, ctx.task_id, name, args).await;
+    }
+    if ctx.kind == TaskKind::Reply {
+        let Some(row) = task(&app.db, ctx.task_id).await? else {
+            return Ok(tool_text("The task no longer exists.", true));
+        };
+        return crate::mail::reply::call(app, &row, name, args).await;
     }
     if ctx.kind == TaskKind::Discover {
         return super::discover::call(app, ctx.task_id, name, args).await;
@@ -1037,6 +1051,7 @@ pub async fn finish(
         }
         Some(TaskKind::Mail) => crate::mail::finish(db, row, &mut status, &mut error).await?,
         Some(TaskKind::Discover) => super::discover::finish(db, row, &mut status, &mut error).await?,
+        Some(TaskKind::Reply) => crate::mail::reply::finish(db, row, &mut status, &mut error).await?,
         Some(TaskKind::Ideas) if status == "done" && result.is_empty() => {
             status = "failed";
             error = Some("The agent ended without saving a review.".into());

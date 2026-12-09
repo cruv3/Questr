@@ -520,6 +520,27 @@ Each kind of action has its own setting: **Automatic**, **Ask me** or
 | Write cover letter and CV                     | When you apply |
 | Gmail draft (only an approved application by email is sent) | Automatic |
 | Submit an application                         | Ask me    |
+| Apply to good matches (Settings → Automation) | Never     |
+
+**Applying to good matches** (`automation.rs`). When a run that only
+scored a job ends with at least the minimum score, the setting
+`approvals.applications` decides:
+
+- **Never** (Off): nothing; the user clicks Apply on the job.
+- **Ask** (After approval): a run writes cover letter and CV, and the job
+  gets `approval = 'waiting'`. Needs you lists it under "Ready to apply"
+  with Apply, Fill in only and Not this one (`declined`).
+- **Automatic**: one run writes the documents and applies (submit mode,
+  `runs.auto = 1`). `approvals.applyPerDay` caps these in 24 hours (0 = no
+  limit); above the cap the job waits for approval instead.
+
+**Replies to employers are never automatic** (`mail/reply.rs`). A mail
+that needs the user waits on Needs you. "Let Questr reply" takes the
+user's instruction ("send my certificates again") and starts a `reply`
+task: it gets the mail, the profile and the files (the job's CV and cover
+letter or the general CV, and the extra documents) in its own folder, and
+may send exactly one mail, in the mail's conversation. A sent reply marks
+the mail done; otherwise the card shows why it was not sent.
 
 Approval happens **before** the form is filled in, not at the submit button.
 The user approves the whole package (job, cover letter, CV and the planned

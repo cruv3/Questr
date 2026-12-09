@@ -65,11 +65,16 @@ export function AppLayout() {
   const requests = useQuery({ queryKey: ['requests'], queryFn: api.requests });
   const failed = useQuery({ queryKey: ['run', 'failed'], queryFn: api.failedRuns });
   const mail = useQuery({ queryKey: ['mail', 'open'], queryFn: api.openEmails });
+  const approvals = useQuery({ queryKey: ['approvals'], queryFn: api.approvals });
   const status = useQuery({ queryKey: ['status'], queryFn: api.status, refetchInterval: 5000 });
   const logsSeen = useLogsSeen();
   const newProblem = (status.data?.lastProblemAt ?? 0) > logsSeen;
   const { pathname } = useLocation();
-  const waiting = (requests.data?.length ?? 0) + (failed.data?.length ?? 0) + (mail.data?.length ?? 0);
+  const waiting =
+    (requests.data?.length ?? 0) +
+    (failed.data?.length ?? 0) +
+    (mail.data?.length ?? 0) +
+    (approvals.data?.length ?? 0);
   const openIdeas = ideas.data?.ideas.filter((i) => i.status === 'open').length ?? 0;
   const running = activity.data?.running.length ?? 0;
   const setupOpen = !!setup.data && !setup.data.finished;

@@ -14,4 +14,13 @@ status: string,
  * The mail in the provider's web mail, when Questr knows how to link
  * it (Gmail).
  */
-webUrl: string | null, };
+webUrl: string | null, 
+/**
+ * The reply the user asked Questr for: queued, running, done or
+ * failed.
+ */
+replyStatus: string | null, 
+/**
+ * Why that reply was not sent.
+ */
+replyError: string | null, };
