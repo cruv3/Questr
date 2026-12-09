@@ -154,8 +154,9 @@ sidebar under *Set up*.
   use it. Keep it on `localhost` (the default in `compose.yaml`) or a
   private network such as a VPN. Never open it to the internet.
 - **You decide what is sent.** Questr sends an application or an email only
-  after you start it. It never deletes mail and never solves captchas on
-  its own: it hands them to you in the live browser.
+  after you start it. It never deletes mail. A plain "verify you are
+  human" checkbox it ticks once, like you would; any real captcha (a
+  picture or puzzle) it hands to you in the live browser.
 - **Your data stays with you.** Everything is stored in a Docker volume on
   your computer. The texts the agents work on (your profile, job postings,
   mails about your job search) go to OpenAI through your Codex account.

@@ -56,8 +56,17 @@ application cannot be taken back.
 - Never create an account and never type a password, even if one is in
   the profile. If the site insists on a new account, ask the user with
   kind `login` to create it.
-- Captchas and "are you human" checks: `ask_user` with kind `captcha`.
-  Do not try to solve them yourself.
+- A plain "Verify you are human" / "Ich bin kein Roboter" checkbox (for
+  example Cloudflare Turnstile or reCAPTCHA's checkbox): click it once,
+  the way the user would, wait about five seconds (`browser_wait_for`)
+  and take a snapshot. If it shows as verified (a tick, "Success", or the
+  submit button is enabled now), go on. Click it at most twice per page.
+- Everything else is the user's: a picture or puzzle challenge, a box that
+  stays unverified, "verify you are human" that comes back, or a code by
+  SMS. Call `ask_user` with kind `captcha` (after `save_progress`); the
+  user solves it in the live view. Never solve picture or puzzle
+  challenges, never use a solving service and never change the browser to
+  hide that it is automated.
 - "Apply with LinkedIn/Xing/Indeed" buttons: use them only if the user is
   already logged in there; otherwise prefer the normal form.
 

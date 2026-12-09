@@ -63,7 +63,10 @@ There is no virtual display (no Xvfb, no VNC). Instead:
 Hand-over flow:
 
 1. The agent reaches a login page, captcha or 2FA prompt. It pauses and the
-   UI shows "Please log in here".
+   UI shows "Please log in here". (A plain "verify you are human" checkbox,
+   such as Cloudflare Turnstile, the agent clicks once itself, at most twice
+   a page; only when that does not pass, or a picture or puzzle challenge
+   comes, does it hand over. No solving services, no hiding automation.)
 2. The user clicks **Take over** and finishes the step in the embedded tab.
 3. The user clicks **Continue** and the agent resumes.
 
