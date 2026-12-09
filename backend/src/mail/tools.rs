@@ -26,6 +26,9 @@ pub enum Scope {
 
 const MAX_RESULTS: usize = 200;
 const MAX_TEXT: usize = 20_000;
+/// All attachments of one mail together, at most: with the encoding they
+/// grow by a third, and many mail servers refuse more than 20 to 25 MB.
+const MAX_ATTACHMENTS_BYTES: usize = 15 * 1024 * 1024;
 
 #[derive(Deserialize, JsonSchema, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -140,7 +143,7 @@ struct ComposeArgs {
     #[serde(default)]
     reply_to: Option<String>,
     /// Absolute paths of PDF files to attach: only the files from
-    /// get_application.
+    /// get_application (CV, cover letter, extra documents).
     #[serde(default)]
     attachments: Vec<String>,
 }
@@ -345,7 +348,7 @@ fn attachments(app: &AppState, scope: Scope, paths: &[String]) -> Result<Vec<(St
     let dir = dir
         .canonicalize()
         .map_err(|_| "Call get_application first.".to_string())?;
-    paths
+    let files = paths
         .iter()
         .map(|p| {
             let path = PathBuf::from(p.trim());
@@ -359,7 +362,16 @@ fn attachments(app: &AppState, scope: Scope, paths: &[String]) -> Result<Vec<(St
             let bytes = std::fs::read(&real).map_err(|e| format!("{p}: {e}"))?;
             Ok((name, bytes))
         })
-        .collect()
+        .collect::<Result<Vec<_>, String>>()?;
+    let total: usize = files.iter().map(|(_, b)| b.len()).sum();
+    if total > MAX_ATTACHMENTS_BYTES {
+        return Err(format!(
+            "The attachments are {} MB together; mail servers often refuse more than {} MB. Leave out the least important extra documents (never the CV or the cover letter).",
+            total.div_ceil(1024 * 1024),
+            MAX_ATTACHMENTS_BYTES / (1024 * 1024)
+        ));
+    }
+    Ok(files)
 }
 
 fn file_name(p: &Path) -> String {

@@ -147,7 +147,9 @@ Code: `backend/src/browser/` (Chrome, CDP, live view) and
   step's folder (`--cdp-endpoint` to the shared Chrome, `--ignore-roots`, so
   it reads upload files only from that folder), and Questr's
   `get_application` (mode, job, CV and cover letter written to the step's
-  folder as `Lebenslauf_<Name>.pdf` and so on, the letter as text, saved
+  folder as `Lebenslauf_<Name>.pdf` and so on, the user's extra documents
+  (references, certificates, transcripts from the `extra_documents` table,
+  named after their labels), the letter as text, saved
   answers, site notes, checkpoint, earlier attempts), `get_site_notes`,
   `add_site_note`, `save_progress`, `ask_user` and `report_result`.
 - **Waiting for the user:** `ask_user` blocks until the user answers in the

@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ExternalLink, MessageSquare, Sparkles } from 'lucide-react';
+import { ExternalLink, FileText, MessageSquare, Sparkles, Upload } from 'lucide-react';
 import { Link } from 'react-router';
 import { api } from '../api/client';
 import type { Profile } from '../api/generated/Profile';
@@ -27,8 +27,92 @@ export function ProfilePage() {
       />
       {profile.isError && <p className="error">{profile.error.message}</p>}
       {profile.data && <ProfileForm initial={profile.data} />}
+      <ExtraDocuments />
       <SavedAnswers />
     </>
+  );
+}
+
+/** References, certificates and transcripts that go with every application. */
+function ExtraDocuments() {
+  const queryClient = useQueryClient();
+  const docs = useQuery({ queryKey: ['profile', 'extras'], queryFn: api.extraDocuments });
+  const [label, setLabel] = useState('');
+  const [file, setFile] = useState<File | null>(null);
+  // A new key empties the file input after an upload.
+  const [inputKey, setInputKey] = useState(0);
+  const done = (list: Awaited<ReturnType<typeof api.extraDocuments>>) =>
+    queryClient.setQueryData(['profile', 'extras'], list);
+  const upload = useMutation({
+    mutationFn: () => api.uploadExtraDocument(label, file!),
+    onSuccess: (list) => {
+      done(list);
+      setLabel('');
+      setFile(null);
+      setInputKey((k) => k + 1);
+    },
+  });
+  const remove = useMutation({ mutationFn: api.deleteExtraDocument, onSuccess: done });
+  const list = docs.data ?? [];
+
+  return (
+    <section className="card">
+      <h2>Extra documents</h2>
+      <p className="muted">
+        Job references, degree certificates, transcripts of grades. The agent adds them to every application whose
+        form or email can take them, also when the posting calls them optional. PDF only, up to 10 MB each.
+      </p>
+      {list.length === 0 ? (
+        <p className="muted small">None yet.</p>
+      ) : (
+        <div className="saved-answers">
+          {list.map((d) => (
+            <div key={d.id} className="saved-answer-row">
+              <FileText size={15} />
+              <span>
+                {d.label}{' '}
+                <span className="muted small">
+                  · {d.fileName} · {Math.max(1, Math.round(d.size / 1024))} KB
+                </span>
+              </span>
+              <a className="button quiet small-button" href={d.url} target="_blank" rel="noreferrer">
+                <ExternalLink size={14} /> Open
+              </a>
+              <button
+                className="quiet danger small-button"
+                disabled={remove.isPending}
+                onClick={() => window.confirm(`Delete "${d.label}"?`) && remove.mutate(d.id)}
+              >
+                Delete
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      <form
+        className="request-actions"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (file) upload.mutate();
+        }}
+      >
+        <input
+          value={label}
+          onChange={(e) => setLabel(e.target.value)}
+          placeholder='What it is, e.g. "Reference letter Acme GmbH" or "Master certificate"'
+        />
+        <input
+          key={inputKey}
+          type="file"
+          accept="application/pdf,.pdf"
+          onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+        />
+        <button className="primary" type="submit" disabled={!file || upload.isPending}>
+          <Upload size={14} /> {upload.isPending ? 'Uploading…' : 'Upload'}
+        </button>
+      </form>
+      {(upload.error || remove.error) && <p className="error">{(upload.error ?? remove.error)?.message}</p>}
+    </section>
   );
 }
 

@@ -207,6 +207,55 @@ async fn profile_round_trip() {
     assert_eq!(saved["writingStyle"], "");
 }
 
+async fn upload_extra(app: &Router, label: &str, content: &[u8]) -> (StatusCode, Value) {
+    let boundary = "XBOUNDARY";
+    let mut body = format!(
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"label\"\r\n\r\n{label}\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"ref.pdf\"\r\nContent-Type: application/pdf\r\n\r\n"
+    )
+    .into_bytes();
+    body.extend_from_slice(content);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/profile/extras")
+        .header(
+            header::CONTENT_TYPE,
+            format!("multipart/form-data; boundary={boundary}"),
+        )
+        .body(Body::from(body))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    let status = res.status();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+#[tokio::test]
+async fn extra_documents_upload_list_delete() {
+    let (app, _) = app().await;
+    let (status, _) = upload_extra(&app, "Not a PDF", b"hello").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, list) = upload_extra(&app, "Reference letter Acme", b"%PDF-1.4 test").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(list[0]["label"], "Reference letter Acme");
+    assert_eq!(list[0]["fileName"], "ref.pdf");
+    let id = list[0]["id"].as_i64().unwrap();
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/profile/extras/{id}/pdf"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let (status, list) = call(&app, "DELETE", &format!("/api/profile/extras/{id}"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(list, json!([]));
+}
+
 /// Marks a step of the job's run as running with an MCP token.
 async fn start_step(state: &AppState, job_id: i64, kind: &str, token: &str) -> i64 {
     sqlx::query_scalar(

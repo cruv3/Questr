@@ -1,6 +1,6 @@
 ---
 name: fill-application-form
-description: Fill in a job's application form in the shared browser, upload the CV and cover letter, and submit it (or leave it for the user), asking the user only for logins, captchas and missing facts. Postings that take applications only by email get one from the user's mailbox.
+description: Fill in a job's application form in the shared browser, upload the CV, the cover letter and the user's references and certificates, and submit it (or leave it for the user), asking the user only for logins, captchas and missing facts. Postings that take applications only by email get one from the user's mailbox.
 ---
 
 # Fill in an application form
@@ -71,6 +71,20 @@ application cannot be taken back.
   and the cover letter too if it takes several files. If the form has a
   text field for a cover letter or a message, paste `coverLetterText`
   (shorten it only if the field has a limit).
+- Extra documents (`files.extra`: job references, degree certificates,
+  transcripts of grades): add them to every application, also when the
+  form calls them optional. Put each one where it fits: a field for
+  references or certificates ("Zeugnisse", "Arbeitszeugnisse",
+  "Zertifikate"), else a field for other documents or attachments
+  ("Weitere Unterlagen", "Anlagen", "Sonstiges"), else the one upload
+  field if it takes several files. Leave them out only when there is no
+  place for them, or the field's limits (file count, size) do not allow
+  it: then the most recent reference and the highest degree come first.
+  Upload each file once.
+- A required document the package does not have (for example a
+  certificate or a work permit): `ask_user` with kind `question` and say
+  which one. If the user uploads it on the Profile page, call
+  `get_application` again for its path.
 - If the form fills itself from the uploaded CV, check every value it put
   in and correct it from the profile.
 - Optional fields: fill them in when the profile clearly answers them.
@@ -95,7 +109,8 @@ application cannot be taken back.
   if it shows a confirmation, report `submitted`; otherwise report
   `filled`.
 - Mode `submit`: before the final click, check the whole form once more
-  against the profile (name, email, phone, the uploaded files). Then click
+  against the profile (name, email, phone, the uploaded files, including
+  the extra documents). Then click
   submit **exactly once**. Never click it again, not even if the page
   seems to hang: wait, then take a snapshot.
   - A confirmation page or message → report `submitted` with what it says
@@ -119,12 +134,14 @@ sender (the user's mailbox) and formats the mail.
   1234) - Anna Müller" or "Application: Backend Developer - Anna Müller".
 - Body: a short message in the posting's language, not the whole cover
   letter, in two or three short paragraphs: the greeting; which job and one
-  or two sentences why the user fits; that the cover letter and CV are
+  or two sentences why the user fits; that the cover letter, the CV and the references or certificates are
   attached and the user looks forward to hearing from them. Only facts from
   the profile, as `text` (paragraphs separated by an empty line), and
   the closing, name, phone and email as `signature` lines.
-- `attachments`: the absolute paths of the cover letter and the CV from
-  `get_application` (`files.coverLetter`, `files.cv`).
+- `attachments`: the absolute paths of the cover letter, the CV and every
+  extra document from `get_application` (`files.coverLetter`, `files.cv`,
+  each `files.extra[].path`), in that order. If Questr says they are too
+  large together, leave out extra documents, the oldest first.
 - Send at most one mail per step; Questr refuses a second one. When the
   tool answer looks odd, look in the sent folder (`mail_search` with
   folder `sent`) instead of sending again.

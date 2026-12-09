@@ -306,7 +306,8 @@ profile good.
 ## Profile and Settings
 
 - **Profile:** CV, experience, skills, job preferences, rules, writing style,
-  saved answers. "Improve with the Assistant" opens the improvement wizard.
+  extra documents (references, certificates, transcripts as PDFs, added to
+  every application that can take them), saved answers. "Improve with the Assistant" opens the improvement wizard.
 - **Settings:** a link to the setup, workers and browser slots (with the
   recommended values), schedules and backups.
 

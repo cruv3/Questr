@@ -607,7 +607,7 @@ pub fn tools() -> Vec<Value> {
     vec![
         json!({
             "name": "get_application",
-            "description": "Start here. The package for this application: the mode (submit or fill only), the job, the CV and cover letter as PDF files to upload (absolute paths), the cover letter as text, the user's saved answers to form questions, notes about the job's site, the last checkpoint and earlier attempts.",
+            "description": "Start here. The package for this application: the mode (submit or fill only), the job, the CV, the cover letter and the user's extra documents (references, certificates, transcripts) as PDF files to upload (absolute paths), the cover letter as text, the user's saved answers to form questions, notes about the job's site, the last checkpoint and earlier attempts.",
             "inputSchema": empty_schema(),
         }),
         json!({
@@ -745,6 +745,37 @@ async fn get_application(app: &AppState, step_id: i64, job_id: i64) -> anyhow::R
         ));
     }
 
+    // Extra documents (references, certificates, transcripts): every one,
+    // under a readable name; the agent adds them wherever the form or the
+    // mail can take them.
+    let mut extras = Vec::new();
+    let mut used: Vec<String> = Vec::new();
+    for (i, extra) in crate::extras::load_all(&app.db).await?.into_iter().enumerate() {
+        let mut base = file_name_part(&extra.label);
+        if base.is_empty() {
+            base = format!("Document_{}", i + 1);
+        }
+        if used.contains(&base) {
+            base = format!("{base}_{}", i + 1);
+        }
+        used.push(base.clone());
+        let path = dir.join(format!("{base}.pdf"));
+        std::fs::write(&path, &extra.pdf)?;
+        extras.push(json!({
+            "label": extra.label,
+            "path": path.display().to_string(),
+            "sizeKb": extra.pdf.len().div_ceil(1024),
+        }));
+    }
+    let extras_advice = if extras.is_empty() {
+        "The user has no extra documents (references, certificates, transcripts). If the form requires one, ask_user with kind question: the user can upload it on the Profile page; then call get_application again."
+    } else {
+        "files.extra are the user's references, certificates and transcripts. Add every one wherever the form takes more files (a field for other documents, certificates or attachments, or a multi-file upload field), and attach them to an application by email. Leave them out only when there is no place for them."
+    };
+    if !extras.is_empty() {
+        files.insert("extra".to_string(), json!(extras));
+    }
+
     let host = normalize_host(&job.url);
     let notes = site_notes(&app.db, &host).await?;
     let answers: Vec<Value> = saved_answers(&app.db)
@@ -788,6 +819,7 @@ async fn get_application(app: &AppState, step_id: i64, job_id: i64) -> anyhow::R
             "A posting of the Arbeitsagentur: its page shows the contact data only after a captcha. Try in this order: applyUrl (the same posting on another site); a link or email address in the posting text (get_job); the same posting on companySite (its career page, by title or reference number); only then the Arbeitsagentur page, and for its captcha ask_user with kind captcha."
         }),
         "files": files,
+        "extraFiles": extras_advice,
         "coverLetterText": letter_text,
         "savedAnswers": answers,
         "site": host,

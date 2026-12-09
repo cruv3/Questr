@@ -105,6 +105,11 @@ minutes, most of it rating a few jobs.
    both.
 5. **Done.** Click **Finish and start Questr**.
 
+Then, on the **Profile** page under **Extra documents**, upload your job
+references, degree certificates and transcripts as PDFs. Questr adds them
+to every application whose form or email can take them, also when the
+posting calls them optional.
+
 ## Every day
 
 | Page | What it is for |

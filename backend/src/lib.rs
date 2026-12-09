@@ -11,6 +11,7 @@ pub mod db;
 pub mod documents;
 pub mod error;
 pub mod events;
+pub mod extras;
 pub mod ideas;
 pub mod jobs;
 pub mod logs;
@@ -129,6 +130,14 @@ pub fn router(state: AppState) -> Router {
         .route("/profile", get(profile::get).put(profile::put))
         .route("/profile/cvs", get(profile::cvs))
         .route("/profile/cvs/{id}/pdf", get(profile::cv_pdf))
+        .route(
+            "/profile/extras",
+            get(extras::list)
+                .post(extras::upload)
+                .layer(DefaultBodyLimit::max(extras::UPLOAD_MAX_BYTES + 64 * 1024)),
+        )
+        .route("/profile/extras/{id}", axum::routing::delete(extras::delete))
+        .route("/profile/extras/{id}/pdf", get(extras::pdf))
         .route("/events", get(events::stream))
         .route("/activity", get(jobs::activity))
         .route("/activity/stop", post(jobs::stop_all))

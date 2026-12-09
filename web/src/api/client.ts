@@ -10,6 +10,7 @@ import type { BrowserView } from './generated/BrowserView';
 import type { SavedAnswer } from './generated/SavedAnswer';
 import type { UserRequest } from './generated/UserRequest';
 import type { DiscussResponse } from './generated/DiscussResponse';
+import type { ExtraDocument } from './generated/ExtraDocument';
 import type { GeneralCv } from './generated/GeneralCv';
 import type { IdeasView } from './generated/IdeasView';
 import type { JobDetail } from './generated/JobDetail';
@@ -83,6 +84,14 @@ export const api = {
   profile: () => request<Profile>('GET', '/profile'),
   saveProfile: (profile: Profile) => request<Profile>('PUT', '/profile', profile),
   generalCvs: () => request<GeneralCv[]>('GET', '/profile/cvs'),
+  extraDocuments: () => request<ExtraDocument[]>('GET', '/profile/extras'),
+  uploadExtraDocument: (label: string, file: File) => {
+    const form = new FormData();
+    form.append('label', label);
+    form.append('file', file);
+    return request<ExtraDocument[]>('POST', '/profile/extras', form);
+  },
+  deleteExtraDocument: (id: number) => request<ExtraDocument[]>('DELETE', `/profile/extras/${id}`),
 
   activity: () => request<Activity>('GET', '/activity'),
   jobs: () => request<JobSummary[]>('GET', '/jobs'),
