@@ -124,7 +124,7 @@ export function JobsPage() {
                   <tr>
                     <th>Position</th>
                     <th>Score</th>
-                    <th>Status</th>
+                    <th>{shown.some(hasStatus) ? 'Status' : ''}</th>
                     <th>{tab === 'applied' || tab === 'rejected' ? 'Applied' : tab === 'dismissed' ? 'When' : 'Added'}</th>
                     <th />
                   </tr>
@@ -155,7 +155,10 @@ export function JobsPage() {
                         ) : job.status === 'applied' ? (
                           <span className="pill run-done">Applied</span>
                         ) : (
-                          job.lastRunStatus && <RunStatusPill status={job.lastRunStatus} />
+                          // A finished run needs no word: the score shows it. Only work in
+                          // progress and failures are worth a glance.
+                          job.lastRunStatus &&
+                          job.lastRunStatus !== 'done' && <RunStatusPill status={job.lastRunStatus} />
                         )}
                       </td>
                       <td className="muted small nowrap">
@@ -489,4 +492,10 @@ function Runs({ detail }: { detail: JobDetail }) {
       </div>
     </section>
   );
+}
+
+/** Whether the status column has something to say for this job. */
+function hasStatus(job: JobSummary): boolean {
+  if (job.status === 'skipped' || job.status === 'dismissed' || job.status === 'applied') return true;
+  return !!job.lastRunStatus && job.lastRunStatus !== 'done';
 }

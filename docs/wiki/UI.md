@@ -9,7 +9,17 @@ code; nothing is copied from AutoJob.
 
 ## Layout
 
-A sidebar on the left, the page on the right. Dark theme first.
+A sidebar on the left, the page on the right.
+
+Three color themes, picked under **Settings → Appearance** and stored in
+the browser: **Night** (soft dark, based on Catppuccin Mocha), **Day**
+(light, based on Catppuccin Latte) and **Nord** (cool blues, based on Nord).
+**System** (the default) uses Night or Day as the computer is set. All
+colors come from a few CSS variables in `web/src/styles.css`, so a theme is
+one block of values. The Inter font ships with the app, so it looks the
+same on every machine.
+
+![The Jobs page in the Day theme](images/jobs-day.png)
 
 Keep it clear: few pages, one purpose each, the most important thing at the
 top. No page needs a manual to understand.
@@ -30,6 +40,7 @@ above the groups, with a "to do" badge.
 |            | **Sources**    |                                        |
 |            | **Ideas**      | number of open ideas                   |
 |            | **Settings**   |                                        |
+|            | **Logs**       | "new" when a warning or error came in  |
 
 At the bottom of the sidebar, a status card:
 
@@ -298,3 +309,12 @@ profile good.
   saved answers. "Improve with the Assistant" opens the improvement wizard.
 - **Settings:** a link to the setup, workers and browser slots (with the
   recommended values), schedules and backups.
+
+## Logs
+
+Warnings and errors from the backend, the agents and the web page itself,
+newest first, so a problem is found without `docker logs`. Filters
+**Problems** / **Everything**, a text filter, details per line with
+**Copy**, **Copy shown**, **Download** and **Clear**. A page that crashes
+shows a card with **Reload** and **Open the log** in place of a blank
+screen. See [Troubleshooting](Troubleshooting.md).

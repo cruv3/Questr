@@ -243,21 +243,35 @@ function ChipInput({
 // ---------------------------------------------------------------- sources
 
 function SourceList({ view }: { view: SourcesView }) {
+  const active = view.sources.filter((s) => s.enabled && s.status === 'active').length;
   return (
-    <section className="section">
-      <h2>Sources</h2>
-      {view.sources.length > 0 && (
+    <>
+      <section className="section">
+        <div className="section-head">
+          <h2>Your sources</h2>
+          {view.sources.length > 0 && (
+            <span className="muted small">
+              {active} of {view.sources.length} searching
+            </span>
+          )}
+        </div>
         <div className="source-list">
           {view.sources.map((s) => (
             <SourceCard key={s.id} source={s} hasTerms={view.plan.terms.length > 0} />
           ))}
           <EmailSource />
         </div>
-      )}
-      {view.sources.length === 0 && <div className="source-list"><EmailSource /></div>}
-      <AddSource view={view} />
-      <Suggestions view={view} />
-    </section>
+      </section>
+      <section className="section">
+        <div className="section-head">
+          <h2>Add a source</h2>
+        </div>
+        <div className="card add-card">
+          <AddSource view={view} />
+          <Suggestions view={view} />
+        </div>
+      </section>
+    </>
   );
 }
 
@@ -273,6 +287,9 @@ function Suggestions({ view }: { view: SourcesView }) {
   return (
     <div className="suggestions">
       <div className="suggestions-head">
+        <div className="setup-card-icon">
+          <Wand2 size={16} />
+        </div>
         <div className="list-main">
           <strong>Find more job sites</strong>
           <span className="muted small">
@@ -744,24 +761,34 @@ function AddSource({ view }: { view: SourcesView }) {
         </p>
       </form>
       {view.presets.length > 0 && (
-        <div className="presets">
-          {view.presets.map((p) => (
-            <div className="preset" key={p.key}>
-              <div className="list-main">
-                <strong>{p.name}</strong>
-                <span className="muted small">{p.description}</span>
+        <>
+          <h3 className="subhead">Known sites · one click</h3>
+          {view.sources.length === 0 && (
+            <p className="muted small">
+              <Radar size={12} /> No sources yet. Add one of these, or any job site by its address.
+            </p>
+          )}
+          <div className="preset-grid">
+            {view.presets.map((p) => (
+              <div className="preset-tile" key={p.key}>
+                <div className="preset-tile-head">
+                  <strong>{p.name}</strong>
+                  <button
+                    className="small-button"
+                    disabled={add.isPending}
+                    onClick={() => add.mutate({ preset: p.key })}
+                    aria-label={`Add ${p.name}`}
+                  >
+                    <Plus size={13} /> Add
+                  </button>
+                </div>
+                <span className="muted small clamp-3" title={p.description}>
+                  {p.description}
+                </span>
               </div>
-              <button disabled={add.isPending} onClick={() => add.mutate({ preset: p.key })}>
-                <Plus size={14} /> Add
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
-      {view.sources.length === 0 && view.presets.length > 0 && (
-        <p className="muted small">
-          <Radar size={12} /> No sources yet. Add one of the known sites above, or any job site by its address.
-        </p>
+            ))}
+          </div>
+        </>
       )}
     </div>
   );
@@ -769,18 +796,29 @@ function AddSource({ view }: { view: SourcesView }) {
 
 // ---------------------------------------------------------------- triage
 
+const TRIAGE_SHOWN = 4;
+
 function Triage({ view }: { view: SourcesView }) {
   const [open, setOpen] = useState<number | null>(null);
+  const [all, setAll] = useState(false);
   if (view.triage.length === 0 && view.waiting === 0) return null;
+  const shown = all ? view.triage : view.triage.slice(0, TRIAGE_SHOWN);
   return (
     <section className="section">
-      <h2>Sorting new jobs</h2>
+      <div className="section-head">
+        <h2>Sorting new jobs</h2>
+        {view.triage.length > TRIAGE_SHOWN && (
+          <button className="link small" onClick={() => setAll(!all)}>
+            {all ? 'Show fewer' : `Show all ${view.triage.length}`}
+          </button>
+        )}
+      </div>
       <p className="muted small">
         An agent sorts new jobs by title and short text first. Only the ones worth it are scored in full
         {view.waiting > 0 && <> · {view.waiting} waiting</>}.
       </p>
       <div className="list">
-        {view.triage.map((t) => (
+        {shown.map((t) => (
           <div key={t.id}>
             <button className="list-row triage-row" onClick={() => setOpen(open === t.id ? null : t.id)}>
               <div className="list-main">

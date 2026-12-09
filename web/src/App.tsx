@@ -6,6 +6,7 @@ import { BrowserPage } from './pages/BrowserPage';
 import { IdeasPage } from './pages/IdeasPage';
 import { ImprovePage } from './pages/ImprovePage';
 import { JobsPage } from './pages/JobsPage';
+import { LogsPage } from './pages/LogsPage';
 import { NeedsYouPage } from './pages/NeedsYouPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { SettingsPage } from './pages/SettingsPage';
@@ -31,6 +32,7 @@ export function App() {
         <Route path="calibration" element={<Navigate to="/setup" replace />} />
         <Route path="profile" element={<ProfilePage />} />
         <Route path="settings" element={<SettingsPage />} />
+        <Route path="logs" element={<LogsPage />} />
         <Route path="*" element={<Navigate to="/activity" replace />} />
       </Route>
     </Routes>

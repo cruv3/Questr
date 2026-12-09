@@ -37,6 +37,8 @@ pub struct SystemStatus {
     pub memory_used_bytes: Option<u64>,
     #[ts(type = "number")]
     pub memory_limit_bytes: u64,
+    /// When the newest warning or error was logged (ms since the epoch).
+    pub last_problem_at: Option<i64>,
 }
 
 pub async fn health() -> Json<Health> {
@@ -59,6 +61,7 @@ pub async fn status(State(app): State<AppState>) -> ApiResult<Json<SystemStatus>
         open_tabs: app.browser.tabs().len() as u32,
         memory_used_bytes: memory_used_bytes().await,
         memory_limit_bytes: memory_limit_bytes().await,
+        last_problem_at: crate::logs::last_problem_at(),
     }))
 }
 

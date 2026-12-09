@@ -472,7 +472,10 @@ impl Scanner {
             Err(err) => ("failed", Some(format!("{err:#}"))),
         };
         match &error {
-            Some(e) => sink.log(LogKind::Error, e, None).await,
+            Some(e) => {
+                tracing::warn!(task_id, kind = %row.kind, source = ?row.source_id, "task {status}: {e}");
+                sink.log(LogKind::Error, e, None).await
+            }
             None => sink.log(LogKind::Info, "Task done", None).await,
         }
         let _ =

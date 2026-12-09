@@ -36,6 +36,9 @@ import type { SetupView } from './generated/SetupView';
 import type { SourcesView } from './generated/SourcesView';
 import type { SystemStatus } from './generated/SystemStatus';
 import type { CodexLoginView } from './generated/CodexLoginView';
+import type { LogLevel } from './generated/LogLevel';
+import type { LogsView } from './generated/LogsView';
+import { reportProblem } from '../lib/report';
 
 export class ApiError extends Error {
   status: number;
@@ -54,7 +57,13 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   });
   const data = await res.json().catch(() => null);
   if (!res.ok) {
-    throw new ApiError(res.status, data?.error ?? `Request failed (${res.status})`);
+    const message = data?.error ?? `Request failed (${res.status})`;
+    // The backend logs its own 5xx errors with details; a refused request is
+    // only seen here. A missing thing on a GET is normal (deleted meanwhile).
+    if (res.status < 500 && !(method === 'GET' && res.status === 404)) {
+      reportProblem('warn', `${method} /api${path} → ${res.status}: ${message}`);
+    }
+    throw new ApiError(res.status, message);
   }
   return data as T;
 }
@@ -63,6 +72,8 @@ type Ok = { ok: boolean };
 
 export const api = {
   status: () => request<SystemStatus>('GET', '/status'),
+  logs: (level: LogLevel) => request<LogsView>('GET', `/logs?level=${level}`),
+  clearLogs: () => request<Ok>('DELETE', '/logs'),
   codexLogin: () => request<CodexLoginView>('GET', '/codex/login'),
   startCodexLogin: () => request<CodexLoginView>('POST', '/codex/login'),
   cancelCodexLogin: () => request<CodexLoginView>('DELETE', '/codex/login'),

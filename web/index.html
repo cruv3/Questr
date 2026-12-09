@@ -5,6 +5,16 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <title>Questr</title>
+    <script>
+      // The stored theme before the first paint (see src/lib/theme.ts).
+      (function () {
+        var t = localStorage.getItem('questr.theme');
+        if (t !== 'night' && t !== 'day' && t !== 'nord') {
+          t = matchMedia('(prefers-color-scheme: dark)').matches ? 'night' : 'day';
+        }
+        document.documentElement.dataset.theme = t;
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

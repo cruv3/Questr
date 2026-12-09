@@ -700,6 +700,25 @@ search plan ──► scan each source ──► new listings ──► triage �
 Every agent run is logged with its steps, its transcript, its documents and
 its token use. The UI shows the history per job and for all runs.
 
+### Problem log
+
+The backend logs with `tracing`. Next to the console output, a second layer
+(`backend/src/logs.rs`) keeps every warning and error from any crate, plus
+`questr::*` info lines, in `<data>/logs/questr.log` as JSON lines (rotated
+at 5 MiB, two old files kept) and the last 2,000 lines in memory.
+
+- Panics go through a panic hook into the log (`questr::panic`).
+- Failed job steps and failed source tasks are logged as warnings, with
+  their ids, so their errors show up outside the step log too.
+- The web app reports its own problems to `POST /api/logs/client` (target
+  `web`): React render crashes (an error boundary around each page), script
+  errors and unhandled promise rejections, and API requests refused with a
+  4xx. The backend limits these to 30 per minute; the web app drops repeats
+  of the same message within 15 s.
+- `GET /api/logs?level=warn|info` serves the lines, `GET /api/logs/download`
+  the files as text, `DELETE /api/logs` clears them. `/api/status` carries
+  `lastProblemAt`, which drives the sidebar's "new" badge on **Logs**.
+
 ### Notifications: only in the web UI
 
 There are no push messages, emails or chat bots. The dashboard has a

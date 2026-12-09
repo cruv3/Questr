@@ -277,7 +277,10 @@ impl Pipeline {
             Err(err) => (StepStatus::Failed, Some(format!("{err:#}"))),
         };
         match &error {
-            Some(err) => self.log(step_id, LogKind::Error, err, None).await,
+            Some(err) => {
+                tracing::warn!(step_id, job_id, step = kind.skill(), "step failed: {err}");
+                self.log(step_id, LogKind::Error, err, None).await
+            }
             None => {
                 let text = if status == StepStatus::Done {
                     "Step done"

@@ -13,6 +13,7 @@ pub mod error;
 pub mod events;
 pub mod ideas;
 pub mod jobs;
+pub mod logs;
 pub mod mail;
 pub mod mcp;
 pub mod pipeline;
@@ -108,6 +109,9 @@ pub fn router(state: AppState) -> Router {
     let api = Router::new()
         .route("/health", get(system::health))
         .route("/status", get(system::status))
+        .route("/logs", get(logs::list).delete(logs::clear))
+        .route("/logs/download", get(logs::download))
+        .route("/logs/client", post(logs::report))
         .route(
             "/codex/login",
             get(codex_login::get).post(codex_login::start).delete(codex_login::cancel),

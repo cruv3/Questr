@@ -5,6 +5,8 @@ how well they match you, writes tailored applications and emails, and fills
 in application forms for you. You stay in control: Questr asks before it
 sends anything.
 
+![Questr's Jobs page](docs/wiki/images/jobs-night.png)
+
 > **Status:** in active development. Everything below works today; expect
 > rough edges and changes between versions.
 
@@ -101,7 +103,9 @@ npm run dev
 
 ## Documentation
 
-See the [wiki](docs/wiki/Home.md).
+See the [wiki](docs/wiki/Home.md): [Getting Started](docs/wiki/Getting-Started.md),
+[UI](docs/wiki/UI.md), [Troubleshooting](docs/wiki/Troubleshooting.md) (the
+Logs page and where the log file is) and [Architecture](docs/wiki/Architecture.md).
 
 ## License
 

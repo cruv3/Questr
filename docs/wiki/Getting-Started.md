@@ -81,6 +81,9 @@ approve both.
 
 Questr never sends an application or an email unless you start it.
 
+If something does not work, open **Logs** (a red **new** badge appears there
+when a problem comes in). See [Troubleshooting](Troubleshooting.md).
+
 ## 4. Optional extras
 
 - **Your mailbox** (Sources page, Email card): Questr then applies by email

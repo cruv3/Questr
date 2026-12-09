@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowRight, Sparkles } from 'lucide-react';
+import { ArrowRight, Check, Palette, Sparkles } from 'lucide-react';
 import { Link } from 'react-router';
 import { api } from '../api/client';
 import type { ResourceOverrides } from '../api/generated/ResourceOverrides';
@@ -8,6 +8,7 @@ import type { Settings } from '../api/generated/Settings';
 import type { SettingsView } from '../api/generated/SettingsView';
 import { PageHeader } from '../components/Page';
 import { formatBytes } from '../lib/format';
+import { THEMES, setTheme, useTheme } from '../lib/theme';
 
 const RESOURCES: { key: keyof ResourceOverrides; label: string; hint: string; max: number }[] = [
   { key: 'workers', label: 'Workers', hint: 'Jobs handled at the same time.', max: 16 },
@@ -43,7 +44,7 @@ function SettingsForm({ view }: { view: SettingsView }) {
         description="Changes apply to the next run. No restart needed."
         actions={
           <>
-                        <button className="quiet" disabled={!dirty} onClick={() => setDraft(view.settings)}>
+            <button className="quiet" disabled={!dirty} onClick={() => setDraft(view.settings)}>
               Discard
             </button>
             <button className="primary" disabled={!dirty || save.isPending} onClick={() => save.mutate(draft)}>
@@ -53,6 +54,8 @@ function SettingsForm({ view }: { view: SettingsView }) {
         }
       />
       {save.isError && <p className="error">{save.error.message}</p>}
+
+      <Appearance />
 
       <section className="card">
         <div className="card-head">
@@ -152,5 +155,44 @@ function SettingsForm({ view }: { view: SettingsView }) {
         </div>
       </section>
     </>
+  );
+}
+
+/** Stored in this browser right away; not part of the saved settings. */
+function Appearance() {
+  const theme = useTheme();
+  return (
+    <section className="card">
+      <div className="setup-settings-copy">
+        <div className="setup-card-icon">
+          <Palette size={17} />
+        </div>
+        <div>
+          <h2>Appearance</h2>
+          <p className="muted">Colors for this browser. Applies right away.</p>
+        </div>
+      </div>
+      <div className="theme-picker" role="radiogroup" aria-label="Theme">
+        {THEMES.map((t) => (
+          <button
+            key={t.id}
+            role="radio"
+            aria-checked={theme === t.id}
+            className={`theme-option ${theme === t.id ? 'selected' : ''}`}
+            onClick={() => setTheme(t.id)}
+          >
+            <span className="theme-swatch">
+              {t.swatch.map((c, i) => (
+                <span key={i} style={{ background: c }} />
+              ))}
+            </span>
+            <strong>
+              {t.label} {theme === t.id && <Check size={14} />}
+            </strong>
+            <small>{t.hint}</small>
+          </button>
+        ))}
+      </div>
+    </section>
   );
 }
