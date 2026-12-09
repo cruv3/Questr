@@ -70,19 +70,37 @@ export function LiveBrowser({ focusTab }: { focusTab?: string | null }) {
         else if (msg.type === 'error') setError(msg.message);
       };
     };
+    // Only the newest frame is drawn: while one decodes, a newer one
+    // replaces the waiting one instead of queueing up behind it.
+    let decoding = false;
+    let waiting: { data: string; meta: Meta } | null = null;
     const draw = (data: string, meta: Meta) => {
-      metaRef.current = meta;
-      const img = new Image();
-      img.onload = () => {
-        const canvas = canvasRef.current;
-        if (!canvas) return;
-        if (canvas.width !== img.width || canvas.height !== img.height) {
-          canvas.width = img.width;
-          canvas.height = img.height;
-        }
-        canvas.getContext('2d')?.drawImage(img, 0, 0);
-      };
-      img.src = `data:image/jpeg;base64,${data}`;
+      if (decoding) {
+        waiting = { data, meta };
+        return;
+      }
+      decoding = true;
+      const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+      createImageBitmap(new Blob([bytes], { type: 'image/jpeg' }))
+        .then((bitmap) => {
+          metaRef.current = meta;
+          const canvas = canvasRef.current;
+          if (canvas) {
+            if (canvas.width !== bitmap.width || canvas.height !== bitmap.height) {
+              canvas.width = bitmap.width;
+              canvas.height = bitmap.height;
+            }
+            canvas.getContext('2d')?.drawImage(bitmap, 0, 0);
+          }
+          bitmap.close();
+        })
+        .catch(() => {})
+        .finally(() => {
+          decoding = false;
+          const next = waiting;
+          waiting = null;
+          if (next) draw(next.data, next.meta);
+        });
     };
     connect();
     return () => {

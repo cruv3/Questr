@@ -47,6 +47,19 @@ async fn viewer(mut socket: WebSocket, app: AppState) -> anyhow::Result<()> {
     let mut tabs = app.browser.subscribe_tabs();
     let mut attached: Option<Attached> = None;
 
+    // Mouse, keys and text go to Chrome from their own task, in order: the
+    // loop below never waits for Chrome's answer, so frames keep flowing
+    // while the user moves the mouse.
+    let (input_tx, mut input_rx) = tokio::sync::mpsc::unbounded_channel::<(String, &'static str, Value)>();
+    let input_cdp = cdp.clone();
+    let input_task = tokio::spawn(async move {
+        while let Some((session_id, method, params)) = input_rx.recv().await {
+            if let Err(err) = input_cdp.call(method, params, Some(&session_id)).await {
+                tracing::debug!("live view input failed: {err:#}");
+            }
+        }
+    });
+
     let initial = tabs.borrow_and_update().clone();
     send(&mut socket, json!({ "type": "tabs", "tabs": initial })).await?;
 
@@ -57,6 +70,19 @@ async fn viewer(mut socket: WebSocket, app: AppState) -> anyhow::Result<()> {
                     let Some(Ok(msg)) = msg else { break };
                     let Message::Text(text) = msg else { continue };
                     let cmd: Value = serde_json::from_str(&text)?;
+                    let input = match cmd["cmd"].as_str() {
+                        Some("mouse") => Some("Input.dispatchMouseEvent"),
+                        Some("key") => Some("Input.dispatchKeyEvent"),
+                        Some("insertText") => Some("Input.insertText"),
+                        _ => None,
+                    };
+                    if let Some(method) = input {
+                        if let Some(a) = &attached {
+                            let params = cmd.get("params").cloned().unwrap_or(json!({}));
+                            let _ = input_tx.send((a.session_id.clone(), method, params));
+                        }
+                        continue;
+                    }
                     if let Err(err) = command(&cdp, &mut attached, &cmd).await {
                         tracing::debug!("live view command failed: {err:#}");
                         send(&mut socket, json!({ "type": "error", "message": format!("{err:#}") })).await?;
@@ -108,6 +134,7 @@ async fn viewer(mut socket: WebSocket, app: AppState) -> anyhow::Result<()> {
     }
     .await;
 
+    input_task.abort();
     detach(&cdp, attached.take()).await;
     result
 }
