@@ -8,4 +8,8 @@ text?: string,
 /**
  * Stop the application instead.
  */
-cancel?: boolean, };
+cancel?: boolean, 
+/**
+ * For a question: save the answer for later forms.
+ */
+remember?: boolean, };

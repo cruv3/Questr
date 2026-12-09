@@ -134,7 +134,7 @@ export const api = {
   steer: (id: number, text: string) => request<Ok>('POST', `/steps/${id}/steer`, { text }),
 
   requests: () => request<UserRequest[]>('GET', '/requests'),
-  answerRequest: (id: number, body: { text?: string; cancel?: boolean }) =>
+  answerRequest: (id: number, body: { text?: string; cancel?: boolean; remember?: boolean }) =>
     request<Ok>('POST', `/requests/${id}/answer`, body),
   answers: () => request<SavedAnswer[]>('GET', '/answers'),
   updateAnswer: (id: number, answer: string) => request<SavedAnswer[]>('PUT', `/answers/${id}`, { answer }),

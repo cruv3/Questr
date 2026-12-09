@@ -92,10 +92,15 @@ application cannot be taken back.
   "prefer not to say" or leave them empty, unless a saved answer says
   otherwise.
 - Questions the profile and the saved answers do not answer (notice period,
-  salary expectation for this job, start date, work permit, "how did you
-  hear about us"): call `ask_user` with kind `question`, one question at a
-  time, worded as the form asks it. For "how did you hear about us" choose
-  the job board or "Internet/website" yourself.
+  salary expectation, start date, weekly hours, work permit): call
+  `ask_user` with kind `question`, one question at a time, worded as the
+  form asks it. Before you ask, read the saved answers for the same thing
+  in other words ("Gehaltsvorstellung" = "desired annual salary"): if one
+  fits, use it and do not ask. Set `save_answer` to true for anything the
+  user would answer the same way for other jobs (salary, notice period,
+  start date, hours, work permit); false only for questions about this one
+  company. For "how did you hear about us" choose the job board or
+  "Internet/website" yourself.
 - Consent checkboxes for the privacy policy and for processing the
   application: tick the ones that are required to apply. Do not tick
   newsletters, talent pools or marketing.

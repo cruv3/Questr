@@ -5,4 +5,9 @@ export type UserRequest = { id: number, stepId: number, jobId: number, jobTitle:
 /**
  * When the step stops waiting.
  */
-expiresAt: number, };
+expiresAt: number, 
+/**
+ * For a question: save the answer for later forms (the agent's
+ * suggestion until the user answers).
+ */
+remember: boolean, };

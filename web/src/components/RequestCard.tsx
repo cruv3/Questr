@@ -25,8 +25,10 @@ const DONE_LABEL: Record<RequestKind, string> = {
 export function RequestCard({ request, inBrowser = false }: { request: UserRequest; inBrowser?: boolean }) {
   const queryClient = useQueryClient();
   const [text, setText] = useState('');
+  const [remember, setRemember] = useState(request.remember);
   const answer = useMutation({
-    mutationFn: (cancel: boolean) => api.answerRequest(request.id, cancel ? { cancel: true } : { text }),
+    mutationFn: (cancel: boolean) =>
+      api.answerRequest(request.id, cancel ? { cancel: true } : request.kind === 'question' ? { text, remember } : { text }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['requests'] }),
   });
   const Icon = ICON[request.kind];
@@ -76,6 +78,13 @@ export function RequestCard({ request, inBrowser = false }: { request: UserReque
           <X size={14} /> Cancel application
         </button>
       </form>
+      {isQuestion && (
+        <label className="request-remember small">
+          <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} /> Remember for other
+          applications{' '}
+          <span className="muted">(saved answers are on the Profile page)</span>
+        </label>
+      )}
       {answer.error && <p className="error small">{answer.error.message}</p>}
     </div>
   );

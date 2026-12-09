@@ -375,14 +375,18 @@ pub struct UserRequest {
     pub created_at: i64,
     /// When the step stops waiting.
     pub expires_at: i64,
+    /// For a question: save the answer for later forms (the agent's
+    /// suggestion until the user answers).
+    pub remember: bool,
 }
 
 pub async fn open_requests(db: &SqlitePool) -> anyhow::Result<Vec<UserRequest>> {
     let wait = settings::load(db).await?.waiting_tab_minutes as i64 * 60;
     #[allow(clippy::type_complexity)]
-    let rows: Vec<(i64, i64, i64, Option<String>, Option<String>, String, String, Option<String>, Option<String>, i64)> =
+    let rows: Vec<(i64, i64, i64, Option<String>, Option<String>, String, String, Option<String>, Option<String>, i64, bool)> =
         sqlx::query_as(
-            "SELECT r.id, r.step_id, r.job_id, j.title, j.company, r.kind, r.message, r.target_id, r.url, r.created_at
+            "SELECT r.id, r.step_id, r.job_id, j.title, j.company, r.kind, r.message, r.target_id, r.url, r.created_at,
+                    r.remember
              FROM requests r JOIN jobs j ON j.id = r.job_id WHERE r.status = 'open' ORDER BY r.id",
         )
         .fetch_all(db)
@@ -390,7 +394,19 @@ pub async fn open_requests(db: &SqlitePool) -> anyhow::Result<Vec<UserRequest>> 
     Ok(rows
         .into_iter()
         .map(
-            |(id, step_id, job_id, job_title, company, kind, message, target_id, url, created_at)| {
+            |(
+                id,
+                step_id,
+                job_id,
+                job_title,
+                company,
+                kind,
+                message,
+                target_id,
+                url,
+                created_at,
+                remember,
+            )| {
                 UserRequest {
                     id,
                     step_id,
@@ -403,6 +419,7 @@ pub async fn open_requests(db: &SqlitePool) -> anyhow::Result<Vec<UserRequest>> 
                     url,
                     created_at,
                     expires_at: created_at + wait,
+                    remember,
                 }
             },
         )
@@ -423,6 +440,10 @@ pub struct AnswerRequest {
     #[serde(default)]
     #[ts(optional)]
     pub cancel: Option<bool>,
+    /// For a question: save the answer for later forms.
+    #[serde(default)]
+    #[ts(optional)]
+    pub remember: Option<bool>,
 }
 
 pub async fn answer(
@@ -446,11 +467,14 @@ pub async fn answer(
     if !cancel && RequestKind::parse(&kind) == RequestKind::Question && text.is_none() {
         return Err(ApiError::bad_request("Type an answer first."));
     }
-    sqlx::query("UPDATE requests SET status = ?, answer = ?, answered_at = ? WHERE id = ?")
-        .bind(if cancel { "cancelled" } else { "answered" })
-        .bind(&text)
-        .bind(now())
-        .bind(id)
+    sqlx::query(
+        "UPDATE requests SET status = ?, answer = ?, answered_at = ?, remember = COALESCE(?, remember) WHERE id = ?",
+    )
+    .bind(if cancel { "cancelled" } else { "answered" })
+    .bind(&text)
+    .bind(now())
+    .bind(req.remember)
+    .bind(id)
         .execute(&app.db)
         .await?;
     let delivered = app
@@ -597,8 +621,10 @@ struct AskArgs {
     /// The address of the page the user should look at, if any.
     #[serde(default)]
     url: Option<String>,
-    /// For a question: also save the answer for later forms (true unless
-    /// the answer only fits this job).
+    /// For a question: also save the answer for later forms. True for
+    /// anything the user would answer the same way for other jobs (salary
+    /// expectation, notice period, start date, weekly hours, work permit,
+    /// postal code); false only for questions about this one company.
     #[serde(default)]
     save_answer: Option<bool>,
     /// True if you have not filled in anything yet. Otherwise call
@@ -987,8 +1013,8 @@ async fn ask_user(app: &AppState, step_id: i64, job_id: i64, args: Value) -> any
     let url = a.url.clone().or_else(|| tab.map(|t| t.url.clone()));
 
     let id: i64 = sqlx::query_scalar(
-        "INSERT INTO requests (step_id, job_id, kind, message, target_id, url, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
+        "INSERT INTO requests (step_id, job_id, kind, message, target_id, url, created_at, remember)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
     )
     .bind(step_id)
     .bind(job_id)
@@ -997,6 +1023,7 @@ async fn ask_user(app: &AppState, step_id: i64, job_id: i64, args: Value) -> any
     .bind(tab.map(|t| t.target_id.clone()))
     .bind(&url)
     .bind(now())
+    .bind(a.save_answer != Some(false))
     .fetch_one(&app.db)
     .await?;
     let reply = app.requests.wait(id);
@@ -1021,7 +1048,12 @@ async fn ask_user(app: &AppState, step_id: i64, job_id: i64, args: Value) -> any
         Ok(Ok(Reply::Done(text))) => match a.kind {
             RequestKind::Question => {
                 let answer = text.unwrap_or_default();
-                if a.save_answer != Some(false) {
+                // The user's tick on Needs you decides.
+                let remember: bool = sqlx::query_scalar("SELECT remember FROM requests WHERE id = ?")
+                    .bind(id)
+                    .fetch_one(&app.db)
+                    .await?;
+                if remember {
                     save_answer(&app.db, message, &answer).await?;
                 }
                 format!("The user answered: {answer}")
