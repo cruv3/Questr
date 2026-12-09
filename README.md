@@ -62,16 +62,22 @@ Questr never sends an application or an email unless you start it.
 ```bash
 git clone https://github.com/cruv3/Questr.git
 cd Questr
-docker compose up -d --build
+docker compose pull
+docker compose up -d
 ```
 
-The first build takes a few minutes. Then open **http://localhost:8080**.
+This downloads the ready-made image (`ghcr.io/cruv3/questr`, for amd64 and
+arm64) and starts it. Then open **http://localhost:8080**.
 
 If port 8080 is taken, pick another one:
 
 ```bash
-QUESTR_HOST_PORT=8096 docker compose up -d --build
+QUESTR_HOST_PORT=8096 docker compose up -d
 ```
+
+To stay on one release instead of the newest, set `QUESTR_VERSION`, for
+example `QUESTR_VERSION=0.1.0`. To build the image yourself from the code,
+run `docker compose up -d --build` instead (takes a few minutes).
 
 ## Set up Questr
 
@@ -143,12 +149,15 @@ sidebar under *Set up*.
 
 ## Update, data and backups
 
-To update:
+To update to the newest release:
 
 ```bash
 git pull
-docker compose up -d --build
+docker compose pull
+docker compose up -d
 ```
+
+The [releases](https://github.com/cruv3/Questr/releases) list what changed.
 
 All data lives in the `questr-data` volume (mounted at `/data`): the
 database, your documents, the Codex login, the browser profile with your
@@ -171,6 +180,7 @@ Almost everything is set in the web UI (**Settings**, **Sources**,
 | Variable | Default | What it does |
 |---|---|---|
 | `QUESTR_HOST_PORT` | `8080` | Port on your computer (used by `compose.yaml`) |
+| `QUESTR_VERSION` | `latest` | Image release to run, for example `0.1.0` (used by `compose.yaml`) |
 | `QUESTR_SECRET_KEY` | made on first start | 64 hex characters; encrypts the mail password. Without it, the key is kept in `/data/secret.key`. |
 | `RUST_LOG` | `info` | More detail in `docker logs`, for example `debug,sqlx=warn` |
 

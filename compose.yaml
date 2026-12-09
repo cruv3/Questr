@@ -1,9 +1,11 @@
 services:
   questr:
+    # The ready-made image. QUESTR_VERSION pins a release, for example 0.1.0.
+    image: ghcr.io/cruv3/questr:${QUESTR_VERSION:-latest}
+    # Used only with `docker compose up --build` (development).
     build:
       context: .
       dockerfile: docker/Dockerfile
-    image: questr:local
     container_name: questr
     restart: unless-stopped
     ports:
