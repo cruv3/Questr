@@ -663,6 +663,7 @@ pub async fn call(app: &AppState, step_id: i64, job_id: i64, name: &str, args: V
 }
 
 async fn get_application(app: &AppState, step_id: i64, job_id: i64) -> anyhow::Result<Value> {
+    crate::sources::bundesagentur::fill_details(&app.db, job_id).await?;
     let Some(detail) = jobs::job_detail(&app.db, job_id).await? else {
         return Ok(tool_text("The job no longer exists. Stop.", true));
     };
@@ -766,7 +767,12 @@ async fn get_application(app: &AppState, step_id: i64, job_id: i64) -> anyhow::R
             "company": job.company,
             "location": job.location,
             "language": detail.language,
+            "applyUrl": detail.apply_url,
+            "companySite": detail.company_site,
         },
+        "whereToApply": crate::sources::bundesagentur::reference(&job.url).map(|_| {
+            "A posting of the Arbeitsagentur: its page shows the contact data only after a captcha. Try in this order: applyUrl (the same posting on another site); a link or email address in the posting text (get_job); the same posting on companySite (its career page, by title or reference number); only then the Arbeitsagentur page, and for its captcha ask_user with kind captcha."
+        }),
         "files": files,
         "coverLetterText": letter_text,
         "savedAnswers": answers,

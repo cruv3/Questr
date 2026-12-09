@@ -256,7 +256,83 @@ function SourceList({ view }: { view: SourcesView }) {
       )}
       {view.sources.length === 0 && <div className="source-list"><EmailSource /></div>}
       <AddSource view={view} />
+      <Suggestions view={view} />
     </section>
+  );
+}
+
+/** Job sites an agent found for the user, to add or dismiss. */
+function Suggestions({ view }: { view: SourcesView }) {
+  const [open, setOpen] = useState(false);
+  const start = useMutation({ mutationFn: api.discoverSources });
+  const add = useMutation({ mutationFn: api.addSuggestion });
+  const dismiss = useMutation({ mutationFn: api.dismissSuggestion });
+  const task = view.discover;
+  const running = task !== null && (task.status === 'running' || task.status === 'queued');
+  const error = start.error ?? add.error ?? dismiss.error;
+  return (
+    <div className="suggestions">
+      <div className="suggestions-head">
+        <div className="list-main">
+          <strong>Find more job sites</strong>
+          <span className="muted small">
+            An agent looks for job boards that fit your field and places, checks that they list fitting jobs, and
+            suggests them here. Uses tokens.
+          </span>
+        </div>
+        <button
+          className="quiet"
+          disabled={running || start.isPending || view.plan.terms.length === 0}
+          onClick={() => start.mutate()}
+        >
+          {running ? <LoaderCircle size={14} className="spin" /> : <Search size={14} />}{' '}
+          {running ? 'Looking…' : 'Find sites'}
+        </button>
+      </div>
+      {task && (
+        <div className="source-meta muted small">
+          <span className={task.status === 'failed' ? 'error' : undefined}>
+            {running
+              ? (task.activity ?? 'Starting')
+              : `Last search ${timeAgo(task.finishedAt ?? task.createdAt)}${task.status === 'failed' ? ' · failed' : task.result ? `: ${task.result}` : ''}`}
+          </span>
+          <button className="link" onClick={() => setOpen(!open)}>
+            {open ? 'Hide' : 'Show'} agent log
+          </button>
+        </div>
+      )}
+      {task?.status === 'failed' && task.error && <p className="error small">{task.error}</p>}
+      {error && <p className="error small">{error.message}</p>}
+      {task && open && <TaskLog task={task} />}
+      {view.suggestions.length > 0 && (
+        <div className="presets">
+          {view.suggestions.map((s) => (
+            <div className="preset" key={s.id}>
+              <div className="list-main">
+                <strong>
+                  {s.name}{' '}
+                  <a href={s.url} target="_blank" rel="noreferrer" className="muted small">
+                    {s.url.replace(/^https?:\/\/(www\.)?/, '')} <ExternalLink size={10} />
+                  </a>
+                </strong>
+                <span className="muted small">{s.reason}</span>
+              </div>
+              <button disabled={add.isPending} onClick={() => add.mutate(s.id)} title="Questr learns how to read it">
+                <Plus size={14} /> Add
+              </button>
+              <button
+                className="quiet icon"
+                title="Not for me"
+                disabled={dismiss.isPending}
+                onClick={() => dismiss.mutate(s.id)}
+              >
+                <X size={14} />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 

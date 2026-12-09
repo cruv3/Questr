@@ -40,4 +40,5 @@ export const TASK_LABEL: Record<TaskKind, string> = {
   triage: 'Sorting',
   ideas: 'Reviewing the profile',
   mail: 'Checking email',
+  discover: 'Looking for job sites',
 };

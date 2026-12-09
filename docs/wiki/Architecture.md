@@ -573,9 +573,33 @@ search plan ──► scan each source ──► new listings ──► triage �
   regular expression for listing links). Recipes use no logins and no
   cookies. A recipe without `{query}` is a feed; Questr then keeps listings
   whose title matches a term.
-- **Known sites** come with a recipe (`sources/presets.rs`): the
-  Bundesagentur für Arbeit (its public API, without private recruitment
-  agencies, postings of the last 14 days) and Arbeitnow (a feed).
+- **Known sites** come with a recipe (`sources/presets.rs`), chosen for
+  Germany and remote work: the Bundesagentur für Arbeit (its public API,
+  without private recruitment agencies, postings of the last 14 days),
+  StepStone (HTML search pages; home office filter for remote), Arbeitnow
+  (a feed), Workable and FreeHire (public APIs, all of Germany, because
+  Workable matches cities only exactly), Berlin Startup Jobs (the site's
+  WordPress API) and Himalayas (remote jobs open to people in Germany).
+  Indeed blocks requests without a browser, so it is a browser source. We
+  Work Remotely answers Questr with a Cloudflare check and is left out;
+  Questr does not get around such checks. An ignored test
+  (`live_presets_find_listings`) runs every preset against the real site.
+- **Arbeitsagentur postings:** the board's web page shows the employer's
+  contact data only after a captcha. Questr reads such a posting through
+  the board's public details API instead (`sources/bundesagentur.rs`, on
+  `get_job` and `get_application`): the full text, the same posting on
+  another site (`jobs.apply_url`) and the website of the employer or
+  agency that placed it (`jobs.company_site`). The apply step tries
+  those, and an address in the text, before it opens the board's page
+  and asks the user to solve its captcha.
+- **Finding new sites:** **Find sites** on the Sources page starts a
+  `discover` task (skill `find-sources`). The agent looks for job boards
+  that fit the user's field, region, remote wish and languages, checks
+  that each lists current fitting postings, and saves up to 8 with
+  `suggest_sources` (name, address, why). They are listed with **Add**
+  (learned like any address, or its preset) and dismiss; a host the user
+  has, was offered or dismissed is never suggested again
+  (`source_suggestions`).
 - **Learning a site:** for any other address, a `learn` task asks an agent
   to find a way in: a JSON API first (in the page's scripts, embedded data,
   or documentation found by web search), then server-rendered HTML. The
@@ -593,7 +617,7 @@ search plan ──► scan each source ──► new listings ──► triage �
   learned again; the learning prompt asks the agent to fit it to the new
   places. Known sites take the place as a parameter and are left alone.
 - **Browser sources:** sites that need a login or a real browser
-  (presets: LinkedIn and XING; or a learned source that failed, with
+  (presets: LinkedIn, XING and Indeed; or a learned source that failed, with
   **Search in the browser**). A `browser_search` task (skill
   `search-browser`) searches the site in Questr's Chrome with the user's
   session, once a day, and reports postings with their full text, because

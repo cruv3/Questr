@@ -273,6 +273,12 @@ impl Clean {
     }
 }
 
+/// A web address without tracking parameters and fragment; for the sites
+/// job alerts come from, the posting's own address.
+pub fn strip_tracking(raw: &str) -> Option<String> {
+    clean(raw).map(Clean::into_url)
+}
+
 /// Query parameters that only track the click.
 fn is_tracking_param(key: &str) -> bool {
     let key = key.to_ascii_lowercase();

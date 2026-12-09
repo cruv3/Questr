@@ -2,6 +2,7 @@
 import type { PresetView } from "./PresetView";
 import type { SearchPlan } from "./SearchPlan";
 import type { SourceView } from "./SourceView";
+import type { SuggestionView } from "./SuggestionView";
 import type { TaskView } from "./TaskView";
 
 export type SourcesView = { plan: SearchPlan, sources: Array<SourceView>, 
@@ -24,4 +25,12 @@ intervalHours: number, minScore: number,
 /**
  * A scan is running right now.
  */
-scanning: boolean, };
+scanning: boolean, 
+/**
+ * Job sites an agent suggested, not added or dismissed yet.
+ */
+suggestions: Array<SuggestionView>, 
+/**
+ * The newest search for new job sites.
+ */
+discover: TaskView | null, };

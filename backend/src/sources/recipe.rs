@@ -321,15 +321,25 @@ pub fn parse_json(recipe: &Recipe, value: &Value) -> Result<Vec<Listing>, String
     let mut listings = Vec::new();
     for item in items {
         let url = render_complete(&f.url, item).unwrap_or_default();
-        let title = render(&f.title, item);
-        if !url.starts_with("http") || title.is_empty() {
+        // Some APIs give HTML entities in plain fields ("Go &amp; Kubernetes").
+        let title = decode_entities(&render(&f.title, item));
+        if !url.starts_with("http") || title.trim().is_empty() {
             continue;
         }
+        let mut company = opt(&f.company, item).map(|v| clip(&decode_entities(&v), 200));
+        // "Backend Developer // Acme GmbH": the company is in the title.
+        let title = match (&company, title.rsplit_once(" // ")) {
+            (None, Some((t, c))) if !t.trim().is_empty() && !c.trim().is_empty() => {
+                company = Some(clip(c, 200));
+                t.to_string()
+            }
+            _ => title,
+        };
         listings.push(Listing {
             url,
             title: clip(&title, 300),
-            company: opt(&f.company, item).map(|v| clip(&v, 200)),
-            location: opt(&f.location, item).map(|v| clip(&v, 200)),
+            company,
+            location: opt(&f.location, item).map(|v| clip(&decode_entities(&v), 200)),
             description: opt(&f.description, item).map(|v| html_text(&v)),
             posted: opt(&f.posted, item).map(|v| clip(&v, 40)),
             external_id: opt(&f.id, item).map(|v| clip(&v, 120)),
@@ -497,8 +507,8 @@ fn render_complete(template: &str, item: &Value) -> Option<String> {
 
 fn truthy(value: &str) -> Option<bool> {
     match value.trim().to_ascii_lowercase().as_str() {
-        "true" | "yes" | "1" | "ja" => Some(true),
-        "false" | "no" | "0" | "nein" => Some(false),
+        "true" | "yes" | "1" | "ja" | "remote" => Some(true),
+        "false" | "no" | "0" | "nein" | "on_site" | "onsite" | "on-site" | "office" => Some(false),
         _ => None,
     }
 }
@@ -525,12 +535,15 @@ fn type_name(value: &Value) -> &'static str {
 static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)<[^>]*>").unwrap());
 static SPACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[ \t\u{a0}]+").unwrap());
 static BLANK_LINES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\n\s*\n\s*(\n\s*)+").unwrap());
+static STYLE_OR_SCRIPT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?is)<style\b.*?</style\s*>|<script\b.*?</script\s*>").unwrap());
 static BLOCK_END: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)<(br|/p|/div|/li|/h[1-6]|/tr)\b[^>]*>").unwrap());
 
 /// Plain text from a bit of HTML (or plain text, which stays as it is).
 pub fn html_text(html: &str) -> String {
-    let text = BLOCK_END.replace_all(html, "$0\n");
+    let html = STYLE_OR_SCRIPT.replace_all(html, " ");
+    let text = BLOCK_END.replace_all(&html, "$0\n");
     let text = TAG.replace_all(&text, " ");
     let text = decode_entities(&text);
     let text = SPACE.replace_all(&text, " ");
@@ -540,7 +553,18 @@ pub fn html_text(html: &str) -> String {
         .into_owned()
 }
 
+static NUMERIC_ENTITY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"&#(x[0-9a-fA-F]{1,6}|[0-9]{1,7});").unwrap());
+
 fn decode_entities(text: &str) -> String {
+    // "&#8217;" and "&#x2019;" first; "&amp;" stays last below.
+    let text = NUMERIC_ENTITY.replace_all(text, |c: &regex::Captures| {
+        let n = &c[1];
+        let code = match n.strip_prefix('x') {
+            Some(hex) => u32::from_str_radix(hex, 16).ok(),
+            None => n.parse().ok(),
+        };
+        code.and_then(char::from_u32).map_or_else(|| c[0].to_string(), |ch| ch.to_string())
+    });
     text.replace("&nbsp;", " ")
         .replace("&lt;", "<")
         .replace("&gt;", ">")
@@ -678,12 +702,20 @@ mod tests {
 mod live {
     use super::*;
 
+    /// The first page for the search, or, when it is empty, for the same
+    /// search in English (some sites have few German postings).
     async fn first_page(recipe: &Recipe, search: Search) -> Vec<Listing> {
-        let address = recipe.address(&search, 0);
-        let listings = fetch_page(&client(), recipe, &address).await.unwrap();
-        println!("{address}: {} listings", listings.len());
-        for l in listings.iter().take(3) {
-            println!("  {l:?}");
+        let mut listings = Vec::new();
+        for query in [search.query.as_str(), "Software Engineer"] {
+            let address = recipe.address(&Search { query: query.into(), ..search.clone() }, 0);
+            listings = fetch_page(&client(), recipe, &address).await.unwrap();
+            println!("{address}: {} listings", listings.len());
+            for l in listings.iter().take(3) {
+                println!("  {l:?}");
+            }
+            if !listings.is_empty() {
+                break;
+            }
         }
         listings
     }
@@ -711,7 +743,12 @@ mod live {
                     ..city
                 };
                 let listings = first_page(&recipe, remote).await;
-                assert!(listings.iter().any(|l| l.remote == Some(true)), "{}", preset.name);
+                assert!(!listings.is_empty(), "{} (remote)", preset.name);
+                // A site with its own remote filter may not say so per
+                // listing; otherwise the listings must.
+                if recipe.fields.remote.is_some() {
+                    assert!(listings.iter().any(|l| l.remote == Some(true)), "{}", preset.name);
+                }
             }
         }
     }

@@ -997,3 +997,8 @@ button.list-row.task-row:hover { background: var(--surface-2); }
 .mail-text { margin-top: 8px; padding: 10px 12px; border-radius: 8px; background: rgba(127, 127, 127, 0.08); }
 .mail-text p { margin: 0 0 8px; }
 .mail-text pre { margin: 0; white-space: pre-wrap; word-break: break-word; font: inherit; font-size: 13px; max-height: 420px; overflow: auto; }
+
+/* Job sites an agent suggested */
+.suggestions { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
+.suggestions-head { display: flex; gap: 12px; align-items: center; }
+.suggestions .preset strong a { font-weight: normal; }

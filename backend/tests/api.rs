@@ -914,3 +914,56 @@ async fn job_alerts_by_email() {
     // The new job still waits for triage, so nothing is kept yet.
     assert_eq!(scan["kept"], Value::Null);
 }
+
+#[tokio::test]
+async fn new_job_sites_are_suggested_once() {
+    let (app, state) = app().await;
+    let db = &state.db;
+    let (status, _) = call(&app, "POST", "/api/sources/discover", None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "needs search terms");
+    call(&app, "PUT", "/api/sources/plan", Some(json!({ "terms": ["Rust Entwickler"] }))).await;
+    let (status, _) = call(&app, "POST", "/api/sources/discover", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = call(&app, "POST", "/api/sources/discover", None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "one at a time");
+
+    let (_, view) = call(&app, "GET", "/api/sources", None).await;
+    let task_id = view["discover"]["id"].as_i64().unwrap();
+    sqlx::query("UPDATE tasks SET status = 'running', token = 'disc' WHERE id = ?")
+        .bind(task_id)
+        .execute(db)
+        .await
+        .unwrap();
+    let (err, text) = tool(
+        &app,
+        "disc",
+        "suggest_sources",
+        json!({ "sites": [
+            { "name": "StepStone", "url": "https://www.stepstone.de/jobs", "reason": "big" },
+            { "name": "Rust Jobs", "url": "https://rustjobs.example/", "reason": "Rust jobs in Germany" },
+            { "name": "Again", "url": "https://jobs.rustjobs.example/", "reason": "same site" },
+        ] }),
+    )
+    .await;
+    assert!(!err && text.contains("Saved 1") && text.contains("stepstone.de/jobs"), "{text}");
+
+    let (_, view) = call(&app, "GET", "/api/sources", None).await;
+    let suggestions = view["suggestions"].as_array().unwrap();
+    assert_eq!(suggestions.len(), 1);
+    let id = suggestions[0]["id"].as_i64().unwrap();
+    let (status, added) = call(&app, "POST", &format!("/api/sources/suggestions/{id}/add"), None).await;
+    assert_eq!(status, StatusCode::OK, "{added}");
+    let (_, view) = call(&app, "GET", "/api/sources", None).await;
+    assert_eq!(view["suggestions"], json!([]));
+    assert_eq!(view["sources"][0]["status"], "learning");
+
+    // Neither added nor dismissed sites come back.
+    let (_, text) = tool(
+        &app,
+        "disc",
+        "suggest_sources",
+        json!({ "sites": [{ "name": "Rust Jobs", "url": "https://rustjobs.example/de", "reason": "x" }] }),
+    )
+    .await;
+    assert!(text.contains("Saved 0"), "{text}");
+}

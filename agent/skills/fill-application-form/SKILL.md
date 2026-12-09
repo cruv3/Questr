@@ -21,6 +21,16 @@ application cannot be taken back.
 2. Call `get_profile` for the facts about the user.
 3. Open a new tab (`browser_tabs` with action `new`) with the job's
    address. Do not use or close tabs you did not open.
+   - If `get_application` has `whereToApply` (postings of the
+     Arbeitsagentur), follow its order instead: its page shows the
+     contact data only after a captcha, and most postings can be applied
+     for elsewhere. `applyUrl` is the same posting on another site; the
+     posting text (`get_job`) may name an email address or a link;
+     `companySite` is the website of the employer or the agency that
+     placed it, whose career page usually has the same posting (search it
+     by title or reference number). Make sure it is the same job (title,
+     place, company). Open the Arbeitsagentur page only when none of
+     these works.
 
 ## 2. Find the form
 

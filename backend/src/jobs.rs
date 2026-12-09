@@ -220,6 +220,11 @@ pub struct JobDetail {
     pub job: JobSummary,
     pub language: Option<String>,
     pub description: Option<String>,
+    /// The same posting on another site, where one can apply without the
+    /// job board's captcha (Arbeitsagentur postings).
+    pub apply_url: Option<String>,
+    /// The website of the employer or agency that placed the posting.
+    pub company_site: Option<String>,
     pub pros: Vec<String>,
     pub cons: Vec<String>,
     /// Newest first.
@@ -471,8 +476,14 @@ pub async fn job_detail(db: &SqlitePool, job_id: i64) -> anyhow::Result<Option<J
     let Some(job) = job_summary(db, job_id).await? else {
         return Ok(None);
     };
-    let (language, description, details): (Option<String>, Option<String>, Option<String>) =
-        sqlx::query_as("SELECT language, description, score_details FROM jobs WHERE id = ?")
+    #[allow(clippy::type_complexity)]
+    let (language, description, details, apply_url, company_site): (
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    ) = sqlx::query_as("SELECT language, description, score_details, apply_url, company_site FROM jobs WHERE id = ?")
             .bind(job_id)
             .fetch_one(db)
             .await?;
@@ -504,6 +515,8 @@ pub async fn job_detail(db: &SqlitePool, job_id: i64) -> anyhow::Result<Option<J
         job,
         language,
         description,
+        apply_url,
+        company_site,
         runs: run_views(db, rows).await?,
         documents: docs
             .into_iter()

@@ -10,6 +10,7 @@
 //!   texts, and it saves the full scoring for the jobs that matter.
 //! - **ideas**: review the profile and the search and suggest improvements
 //!   (see `crate::ideas`).
+//! - **discover**: look for new job sites and suggest them (`discover.rs`).
 //! - **mail**: check the inbox for answers to applications (see
 //!   `crate::mail`), and for the jobs in job alert mails when that source
 //!   is on (`alerts.rs`).
@@ -51,6 +52,8 @@ pub enum TaskKind {
     Triage,
     Ideas,
     Mail,
+    /// Look for new job sites that fit the user (`discover.rs`).
+    Discover,
 }
 
 impl TaskKind {
@@ -62,6 +65,7 @@ impl TaskKind {
             Self::Triage => "triage",
             Self::Ideas => "ideas",
             Self::Mail => "mail",
+            Self::Discover => "discover",
         }
     }
     pub fn parse(s: &str) -> Option<Self> {
@@ -72,6 +76,7 @@ impl TaskKind {
             "triage" => Self::Triage,
             "ideas" => Self::Ideas,
             "mail" => Self::Mail,
+            "discover" => Self::Discover,
             _ => return None,
         })
     }
@@ -83,6 +88,7 @@ impl TaskKind {
             Self::Triage => "triage-jobs",
             Self::Ideas => "review-profile",
             Self::Mail => "check-mail",
+            Self::Discover => "find-sources",
         }
     }
     /// Tasks that need Questr's Chrome.
@@ -97,6 +103,7 @@ impl TaskKind {
             Self::Triage => 10 * 60,
             Self::Ideas => 15 * 60,
             Self::Mail => 15 * 60,
+            Self::Discover => 20 * 60,
         })
     }
 }
@@ -373,6 +380,7 @@ pub async fn prompt(db: &SqlitePool, row: &TaskRow) -> anyhow::Result<String> {
         ),
         TaskKind::Ideas => crate::ideas::prompt(),
         TaskKind::Mail => crate::mail::prompt(db, row).await?,
+        TaskKind::Discover => super::discover::prompt(db).await?,
     })
 }
 
@@ -508,6 +516,7 @@ pub fn tools(kind: TaskKind) -> Vec<Value> {
         ],
         TaskKind::Ideas => crate::ideas::tools(),
         TaskKind::Mail => crate::mail::tools(),
+        TaskKind::Discover => super::discover::tools(),
     }
 }
 
@@ -523,6 +532,9 @@ pub async fn call(app: &AppState, ctx: &TaskContext, name: &str, args: Value) ->
     }
     if ctx.kind == TaskKind::Mail {
         return crate::mail::call(app, ctx.task_id, name, args).await;
+    }
+    if ctx.kind == TaskKind::Discover {
+        return super::discover::call(app, ctx.task_id, name, args).await;
     }
     match name {
         "get_search_plan" => {
@@ -1021,6 +1033,7 @@ pub async fn finish(
                 .await?;
         }
         Some(TaskKind::Mail) => crate::mail::finish(db, row, &mut status, &mut error).await?,
+        Some(TaskKind::Discover) => super::discover::finish(db, row, &mut status, &mut error).await?,
         Some(TaskKind::Ideas) => {
             if status == "done" && result.is_empty() {
                 status = "failed";

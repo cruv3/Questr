@@ -13,6 +13,8 @@
 //! The scheduler is in `scanner.rs`, the agent tasks in `tasks.rs`.
 
 pub mod alerts;
+pub mod bundesagentur;
+pub mod discover;
 pub mod presets;
 pub mod recipe;
 pub mod scanner;
@@ -261,6 +263,10 @@ pub struct SourcesView {
     pub min_score: u32,
     /// A scan is running right now.
     pub scanning: bool,
+    /// Job sites an agent suggested, not added or dismissed yet.
+    pub suggestions: Vec<discover::SuggestionView>,
+    /// The newest search for new job sites.
+    pub discover: Option<tasks::TaskView>,
 }
 
 // ---------------------------------------------------------------- rows
@@ -579,6 +585,8 @@ pub async fn view(app: &AppState) -> anyhow::Result<SourcesView> {
         interval_hours: settings.search.interval_hours,
         min_score: settings.search.min_score,
         scanning: app.scanner.is_scanning(),
+        suggestions: discover::open_suggestions(db).await?,
+        discover: discover::latest_task(db).await?,
     })
 }
 

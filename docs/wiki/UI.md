@@ -173,8 +173,14 @@ What Questr searches for, and where.
   the card says so and what to do; the Assistant mentions it once per
   chat too.
 - **Add a source** by its address. Known sites (Bundesagentur für Arbeit,
-  Arbeitnow, the web search, LinkedIn, XING, job alerts by email) are
-  offered with one click.
+  StepStone, Arbeitnow, Workable, FreeHire, Berlin Startup Jobs,
+  Himalayas, the web search, LinkedIn, XING, Indeed, job alerts by email)
+  are offered with one click.
+- **Find more job sites**: **Find sites** has an agent look for job
+  boards that fit the user and check them. Its suggestions are listed
+  with the reason ("Rust and embedded jobs in Germany; 12 current
+  postings") and **Add** or dismiss; the last search and its log are
+  shown above them.
 - **Sorting new jobs**: the triage runs with their result ("14 kept, 26
   skipped") and their logs.
 - **Search now** in the header searches all sources at once.

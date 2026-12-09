@@ -145,6 +145,9 @@ pub fn router(state: AppState) -> Router {
             axum::routing::patch(sources::update).delete(sources::delete),
         )
         .route("/sources/{id}/learn", post(sources::learn))
+        .route("/sources/discover", post(sources::discover::start))
+        .route("/sources/suggestions/{id}/add", post(sources::discover::add))
+        .route("/sources/suggestions/{id}/dismiss", post(sources::discover::dismiss))
         .route("/tasks/{id}/log", get(sources::task_log))
         .route("/tasks/{id}/stop", post(sources::stop_task))
         .route("/tasks/{id}/steer", post(sources::steer_task))

@@ -5,7 +5,16 @@ import type { EmailView } from "./EmailView";
 import type { JobSummary } from "./JobSummary";
 import type { RunView } from "./RunView";
 
-export type JobDetail = { job: JobSummary, language: string | null, description: string | null, pros: Array<string>, cons: Array<string>, 
+export type JobDetail = { job: JobSummary, language: string | null, description: string | null, 
+/**
+ * The same posting on another site, where one can apply without the
+ * job board's captcha (Arbeitsagentur postings).
+ */
+applyUrl: string | null, 
+/**
+ * The website of the employer or agency that placed the posting.
+ */
+companySite: string | null, pros: Array<string>, cons: Array<string>, 
 /**
  * Newest first.
  */

@@ -350,6 +350,7 @@ async fn get_profile(app: &AppState) -> anyhow::Result<Value> {
 }
 
 async fn get_job(app: &AppState, ctx: &StepContext) -> anyhow::Result<Value> {
+    sources::bundesagentur::fill_details(&app.db, ctx.job_id).await?;
     let Some(detail) = jobs::job_detail(&app.db, ctx.job_id).await? else {
         return Ok(tool_text("The job no longer exists.", true));
     };
@@ -365,6 +366,8 @@ async fn get_job(app: &AppState, ctx: &StepContext) -> anyhow::Result<Value> {
         "scoreSummary": job.score_summary,
         "pros": detail.pros,
         "cons": detail.cons,
+        "applyUrl": detail.apply_url,
+        "companySite": detail.company_site,
     });
     Ok(tool_text(serde_json::to_string_pretty(&value)?, false))
 }
@@ -496,6 +499,8 @@ mod tests {
             tasks::TaskKind::BrowserSearch,
             tasks::TaskKind::Triage,
             tasks::TaskKind::Ideas,
+            tasks::TaskKind::Mail,
+            tasks::TaskKind::Discover,
         ] {
             for tool in tasks::tools(kind) {
                 let s = tool["inputSchema"].to_string();
