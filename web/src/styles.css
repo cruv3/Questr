@@ -1028,3 +1028,6 @@ nav > .nav-section:first-child .nav-group { margin-top: 0; }
 .next-list { margin: 10px 0 6px; padding-left: 18px; display: grid; gap: 6px; }
 .done-value a { color: var(--accent); }
 .signin-steps > button { margin-top: 10px; }
+.card.needs { border-color: rgba(227, 160, 8, 0.45); }
+.checklist-title { margin: 18px 0 0; font-size: 13px; font-weight: 600; color: var(--muted); }
+.done-list li:not(.ok) .done-icon { color: var(--warn); }

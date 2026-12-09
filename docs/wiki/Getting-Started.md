@@ -45,7 +45,13 @@ and try again. With an API key, click **Use an OpenAI API key instead**.
 **Profile & search.** Drop your CV: Questr reads it and fills in your
 profile. Say in your own words what you look for ("backend jobs, remote or
 near Cologne, no consulting"). Click **Build from my profile** and check
-the search terms and places it suggests, and which job sites are on.
+the search terms and places it suggests. Under **Where to search**, add at
+least one job site with **Add**: the Bundesagentur für Arbeit, StepStone
+and Arbeitnow need no login. More sites are on the **Sources** page.
+
+Questr needs all three (a CV, search terms and a job site) before it can
+find jobs. The first step gets its check mark only then, and the setup
+cannot be finished without them.
 
 **Rate jobs.** Questr searches and shows found jobs one by one. Swipe
 right if you like a job, left if not (and say why with a chip). After five

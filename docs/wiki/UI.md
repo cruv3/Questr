@@ -232,7 +232,10 @@ the work that needs judgment and answers in a sentence or two.
 
 1. **Profile & search:** drop a CV (the agent fills in the profile), what
    you look for in your own words, the search plan (the agent can build it
-   from the profile), and a switch per site.
+   from the profile), and a switch per site. While no site is on, the
+   card offers the first known sites with one-click **Add** buttons.
+   The step counts as done only when the profile has a CV, the plan has
+   search terms and a job site is on (`SetupView.missing`).
 2. **Rate jobs:** one job card at a time (title, company, place, score,
    pros and cons, source). Swipe or press → (would apply), ← (would not), ↑
    (not sure); Z takes the last one back. After a rating, optional reason
@@ -246,7 +249,11 @@ the work that needs judgment and answers in a sentence or two.
    letter, shown as PDFs. "Looks good", or feedback chips ("Too formal",
    "Too long") and a note: the agent updates the writing style when the
    wish holds for every application, and writes that document again.
-4. **Done:** a summary, then the optional extras (a mailbox; logins for
+4. **Done:** what Questr needs (CV, search terms, a site); while one is
+   missing the page says "Not ready yet", offers **Back to Profile &
+   search** and has no Finish button (the API refuses `finished: true`
+   too). When ready: what makes results better (learned rules, approved
+   writing), then the optional extras (a mailbox; logins for
    sites searched with the user's account, when such a source is on) with
    links to where they are set up, and a short "How you use Questr from now
    on" (Needs you, Jobs, Activity, Assistant). Finishing resumes Questr if

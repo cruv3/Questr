@@ -154,6 +154,50 @@ pub struct SetupView {
     pub finished: bool,
     /// Nothing runs while Questr is paused, not even the sample documents.
     pub paused: bool,
+    /// What must be set up before Questr can find jobs; the setup cannot
+    /// be finished while this is not empty.
+    pub missing: Vec<SetupNeed>,
+}
+
+/// Something Questr cannot work without.
+#[derive(Serialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum SetupNeed {
+    /// A CV (or a profile built in the chat): every application comes from it.
+    Cv,
+    /// Search terms: without them no search starts.
+    SearchTerms,
+    /// A job site that is on (a job alert mailbox alone does not count).
+    Source,
+}
+
+impl SetupNeed {
+    fn text(self) -> &'static str {
+        match self {
+            Self::Cv => "a CV",
+            Self::SearchTerms => "search terms",
+            Self::Source => "a job site that is on",
+        }
+    }
+}
+
+/// What is still missing before Questr can find jobs.
+pub async fn missing(db: &SqlitePool) -> anyhow::Result<Vec<SetupNeed>> {
+    let mut out = Vec::new();
+    if profile::load(db).await?.master_cv.trim().is_empty() {
+        out.push(SetupNeed::Cv);
+    }
+    if crate::sources::load_plan(db).await?.terms.is_empty() {
+        out.push(SetupNeed::SearchTerms);
+    }
+    let sites: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sources WHERE enabled = 1 AND kind != 'email'")
+        .fetch_one(db)
+        .await?;
+    if sites == 0 {
+        out.push(SetupNeed::Source);
+    }
+    Ok(out)
 }
 
 #[derive(Deserialize, TS)]
@@ -392,6 +436,7 @@ async fn view(app: &AppState) -> anyhow::Result<SetupView> {
         letter_approved: state.letter_approved,
         finished: state.finished_at.is_some(),
         paused: crate::settings::paused(&app.db).await?,
+        missing: missing(&app.db).await?,
     })
 }
 
@@ -565,6 +610,14 @@ pub async fn patch(State(app): State<AppState>, Json(req): Json<SetupPatch>) -> 
     }
     match req.finished {
         Some(true) => {
+            let missing = missing(&app.db).await?;
+            if !missing.is_empty() {
+                let list: Vec<&str> = missing.iter().map(|m| m.text()).collect();
+                return Err(ApiError::bad_request(format!(
+                    "Questr cannot find jobs yet. Still missing: {}.",
+                    list.join(", ")
+                )));
+            }
             state.finished_at = Some(now());
             state.step = SetupStep::Done;
         }

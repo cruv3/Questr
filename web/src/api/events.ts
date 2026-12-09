@@ -65,7 +65,11 @@ export function useLiveEvents() {
     const flush = () => {
       timer = undefined;
       refresh(queryClient, all ? null : [...changedJobs]);
-      if (all || sources) queryClient.invalidateQueries({ queryKey: ['sources'] });
+      if (all || sources) {
+        queryClient.invalidateQueries({ queryKey: ['sources'] });
+        // Sites and search terms decide whether the setup can be finished.
+        queryClient.invalidateQueries({ queryKey: ['setup'] });
+      }
       // Reviews are tasks too: their progress comes with sourcesChanged.
       if (all || sources) queryClient.invalidateQueries({ queryKey: ['ideas'] });
       if (all) queryClient.invalidateQueries({ queryKey: ['chat'] });

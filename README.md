@@ -41,7 +41,10 @@ Open http://localhost:8080 (if port 8080 is taken, start with
 1. **Sign in** Questr's AI with your ChatGPT account: click the button,
    open the link and enter the code it shows.
 2. **Profile & search:** drop your CV, say what you look for, check the
-   search.
+   search terms and places, and add at least one job site (one click each,
+   for example the Bundesagentur für Arbeit or StepStone). Without a CV,
+   search terms and a job site, Questr cannot find jobs, so the setup
+   cannot be finished without them.
 3. **Rate jobs:** swipe through a few found jobs so Questr learns what
    fits.
 4. **CV & letter:** check a sample cover letter and CV and say what to

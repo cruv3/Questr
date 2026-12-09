@@ -116,10 +116,8 @@ export function SetupPage() {
             {v.step === 'jobs' && (
               <JobsStep view={v} chat={chat.data} onBack={() => go('profile')} onNext={() => go('documents')} />
             )}
-            {v.step === 'documents' && (
-              <DocumentsStep view={v} onBack={() => go('jobs')} onNext={() => go('done')} />
-            )}
-            {v.step === 'done' && <DoneStep view={v} onBack={() => go('documents')} />}
+            {v.step === 'documents' && <DocumentsStep view={v} onBack={() => go('jobs')} onNext={() => go('done')} />}
+            {v.step === 'done' && <DoneStep view={v} onBack={() => go('documents')} onFirst={() => go('profile')} />}
           </>
         )}
       </div>
@@ -155,7 +153,7 @@ export function SetupPage() {
 function stepDone(view: SetupView, step: SetupStep): boolean {
   switch (step) {
     case 'profile':
-      return view.step !== 'profile';
+      return view.missing.length === 0;
     case 'jobs':
       return view.rules.length > 0;
     case 'documents':
@@ -260,7 +258,9 @@ function ProfileStep({ view, chat, onNext }: { view: SetupView; chat?: ChatView;
         <div className="card-head">
           <div>
             <h2>Your CV</h2>
-            <p className="muted">Questr writes every application from it, so it should have all your jobs and skills.</p>
+            <p className="muted">
+              Questr writes every application from it, so it should have all your jobs and skills.
+            </p>
           </div>
           {hasCv && (
             <Link className="button quiet" to="/profile">
@@ -285,7 +285,15 @@ function ProfileStep({ view, chat, onNext }: { view: SetupView; chat?: ChatView;
       <StepNav
         onNext={onNext}
         nextLabel="Next: rate jobs"
-        hint={!hasCv ? 'Add your CV first: everything else builds on it.' : !hasPlan ? 'Set up the search to find jobs.' : undefined}
+        hint={
+          !hasCv
+            ? 'Add your CV first: everything else builds on it.'
+            : !hasPlan
+              ? 'Set up the search to find jobs.'
+              : view.missing.includes('source')
+                ? 'Turn on at least one job site.'
+                : undefined
+        }
       />
     </div>
   );
@@ -357,7 +365,9 @@ function CvUpload({ chatId, busy, replace }: { chatId: number; busy: boolean; re
         ) : (
           <>
             <Upload size={replace ? 15 : 22} />
-            {replace ? 'Replace with a newer CV (PDF or text)' : 'Drop your CV here, or click to choose a file (PDF or text)'}
+            {replace
+              ? 'Replace with a newer CV (PDF or text)'
+              : 'Drop your CV here, or click to choose a file (PDF or text)'}
           </>
         )}
         <input
@@ -438,21 +448,53 @@ function SourceToggles() {
   const sources = useQuery({ queryKey: ['sources'], queryFn: api.sources });
   const toggle = useMutation({
     mutationFn: ({ id, enabled }: { id: number; enabled: boolean }) => api.updateSource(id, { enabled }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['sources'] }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['sources'] });
+      queryClient.invalidateQueries({ queryKey: ['setup'] });
+    },
+  });
+  const add = useMutation({
+    mutationFn: (preset: string) => api.addSource({ preset }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['sources'] });
+      queryClient.invalidateQueries({ queryKey: ['setup'] });
+    },
   });
   const list = sources.data?.sources ?? [];
+  const anyOn = list.some((s) => s.enabled && s.kind !== 'email');
+  // The first known sites are the ones that work without a login or tokens.
+  const suggested = (sources.data?.presets ?? []).slice(0, anyOn ? 0 : 4);
   return (
-    <section className="card">
+    <section className={`card ${anyOn ? '' : 'needs'}`}>
       <div className="card-head">
         <div>
           <h2>Where to search</h2>
-          <p className="muted">Turn off a site that brings you nothing useful. Its jobs stay.</p>
+          <p className="muted">
+            {anyOn
+              ? 'Turn off a site that brings you nothing useful. Its jobs stay.'
+              : 'Questr needs at least one job site. Add one or more with a click:'}
+          </p>
         </div>
         <Link className="button quiet" to="/sources">
-          Add a site
+          {anyOn ? 'Add a site' : 'More sites'}
         </Link>
       </div>
-      {list.length === 0 && <p className="muted">No sites yet. Add one on the Sources page.</p>}
+      {suggested.length > 0 && (
+        <div className="presets">
+          {suggested.map((p) => (
+            <div className="preset" key={p.key}>
+              <div className="list-main">
+                <strong>{p.name}</strong>
+                <span className="muted small">{p.description}</span>
+              </div>
+              <button className="primary" disabled={add.isPending} onClick={() => add.mutate(p.key)}>
+                <Plus size={14} /> Add
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      {add.isError && <p className="error small">{add.error.message}</p>}
       <div className="site-rows">
         {list.map((s) => (
           <div key={s.id} className={`site-row ${s.enabled ? '' : 'off'}`}>
@@ -537,7 +579,9 @@ function JobsStep({
   );
   const toggleReason = (reason: string) => {
     if (!last) return;
-    const reasons = last.reasons.includes(reason) ? last.reasons.filter((r) => r !== reason) : [...last.reasons, reason];
+    const reasons = last.reasons.includes(reason)
+      ? last.reasons.filter((r) => r !== reason)
+      : [...last.reasons, reason];
     setLast({ ...last, reasons });
     rate.mutate({ jobId: last.jobId, rating: last.rating, reasons });
   };
@@ -564,9 +608,7 @@ function JobsStep({
             <EmptyDeck rated={view.rated.length} />
           )}
           {last && <ReasonBar last={last} onToggle={toggleReason} onUndo={() => takeBack(last.jobId)} />}
-          {(rate.isError || unrate.isError) && (
-            <p className="error small">{(rate.error ?? unrate.error)?.message}</p>
-          )}
+          {(rate.isError || unrate.isError) && <p className="error small">{(rate.error ?? unrate.error)?.message}</p>}
         </div>
 
         <div className="swipe-side">
@@ -1105,7 +1147,11 @@ function writingKinds(d: JobDetail): Set<DocumentKind> {
   for (const run of d.runs) {
     if (run.status !== 'queued' && run.status !== 'running') continue;
     for (const step of run.steps) {
-      if ((step.kind === 'cover_letter' || step.kind === 'cv') && (step.status === 'pending' || step.status === 'running')) out.add(step.kind);
+      if (
+        (step.kind === 'cover_letter' || step.kind === 'cv') &&
+        (step.status === 'pending' || step.status === 'running')
+      )
+        out.add(step.kind);
     }
   }
   return out;
@@ -1191,7 +1237,21 @@ function Feedback({
 
 // ---------------------------------------------------------------- 4. done
 
-function DoneStep({ view, onBack }: { view: SetupView; onBack: () => void }) {
+function CheckList({ rows }: { rows: { ok: boolean; label: string; value: ReactNode }[] }) {
+  return (
+    <ul className="done-list">
+      {rows.map((r) => (
+        <li key={r.label} className={r.ok ? 'ok' : ''}>
+          <span className="done-icon">{r.ok ? <Check size={14} /> : <CircleHelp size={14} />}</span>
+          <span className="done-label">{r.label}</span>
+          <span className="done-value">{r.value}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function DoneStep({ view, onBack, onFirst }: { view: SetupView; onBack: () => void; onFirst: () => void }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const profile = useQuery({ queryKey: ['profile'], queryFn: api.profile });
@@ -1213,35 +1273,44 @@ function DoneStep({ view, onBack }: { view: SetupView; onBack: () => void }) {
   const loginSites = sources.data?.sources.filter((s) => s.enabled && s.kind === 'browser').map((s) => s.name) ?? [];
   const places = plan?.places.map((p) => (p.remote ? 'Remote' : `${p.location} +${p.radiusKm} km`)) ?? [];
 
-  const rows: { ok: boolean; label: string; value: ReactNode }[] = [
+  const ready = view.missing.length === 0;
+  const learned = view.rules.length > 0;
+  const approved = view.cvApproved && view.letterApproved;
+  /** What Questr needs to work at all. */
+  const needed: { ok: boolean; label: string; value: ReactNode }[] = [
     {
-      ok: !!profile.data?.masterCv.trim(),
+      ok: !view.missing.includes('cv'),
       label: 'Profile',
-      value: profile.data?.name || 'No CV yet',
+      value: view.missing.includes('cv') ? 'No CV yet' : profile.data?.name || 'CV added',
     },
     {
-      ok: (plan?.terms.length ?? 0) > 0,
+      ok: !view.missing.includes('searchTerms'),
       label: 'Search',
-      value: plan && plan.terms.length > 0 ? `${plan.terms.join(', ')} · ${places.join(', ')}` : 'Not set up',
+      value: plan && plan.terms.length > 0 ? `${plan.terms.join(', ')} · ${places.join(', ')}` : 'No search terms yet',
     },
-    { ok: active.length > 0, label: 'Sites', value: active.length > 0 ? active.join(', ') : 'None active' },
     {
-      ok: view.rules.length > 0,
+      ok: !view.missing.includes('source'),
+      label: 'Sites',
+      value: active.length > 0 ? active.join(', ') : 'No job site is on',
+    },
+  ];
+  /** What makes the results better, but is not needed to start. */
+  const better: { ok: boolean; label: string; value: ReactNode }[] = [
+    {
+      ok: learned,
       label: 'Learned',
-      value:
-        view.rules.length > 0
-          ? `${view.rules.filter((r) => !r.avoid).length} things you want, ${view.rules.filter((r) => r.avoid).length} you avoid`
-          : 'Nothing yet',
+      value: learned
+        ? `${view.rules.filter((r) => !r.avoid).length} things you want, ${view.rules.filter((r) => r.avoid).length} you avoid`
+        : 'Not yet: rate a few jobs so scores fit you better',
     },
     {
-      ok: view.cvApproved && view.letterApproved,
+      ok: approved,
       label: 'Writing',
-      value:
-        view.cvApproved && view.letterApproved
-          ? 'CV and cover letter approved'
-          : view.cvApproved || view.letterApproved
-            ? 'One of the two approved'
-            : 'Not checked yet',
+      value: approved
+        ? 'CV and cover letter approved'
+        : view.cvApproved || view.letterApproved
+          ? 'One of the two approved'
+          : 'Not checked yet: Questr writes in its default style',
     },
   ];
 
@@ -1273,36 +1342,32 @@ function DoneStep({ view, onBack }: { view: SetupView; onBack: () => void }) {
 
   return (
     <div className="setup-step">
-      <section className="card">
-        <h2>{view.finished ? 'Setup is done' : 'Ready to go'}</h2>
+      <section className={`card ${ready ? '' : 'needs'}`}>
+        <h2>{!ready ? 'Not ready yet' : view.finished ? 'Setup is done' : 'Ready to go'}</h2>
         <p className="muted">
-          Questr now searches on its schedule, scores new jobs with what it learned, and writes applications the way you
-          approved. You can come back here any time.
+          {ready
+            ? 'Questr now searches on its schedule, scores new jobs and writes applications when you ask. You can come back here any time.'
+            : 'Questr cannot find jobs until these are set up. Go back to the first step to add them.'}
         </p>
-        <ul className="done-list">
-          {rows.map((r) => (
-            <li key={r.label} className={r.ok ? 'ok' : ''}>
-              <span className="done-icon">{r.ok ? <Check size={14} /> : <CircleHelp size={14} />}</span>
-              <span className="done-label">{r.label}</span>
-              <span className="done-value">{r.value}</span>
-            </li>
-          ))}
-        </ul>
-        {view.paused && <p className="muted small">Finishing also resumes Questr.</p>}
+        <CheckList rows={needed} />
+        {!ready && (
+          <button className="primary" onClick={onFirst}>
+            <ArrowLeft size={14} /> Back to Profile & search
+          </button>
+        )}
+        {ready && (
+          <>
+            <h3 className="checklist-title">Makes results better</h3>
+            <CheckList rows={better} />
+          </>
+        )}
+        {view.paused && ready && <p className="muted small">Finishing also resumes Questr.</p>}
         {finish.isError && <p className="error small">{finish.error.message}</p>}
       </section>
       <section className="card">
         <h2>Optional</h2>
         <p className="muted">Questr works without these. You can set them up later.</p>
-        <ul className="done-list">
-          {extras.map((r) => (
-            <li key={r.label} className={r.ok ? 'ok' : ''}>
-              <span className="done-icon">{r.ok ? <Check size={14} /> : <CircleHelp size={14} />}</span>
-              <span className="done-label">{r.label}</span>
-              <span className="done-value">{r.value}</span>
-            </li>
-          ))}
-        </ul>
+        <CheckList rows={extras} />
       </section>
       <section className="card">
         <h2>How you use Questr from now on</h2>
@@ -1325,8 +1390,9 @@ function DoneStep({ view, onBack }: { view: SetupView; onBack: () => void }) {
       </section>
       <StepNav
         onBack={onBack}
-        onNext={() => finish.mutate()}
+        onNext={ready ? () => finish.mutate() : undefined}
         nextLabel={view.finished ? 'Go to jobs' : 'Finish and start Questr'}
+        hint={ready ? undefined : 'Finish becomes possible once CV, search terms and a job site are set up.'}
       />
     </div>
   );
