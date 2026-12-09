@@ -1,4 +1,4 @@
-# Web UI (draft)
+# Web UI
 
 Goal: the user opens the web UI and sees at once what the agents are doing
 right now, what they did, and what waits for the user.
@@ -317,4 +317,4 @@ newest first, so a problem is found without `docker logs`. Filters
 **Problems** / **Everything**, a text filter, details per line with
 **Copy**, **Copy shown**, **Download** and **Clear**. A page that crashes
 shows a card with **Reload** and **Open the log** in place of a blank
-screen. See [Troubleshooting](Troubleshooting.md).
+screen. See [Troubleshooting](../README.md#troubleshooting) in the README.

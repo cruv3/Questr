@@ -15,7 +15,7 @@ Other people can run it with one Docker container.
   - Email: the user's own mailbox over IMAP/SMTP, through Questr's own
     mail tools (no Gmail plugin; Microsoft mailboxes are not supported)
 - **Shipping:** a single Docker image and docker-compose. It is a public GitHub
-  repo with a good README and a wiki (source files in `docs/wiki/`).
+  repo with a good README (the user docs) and developer docs in `docs/`.
 
 ## The `autojob/` folder
 

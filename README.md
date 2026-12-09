@@ -1,69 +1,221 @@
 # Questr
 
-Questr is a self-hosted AI assistant for your job hunt. It finds jobs, ranks
-how well they match you, writes tailored applications and emails, and fills
-in application forms for you. You stay in control: Questr asks before it
-sends anything.
+**A self-hosted AI assistant for your job hunt.** Questr finds jobs, ranks
+how well each one fits you, writes a tailored cover letter and CV, and fills
+in application forms in a browser you can watch. It runs on your own
+computer in one Docker container, and it never sends anything unless you
+start it.
 
-![Questr's Jobs page](docs/wiki/images/jobs-night.png)
+![Questr's Jobs page: found jobs, scored against your profile](docs/images/jobs-night.png)
 
-> **Status:** in active development. Everything below works today; expect
-> rough edges and changes between versions.
+> **Status:** in active development. Everything described here works today.
+> Expect rough edges and changes between versions.
+
+## Contents
+
+- [What it does](#what-it-does)
+- [What you need](#what-you-need)
+- [Install](#install)
+- [Set up Questr](#set-up-questr)
+- [Every day](#every-day)
+- [Optional extras](#optional-extras)
+- [Safety and privacy](#safety-and-privacy)
+- [Update, data and backups](#update-data-and-backups)
+- [Configuration](#configuration)
+- [Troubleshooting](#troubleshooting)
+- [Development](#development)
+- [License](#license)
 
 ## What it does
 
 - **Finds jobs** on a schedule: the Bundesagentur für Arbeit, Arbeitnow,
-  StepStone and other boards, a web search, LinkedIn/XING/Indeed with your
-  own login, job alert emails, and any site you add (an agent learns how to
-  read it). It can also suggest new sites.
-- **Sorts and scores** every job against your profile and what you taught
-  it by rating example jobs.
-- **Writes** a tailored cover letter and CV (PDF) for the jobs you pick.
-- **Applies** for you: fills in application forms in a shared browser you
-  can watch live, or sends the application by email from your own mailbox
-  (IMAP/SMTP). It asks you when it needs a fact, a login or a captcha.
-- **Tracks replies** in your inbox and marks rejections and questions.
-- **Never sends** an application or an email unless you start it.
+  StepStone and other job boards, a web search, LinkedIn, XING and Indeed
+  with your own login, and job alert emails. Point it at any other site and
+  an agent learns how to read it. Questr can also suggest new sites.
+- **Scores** every job against your profile and against what it learned
+  when you rated example jobs, and tells you why a job scored as it did.
+- **Writes** a cover letter and a CV (PDF) tailored to the job you pick.
+- **Applies** for you: fills in the application form in its own browser,
+  which you can watch live, or sends the application by email from your
+  own mailbox. When it needs a fact, a login or a captcha, it asks you.
+- **Tracks replies** in your inbox and marks rejections, interviews and
+  questions on the job.
+- **Suggests improvements** to your profile and search now and then.
 
-## Quick start
+Questr never sends an application or an email unless you start it.
 
-You need Docker and a ChatGPT account (Plus, Pro or a business plan), or an
-OpenAI API key. Questr's agents run on the Codex CLI.
+## What you need
+
+- A computer that runs Docker (Linux, macOS, or Windows with Docker
+  Desktop) with about 3 GB of free memory.
+- A **ChatGPT account** with Plus, Pro or a business plan, or an **OpenAI
+  API key**. Questr's agents run on the [Codex CLI](https://github.com/openai/codex),
+  which uses that account.
+- Your **CV** as a PDF or a text file. Without one, Questr builds your
+  profile with you in a chat.
+- Optional: an **email account with IMAP and SMTP** (Gmail with an app
+  password, GMX, Web.de, Posteo, your web host, …). Microsoft mailboxes
+  (Outlook, Hotmail) are not supported.
+
+## Install
 
 ```bash
-git clone <this repository>
+git clone https://github.com/cruv3/Questr.git
 cd Questr
 docker compose up -d --build
 ```
 
-Open http://localhost:8080 (if port 8080 is taken, start with
-`QUESTR_HOST_PORT=8096 docker compose up -d` and use that port). The
-**Setup** page guides you through everything:
+The first build takes a few minutes. Then open **http://localhost:8080**.
 
-1. **Sign in** Questr's AI with your ChatGPT account: click the button,
-   open the link and enter the code it shows.
-2. **Profile & search:** drop your CV, say what you look for, check the
-   search terms and places, and add at least one job site (one click each,
-   for example the Bundesagentur für Arbeit or StepStone). Without a CV,
-   search terms and a job site, Questr cannot find jobs, so the setup
-   cannot be finished without them.
-3. **Rate jobs:** swipe through a few found jobs so Questr learns what
-   fits.
-4. **CV & letter:** check a sample cover letter and CV and say what to
-   change.
+If port 8080 is taken, pick another one:
 
-Then Questr works on its own. Look at **Needs you** for what waits for
-you, and **Jobs** for the best matches. Optional, any time later: connect
-your mailbox (Sources page) and log in to LinkedIn or XING (Browser page).
+```bash
+QUESTR_HOST_PORT=8096 docker compose up -d --build
+```
 
-See [Getting Started](docs/wiki/Getting-Started.md) for details.
+## Set up Questr
 
-### Safety
+Questr opens on the **Setup** page until you finish it. It takes about 20
+minutes, most of it rating a few jobs.
 
-The web UI has no login, and it controls a browser with your logged-in
-sessions. Anyone who can reach the port can use it. Keep it on `localhost`
-(the default in `compose.yaml`) or a private network such as a VPN, and
-never expose it to the internet.
+1. **Sign in.** Click **Sign in with ChatGPT**. Questr shows a link and a
+   code: open the link, sign in and enter the code. The page notices the
+   sign-in by itself. If ChatGPT says device codes are turned off, turn on
+   "device code authorization" in ChatGPT's security settings and try
+   again. To use an API key, click **Use an OpenAI API key instead**.
+2. **Profile & search.** Drop your CV and Questr fills in your profile.
+   Say in your own words what you look for ("backend jobs, remote or near
+   Cologne, no consulting"). Click **Build from my profile** and check the
+   search terms and places. Under **Where to search**, add at least one job
+   site with **Add**: the Bundesagentur für Arbeit, StepStone and Arbeitnow
+   need no login. Questr needs a CV, search terms and a job site before it
+   can find jobs, so the setup cannot be finished without them.
+3. **Rate jobs.** Questr shows found jobs one by one. Swipe right if you
+   like a job, left if not, and say why with a chip. After five or more
+   ratings, click **Learn from … ratings**: Questr writes down rules it
+   uses to score new jobs. You can edit or remove each rule.
+4. **CV & letter.** Questr writes a sample cover letter and CV for one good
+   job. Say what to change with the chips or in the chat until you approve
+   both.
+5. **Done.** Click **Finish and start Questr**.
+
+## Every day
+
+| Page | What it is for |
+|---|---|
+| **Needs you** | Look here first: questions from a running application (a fact, a login, a captcha), replies from companies, failed runs with **Retry**. |
+| **Jobs** | Every job Questr found, best matches first. Open one to see why it scored as it did, write the documents, or apply. **Apply with Questr** fills in and submits the form; **Fill in only** leaves the submit to you. Mark jobs you applied to by hand as **Applied**. |
+| **Activity** | What the agents do right now, with a live log, and what they did in the last 24 hours. |
+| **Assistant** | A chat for anything else: "make my CV shorter", "add Python to my skills", "write a reply to this mail". |
+| **Browser** | Questr's browser, live. Watch an application, take over for a captcha, or log in to a site. |
+| **Ideas** | Suggestions for your profile and search, with grades per area. |
+
+Settings, the theme (Night, Day, Nord) and the **Logs** page are in the
+sidebar under *Set up*.
+
+## Optional extras
+
+- **Your mailbox** (Sources page → Email card). Enter your address and an
+  app password; Questr finds the server settings itself. Then it applies by
+  email where a posting asks for it, reads replies, marks rejections and
+  interviews, and can draft answers. The password is stored encrypted.
+- **Job alert emails** (Sources page). Set up job alerts on LinkedIn, XING,
+  StepStone or other sites to arrive in your mailbox; Questr reads the jobs
+  out of them during the inbox check.
+- **LinkedIn, XING and Indeed** (Sources page). These are searched in
+  Questr's own browser. For LinkedIn and XING, log in once on the
+  **Browser** page.
+- **More job sites** (Sources page). Add a preset with one click, paste the
+  address of any job site, or click **Find sites** for suggestions.
+
+## Safety and privacy
+
+- **Keep Questr private.** The web UI has no login, and it controls a
+  browser with your logged-in sessions. Anyone who can reach the port can
+  use it. Keep it on `localhost` (the default in `compose.yaml`) or a
+  private network such as a VPN. Never open it to the internet.
+- **You decide what is sent.** Questr sends an application or an email only
+  after you start it. It never deletes mail and never solves captchas on
+  its own: it hands them to you in the live browser.
+- **Your data stays with you.** Everything is stored in a Docker volume on
+  your computer. The texts the agents work on (your profile, job postings,
+  mails about your job search) go to OpenAI through your Codex account.
+
+## Update, data and backups
+
+To update:
+
+```bash
+git pull
+docker compose up -d --build
+```
+
+All data lives in the `questr-data` volume (mounted at `/data`): the
+database, your documents, the Codex login, the browser profile with your
+logins, the key for the mail password, and the log. Updates keep it.
+
+To back it up, stop Questr and pack the volume:
+
+```bash
+docker compose stop
+docker run --rm --volumes-from questr -v "$PWD":/backup alpine \
+  tar czf /backup/questr-data.tar.gz -C /data .
+docker compose start
+```
+
+## Configuration
+
+Almost everything is set in the web UI (**Settings**, **Sources**,
+**Profile**). The environment only covers what is needed at startup:
+
+| Variable | Default | What it does |
+|---|---|---|
+| `QUESTR_HOST_PORT` | `8080` | Port on your computer (used by `compose.yaml`) |
+| `QUESTR_SECRET_KEY` | made on first start | 64 hex characters; encrypts the mail password. Without it, the key is kept in `/data/secret.key`. |
+| `RUST_LOG` | `info` | More detail in `docker logs`, for example `debug,sqlx=warn` |
+
+To reach Questr from other devices on a VPN (for example Tailscale), change
+the address in `ports:` in `compose.yaml` from `127.0.0.1` to the VPN
+address of your computer, or put a reverse proxy on the same private
+network in front of it.
+
+## Troubleshooting
+
+Start with the **Logs** page (sidebar, under *Set up*). A red **new** badge
+appears there when a warning or error comes in. It lists problems from the
+backend, the agents and the web page, newest first. Click a line for its
+details. **Copy shown** copies what you see; **Download** saves the whole
+log.
+
+The log file is `/data/logs/questr.log` in the container (one JSON object
+per line; it rotates at 5 MiB and keeps two older files). `docker logs
+questr` shows the same lines and more. To copy the file out:
+
+```bash
+docker cp questr:/data/logs/questr.log .
+```
+
+**Common problems**
+
+- **"Questr's AI is not signed in."** Nothing is searched, scored or
+  written until you sign in. Open **Setup** and sign in with ChatGPT or an
+  API key.
+- **No new jobs.** Check on **Sources** that at least one source is on and
+  that you have search terms. **Settings → Job search** shows how often
+  Questr searches (0 means only when you press **Search now**).
+- **A source shows *Failed*.** Its card says why. A site that changed often
+  works again after **Learn again**. LinkedIn and XING need you to log in
+  once on the **Browser** page.
+- **A job stopped with an error.** It is on **Needs you** under *Failed*,
+  with **Retry** and **Show the log**.
+- **A page is blank or says "This page ran into a problem".** Reload it.
+  The crash is in the log under *Web page*.
+
+**Reporting a bug:** open an [issue](https://github.com/cruv3/Questr/issues)
+with what you did, what you expected, the lines from the Logs page and your
+Questr version (in the log's first lines: `starting Questr …`). The log can
+contain job titles, company names and email subjects, so look through it
+before you post it.
 
 ## Development
 
@@ -89,23 +241,13 @@ npm run dev
   TypeScript to `web/src/api/generated/`. Commit them with the change.
 - `npm run lint` in `web/` runs ESLint and the TypeScript check.
 
-## Repository layout
-
 | Path | Contents |
 |---|---|
-| `backend/` | Rust server: API, pipeline, Codex client, MCP server, PDF rendering (Typst) |
+| `backend/` | Rust server (axum, SQLite): API, pipeline, Codex client, MCP tools, mail, PDF rendering (Typst) |
 | `web/` | Web app (React, Vite, TypeScript) |
-| `agent/` | Instructions and skills for the agent (one skill per pipeline step) |
+| `agent/` | Instructions and skills for the agents (one skill per step) |
 | `docker/` | Dockerfile, entrypoint and Codex config for the image |
-| `compose.yaml` | docker-compose file |
-| `docs/wiki/` | Wiki pages (source of the [GitHub Wiki](https://github.com/cruv3/Questr/wiki), published with `scripts/publish-wiki.sh`) |
-| `scripts/` | Helper scripts for maintainers |
-
-## Documentation
-
-See the [wiki](docs/wiki/Home.md): [Getting Started](docs/wiki/Getting-Started.md),
-[UI](docs/wiki/UI.md), [Troubleshooting](docs/wiki/Troubleshooting.md) (the
-Logs page and where the log file is) and [Architecture](docs/wiki/Architecture.md).
+| `docs/` | [Architecture](docs/Architecture.md) and [UI](docs/UI.md) notes for contributors |
 
 ## License
 
