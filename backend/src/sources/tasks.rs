@@ -10,6 +10,9 @@
 //!   texts, and it saves the full scoring for the jobs that matter.
 //! - **ideas**: review the profile and the search and suggest improvements
 //!   (see `crate::ideas`).
+//! - **mail**: check the inbox for answers to applications (see
+//!   `crate::mail`), and for the jobs in job alert mails when that source
+//!   is on (`alerts.rs`).
 //!
 //! The scanner (`scanner.rs`) runs them; their tools are served by `mcp.rs`.
 
@@ -47,6 +50,7 @@ pub enum TaskKind {
     BrowserSearch,
     Triage,
     Ideas,
+    Mail,
 }
 
 impl TaskKind {
@@ -57,6 +61,7 @@ impl TaskKind {
             Self::BrowserSearch => "browser_search",
             Self::Triage => "triage",
             Self::Ideas => "ideas",
+            Self::Mail => "mail",
         }
     }
     pub fn parse(s: &str) -> Option<Self> {
@@ -66,6 +71,7 @@ impl TaskKind {
             "browser_search" => Self::BrowserSearch,
             "triage" => Self::Triage,
             "ideas" => Self::Ideas,
+            "mail" => Self::Mail,
             _ => return None,
         })
     }
@@ -76,6 +82,7 @@ impl TaskKind {
             Self::BrowserSearch => "search-browser",
             Self::Triage => "triage-jobs",
             Self::Ideas => "review-profile",
+            Self::Mail => "check-mail",
         }
     }
     /// Tasks that need Questr's Chrome.
@@ -89,6 +96,7 @@ impl TaskKind {
             Self::BrowserSearch => 30 * 60,
             Self::Triage => 10 * 60,
             Self::Ideas => 15 * 60,
+            Self::Mail => 15 * 60,
         })
     }
 }
@@ -364,6 +372,7 @@ pub async fn prompt(db: &SqlitePool, row: &TaskRow) -> anyhow::Result<String> {
             row.job_ids().len()
         ),
         TaskKind::Ideas => crate::ideas::prompt(),
+        TaskKind::Mail => crate::mail::prompt(db, row).await?,
     })
 }
 
@@ -498,6 +507,7 @@ pub fn tools(kind: TaskKind) -> Vec<Value> {
             }),
         ],
         TaskKind::Ideas => crate::ideas::tools(),
+        TaskKind::Mail => crate::mail::tools(),
     }
 }
 
@@ -510,6 +520,9 @@ pub async fn call(app: &AppState, ctx: &TaskContext, name: &str, args: Value) ->
     }
     if ctx.kind == TaskKind::Ideas {
         return crate::ideas::call(app, ctx.task_id, name, args).await;
+    }
+    if ctx.kind == TaskKind::Mail {
+        return crate::mail::call(app, ctx.task_id, name, args).await;
     }
     match name {
         "get_search_plan" => {
@@ -1007,6 +1020,7 @@ pub async fn finish(
                 .execute(db)
                 .await?;
         }
+        Some(TaskKind::Mail) => crate::mail::finish(db, row, &mut status, &mut error).await?,
         Some(TaskKind::Ideas) => {
             if status == "done" && result.is_empty() {
                 status = "failed";

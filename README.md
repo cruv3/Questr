@@ -9,7 +9,8 @@ sends anything.
 > (the Bundesagentur für Arbeit, Arbeitnow, the web, and any site you add:
 > an agent learns how to read it), sorts out what does not fit, scores the
 > rest, and writes a cover letter and a tailored CV as PDFs for the good
-> ones. You can also paste a job link. The browser and Gmail come next.
+> ones. You can also paste a job link. It fills in application forms in a
+> shared browser and reads and sends mail from your own mailbox (IMAP/SMTP).
 
 ## Planned features
 
@@ -17,7 +18,8 @@ sends anything.
 - Matching and scoring against your profile and preferences
 - Tailored CVs, cover letters and emails
 - Browser automation for application forms
-- Gmail integration for drafts, replies and inbox tracking
+- Your own mailbox (IMAP/SMTP: Gmail, GMX, Web.de, Posteo, your web host,
+  ...) for applications by email, reply drafts and inbox tracking
 - A web dashboard to review and approve everything
 - One Docker container you run yourself
 

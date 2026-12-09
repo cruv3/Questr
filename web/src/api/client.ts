@@ -23,6 +23,12 @@ import type { Settings } from './generated/Settings';
 import type { SearchPlan } from './generated/SearchPlan';
 import type { SettingsView } from './generated/SettingsView';
 import type { DocumentFeedback } from './generated/DocumentFeedback';
+import type { ConnectMail } from './generated/ConnectMail';
+import type { Discovery } from './generated/Discovery';
+import type { EmailMessage } from './generated/EmailMessage';
+import type { EmailView } from './generated/EmailView';
+import type { MailPatch } from './generated/MailPatch';
+import type { MailView } from './generated/MailView';
 import type { JobRule } from './generated/JobRule';
 import type { RateRequest } from './generated/RateRequest';
 import type { SetupPatch } from './generated/SetupPatch';
@@ -73,6 +79,16 @@ export const api = {
   markJob: (id: number, mark: JobMark) => request<JobSummary>('POST', `/jobs/${id}/mark`, { mark }),
   stopAll: () => request<Ok>('POST', '/activity/stop'),
   resume: () => request<Ok>('POST', '/activity/resume'),
+
+  mail: () => request<MailView>('GET', '/mail'),
+  patchMail: (patch: MailPatch) => request<MailView>('PATCH', '/mail', patch),
+  checkMail: () => request<MailView>('POST', '/mail/check'),
+  discoverMail: (address: string) => request<Discovery>('POST', '/mail/discover', { address }),
+  connectMail: (body: ConnectMail) => request<MailView>('PUT', '/mail/account', body),
+  disconnectMail: () => request<MailView>('DELETE', '/mail/account'),
+  emailMessage: (id: number) => request<EmailMessage>('GET', `/mail/${id}/message`),
+  openEmails: () => request<EmailView[]>('GET', '/mail/open'),
+  emailDone: (id: number) => request<EmailView[]>('POST', `/mail/${id}/done`),
 
   run: (id: number) => request<RunCard>('GET', `/runs/${id}`),
   failedRuns: () => request<RunCard[]>('GET', '/runs/failed'),

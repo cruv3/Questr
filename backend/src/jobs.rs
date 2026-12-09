@@ -197,6 +197,8 @@ pub struct JobSummary {
     /// When the user marked the job applied or dismissed.
     pub applied_at: Option<i64>,
     pub last_run_status: Option<RunStatus>,
+    /// What the employer answered by mail: rejected, interview or offer.
+    pub response: Option<String>,
 }
 
 #[derive(Serialize, TS, Clone, Debug)]
@@ -226,6 +228,8 @@ pub struct JobDetail {
     pub documents: Vec<DocumentInfo>,
     /// Attempts to apply through the browser, newest first.
     pub applications: Vec<crate::apply::ApplicationInfo>,
+    /// Mail about this job, newest first.
+    pub emails: Vec<crate::mail::EmailView>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
@@ -336,6 +340,7 @@ struct JobRow {
     updated_at: i64,
     applied_at: Option<i64>,
     last_run_status: Option<String>,
+    response: Option<String>,
 }
 
 impl From<JobRow> for JobSummary {
@@ -353,13 +358,15 @@ impl From<JobRow> for JobSummary {
             updated_at: r.updated_at,
             applied_at: r.applied_at,
             last_run_status: r.last_run_status.as_deref().map(RunStatus::parse),
+            response: r.response,
         }
     }
 }
 
 const JOB_SELECT: &str = "SELECT j.id, j.url, j.title, j.company, j.location, j.status, j.score,
         j.score_summary, j.created_at, j.updated_at, j.applied_at,
-        (SELECT status FROM runs WHERE job_id = j.id ORDER BY id DESC LIMIT 1) AS last_run_status
+        (SELECT status FROM runs WHERE job_id = j.id ORDER BY id DESC LIMIT 1) AS last_run_status,
+        j.response
     FROM jobs j";
 
 #[derive(FromRow)]
@@ -491,6 +498,7 @@ pub async fn job_detail(db: &SqlitePool, job_id: i64) -> anyhow::Result<Option<J
     let applications = crate::apply::applications_of(db, job_id).await?;
     Ok(Some(JobDetail {
         applications,
+        emails: crate::mail::emails_of(db, job_id).await?,
         pros: list("pros"),
         cons: list("cons"),
         job,

@@ -72,8 +72,8 @@ pub enum Outcome {
     MaybeSubmitted,
     /// The form is filled in and left for the user to submit.
     Filled,
-    /// Applying here does not work (posting gone, email only, the user
-    /// cancelled, ...). Nothing was sent.
+    /// Applying here does not work (posting gone, email only without a
+    /// mailbox, the user cancelled, ...). Nothing was sent.
     NotPossible,
 }
 
@@ -589,6 +589,10 @@ struct ResultArgs {
     /// The address of the confirmation page, if any.
     #[serde(default)]
     url: Option<String>,
+    /// For an application by email: the thread_id of the sent mail or the
+    /// draft, so Questr finds the employer's reply.
+    #[serde(default)]
+    email_thread_id: Option<String>,
 }
 
 pub fn tools() -> Vec<Value> {
@@ -743,8 +747,15 @@ async fn get_application(app: &AppState, step_id: i64, job_id: i64) -> anyhow::R
         .map(|a| json!({ "outcome": a.outcome, "details": a.details }))
         .collect();
 
+    let sender = crate::mail::sender(&app.db).await?.advice();
+    let email = match crate::mail::access_for_apply(&app.db, step_id).await? {
+        crate::mail::MailAccess::Send => format!("If the posting takes applications only by email: send one with mail_send (see your instructions), then report submitted with its thread_id as email_thread_id. {sender}"),
+        crate::mail::MailAccess::Drafts => format!("If the posting takes applications only by email: save it as a draft with mail_draft, do not send it, then report filled with its thread_id as email_thread_id. {sender}"),
+        _ => "Mail is not available (no mailbox connected). If the posting takes applications only by email, report not_possible and give the address in details.".to_string(),
+    };
     let value = json!({
         "mode": mode,
+        "byEmail": email,
         "modeMeans": match mode {
             ApplyMode::Submit => "Submit the form once it is complete and correct.",
             ApplyMode::FillOnly => "Do not click the final submit button. When the form is complete, ask_user with kind check so the user can review and submit it.",
@@ -1004,13 +1015,15 @@ async fn report_result(app: &AppState, step_id: i64, job_id: i64, args: Value) -
     }
     let mut tx = app.db.begin().await?;
     sqlx::query(
-        "INSERT INTO applications (job_id, step_id, outcome, details, url, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO applications (job_id, step_id, outcome, details, url, email_thread_id, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(job_id)
     .bind(step_id)
     .bind(a.outcome.as_str())
     .bind(details)
     .bind(a.url.as_deref().map(str::trim))
+    .bind(a.email_thread_id.as_deref().map(str::trim).filter(|t| !t.is_empty()))
     .bind(now())
     .execute(&mut *tx)
     .await?;

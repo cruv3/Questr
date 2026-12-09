@@ -321,10 +321,20 @@ impl Pipeline {
             job_id,
         };
 
+        // A posting on a site that shows it only to logged-in users (a job
+        // from a job alert mail, without its text) is read in Questr's
+        // Chrome, where the user is logged in.
+        let login_read = kind == StepKind::Score && needs_login_to_read(&self.db, job_id).await?;
+        if login_read {
+            turn.prompt.push_str(
+                "\n\nThis site shows the full posting only to logged-in users, and Questr has no text of it yet: read it in Questr's browser (the playwright tools), where the user is logged in.",
+            );
+        }
+
         // Browser steps: one form at a time, Chrome running, and the tabs
         // the step opened closed afterwards.
         let mut browser_guard = None;
-        if kind.uses_browser() {
+        if kind.uses_browser() || login_read {
             sink.activity("Waiting for the browser".to_string()).await;
             let permit = tokio::select! {
                 permit = self.browser.form_slot.acquire() => permit?,
@@ -334,8 +344,14 @@ impl Pipeline {
             sink.activity("Starting the browser".to_string()).await;
             self.browser.ensure().await.context("Chrome did not start")?;
             let tabs_before = browser::tab_ids(&self.browser.tabs());
-            let wait = settings::load(&self.db).await?.waiting_tab_minutes as u64;
-            turn.timeout = BROWSER_STEP_TIMEOUT + Duration::from_secs(wait * 60 * 2);
+            let wait = if kind.uses_browser() {
+                settings::load(&self.db).await?.waiting_tab_minutes as u64
+            } else {
+                0
+            };
+            if kind.uses_browser() {
+                turn.timeout = BROWSER_STEP_TIMEOUT + Duration::from_secs(wait * 60 * 2);
+            }
             turn.browser = Some(BrowserTurn {
                 cdp_endpoint: self.browser.cdp_endpoint(),
                 questr_tool_timeout: Duration::from_secs(wait * 60 + 120),
@@ -505,6 +521,32 @@ impl Sink for StepSink<'_> {
             delta,
         });
     }
+}
+
+/// Sites that show the full posting only to logged-in users.
+const LOGIN_SITES: &[&str] = &["linkedin.com", "xing.com"];
+
+/// Whether a job's posting is on a login site and Questr has no text of it.
+async fn needs_login_to_read(db: &SqlitePool, job_id: i64) -> anyhow::Result<bool> {
+    let (url, description): (String, Option<String>) =
+        sqlx::query_as("SELECT url, description FROM jobs WHERE id = ?")
+            .bind(job_id)
+            .fetch_one(db)
+            .await?;
+    if description.is_some_and(|d| d.trim().len() >= 200) {
+        return Ok(false);
+    }
+    Ok(is_login_site(&url))
+}
+
+fn is_login_site(url: &str) -> bool {
+    let host = reqwest::Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
+        .unwrap_or_default();
+    LOGIN_SITES
+        .iter()
+        .any(|site| host == *site || host.ends_with(&format!(".{site}")))
 }
 
 /// The user message that starts a step.
@@ -728,6 +770,14 @@ pub(crate) fn truncate(text: &str, max: usize) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn login_sites() {
+        assert!(is_login_site("https://www.linkedin.com/jobs/view/4012345678/"));
+        assert!(is_login_site("https://www.xing.com/jobs/berlin-rust-123"));
+        assert!(!is_login_site("https://www.stepstone.de/stellenangebote--x--1-inline.html"));
+        assert!(!is_login_site("https://notlinkedin.com/jobs/1"));
+    }
 
     #[test]
     fn commands_are_unwrapped() {

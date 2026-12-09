@@ -6,9 +6,10 @@
 approval_policy = "never"
 sandbox_mode = "danger-full-access"
 
+# Codex's own apps and plugins are off: mail goes through Questr's tools.
 [features]
-apps = true
-plugins = true
+apps = false
+plugins = false
 
 # Questr's own MCP server is added per step by the backend (each step has
 # its own URL). Playwright MCP comes with the browser steps.

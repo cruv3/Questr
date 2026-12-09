@@ -890,6 +890,27 @@ button.learn { width: 100%; display: inline-flex; justify-content: center; align
 .failed-list { display: flex; flex-direction: column; gap: 10px; }
 .failed-list h2 { margin: 6px 0 2px; }
 .request-card.failed { border-left-color: var(--error); }
+
+/* ---- Mail ---- */
+.email-cards h2 { margin: 6px 0 8px; }
+.request-card.email { border-left-color: var(--accent); }
+.request-card.email.interview, .request-card.email.offer { border-left-color: var(--ok); }
+.request-card.email p { margin: 6px 0 0; }
+.request-card.email .muted svg { vertical-align: -2px; }
+.email-subject { font-weight: 500; }
+.email-list { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+.email-row { display: flex; gap: 8px; align-items: flex-start; padding: 6px 8px; border-radius: 8px; background: var(--surface-2); }
+.email-row p { margin: 2px 0 0; }
+.email-row .email-icon { margin-top: 3px; flex: none; color: var(--muted); }
+.email-row.rejection .email-icon { color: var(--error); }
+.email-row.interview .email-icon, .email-row.offer .email-icon { color: var(--ok); }
+.email-row .pill { margin-left: 6px; }
+.pill.email-open { background: rgba(227, 160, 8, 0.16); color: var(--warn); }
+.pill.response-rejected { background: rgba(244, 112, 103, 0.14); color: var(--error); }
+.pill.response-interview, .pill.response-offer { background: rgba(63, 185, 80, 0.14); color: var(--ok); }
+.applications h3 .pill { margin-left: 8px; vertical-align: 1px; }
+.inline-select { display: inline-flex; align-items: center; gap: 6px; margin: 0; }
+.inline-select select { width: auto; padding: 1px 4px; font-size: 12px; }
 .failed-error { color: var(--muted); font-size: 13px; white-space: pre-wrap; max-height: 6.5em; overflow: hidden; }
 .page-header button.active { border-color: var(--accent); background: var(--accent-soft); }
 .job-marks button.active { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
@@ -944,3 +965,35 @@ button.list-row.task-row:hover { background: var(--surface-2); }
 .pill.improve-applied, .pill.improve-answered { color: var(--ok); border-color: rgba(63, 185, 80, 0.4); }
 .improve-chat { display: flex; flex-direction: column; gap: 8px; }
 .improve-chat p { margin: 0; display: flex; align-items: center; gap: 6px; }
+
+.sender-hint { margin: 8px 0; padding: 8px 10px; border-radius: 8px; background: rgba(227, 160, 8, 0.1); border-left: 3px solid var(--warn); }
+.sender-hint summary { cursor: pointer; color: var(--warn); }
+.sender-hint ol { margin: 8px 0 4px; padding-left: 20px; }
+.sender-hint li { margin: 2px 0; }
+
+/* Connecting a mailbox */
+.mailbox-form { display: flex; flex-direction: column; gap: 10px; margin-top: 6px; }
+.mailbox-address .inline-form { display: flex; gap: 8px; flex-wrap: wrap; }
+.mailbox-address .inline-form input { flex: 1 1 240px; }
+.mailbox-address p { margin-top: 6px; }
+.mailbox-login { display: flex; flex-direction: column; gap: 10px; }
+.mailbox-login .field-grid { margin-top: 0; }
+.mailbox-result { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 8px; }
+.mailbox-result svg { flex: none; margin-top: 2px; }
+.mailbox-result p { margin: 2px 0 0; }
+.mailbox-result.ok { background: rgba(63, 185, 80, 0.1); border-left: 3px solid var(--ok); }
+.mailbox-result.ok > svg { color: var(--ok); }
+.mailbox-result.warn { background: rgba(227, 160, 8, 0.1); border-left: 3px solid var(--warn); }
+.mailbox-result.warn > svg { color: var(--warn); }
+.mailbox-result.hint { background: rgba(91, 108, 255, 0.08); border-left: 3px solid var(--accent); }
+.mailbox-result.hint > svg { color: var(--accent); }
+.mailbox-result.hint p { margin: 0; }
+.mailbox-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.server-fields { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.server-port { display: flex; gap: 6px; }
+.server-port input { width: 90px; }
+.login-fields { border: 0; margin: 0; padding: 0; min-width: 0; }
+.login-fields legend { padding: 0; }
+.mail-text { margin-top: 8px; padding: 10px 12px; border-radius: 8px; background: rgba(127, 127, 127, 0.08); }
+.mail-text p { margin: 0 0 8px; }
+.mail-text pre { margin: 0; white-space: pre-wrap; word-break: break-word; font: inherit; font-size: 13px; max-height: 420px; overflow: auto; }

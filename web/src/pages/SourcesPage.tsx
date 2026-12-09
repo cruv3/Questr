@@ -17,10 +17,13 @@ import {
 } from 'lucide-react';
 import { Link } from 'react-router';
 import { api } from '../api/client';
+import type { MailView } from '../api/generated/MailView';
 import type { Place } from '../api/generated/Place';
 import type { SearchPlan } from '../api/generated/SearchPlan';
 import type { SourceView } from '../api/generated/SourceView';
 import type { SourcesView } from '../api/generated/SourcesView';
+import { EmailRow } from '../components/EmailCard';
+import { MailboxForm } from '../components/MailboxForm';
 import { PageHeader } from '../components/Page';
 import { TaskLog } from '../components/TaskLog';
 import { nowSeconds, timeAgo } from '../lib/format';
@@ -273,6 +276,7 @@ function SourceCard({ source: s, hasTerms }: { source: SourceView; hasTerms: boo
   const error = toggle.error ?? learn.error ?? useBrowser.error ?? scan.error ?? remove.error;
   const scan_ = s.lastScan;
   const isWeb = s.kind === 'web_search';
+  const isEmail = s.kind === 'email';
 
   return (
     <article className={`card source-card${s.enabled ? '' : ' paused'}`}>
@@ -301,6 +305,10 @@ function SourceCard({ source: s, hasTerms }: { source: SourceView; hasTerms: boo
           <span className="muted small">
             {isWeb ? (
               'An agent searches the web for career pages'
+            ) : isEmail ? (
+              <>
+                <Mail size={12} /> Job alerts in your mailbox
+              </>
             ) : (
               <a href={s.url} target="_blank" rel="noreferrer" className="muted">
                 {s.url.replace(/^https?:\/\/(www\.)?/, '')} <ExternalLink size={10} />
@@ -311,8 +319,13 @@ function SourceCard({ source: s, hasTerms }: { source: SourceView; hasTerms: boo
         </div>
         <div className="source-actions">
           {s.status === 'active' && s.enabled && (
-            <button className="quiet" disabled={!hasTerms || scan.isPending || !!taskActive} onClick={() => scan.mutate()}>
-              <RefreshCw size={14} /> Search
+            <button
+              className="quiet"
+              disabled={!hasTerms || scan.isPending || !!taskActive || (isEmail && scan_?.status === 'running')}
+              onClick={() => scan.mutate()}
+              title={isEmail ? 'Check the inbox now, for answers and job alerts' : undefined}
+            >
+              <RefreshCw size={14} /> {isEmail ? 'Check now' : 'Search'}
             </button>
           )}
           {s.kind === 'recipe' && s.status !== 'learning' && (
@@ -347,6 +360,15 @@ function SourceCard({ source: s, hasTerms }: { source: SourceView; hasTerms: boo
 
       {s.statusDetail && <p className={s.status === 'failed' ? 'error small' : 'muted small'}>{s.statusDetail}</p>}
       {s.notes && <p className="muted small">{s.notes}</p>}
+      {isEmail && s.enabled && (
+        <p className="muted small">
+          Each inbox check also reads the job alerts from LinkedIn, Indeed, StepStone, XING, Glassdoor and others. Their
+          jobs go the usual way: known ones are dropped, the rest sorted and scored. Set up the alerts on those sites,
+          sent to an address that reaches your connected mailbox. LinkedIn and XING show the whole posting only when you
+          are logged in, so Questr reads those in its browser:{' '}
+          <Link to="/browser">log in there once</Link>.
+        </p>
+      )}
 
       <div className="source-meta muted small">
         {scan_ && (
@@ -354,11 +376,21 @@ function SourceCard({ source: s, hasTerms }: { source: SourceView; hasTerms: boo
             {scan_.status === 'running' ? (
               <span className="source-search-progress" role="status" aria-label="Source search in progress">
                 <Cog size={14} className="spin" aria-hidden="true" />
-                Searching since {timeAgo(scan_.startedAt)}…
+                {isEmail ? 'Reading job alerts' : 'Searching'} since {timeAgo(scan_.startedAt)}…
               </span>
+            ) : isEmail ? (
+              <>
+                Last check {timeAgo(scan_.finishedAt ?? scan_.startedAt)}:{' '}
+                {scan_.searches === 0
+                  ? 'no job alerts'
+                  : `${scan_.found} job${scan_.found === 1 ? '' : 's'} from ${scan_.searches} alert email${scan_.searches === 1 ? '' : 's'}, ${scan_.new} new`}
+                {scan_.kept !== null && scan_.new > 0 && `, ${scan_.kept} kept`}
+                {scan_.status === 'failed' && ' · failed'}
+              </>
             ) : (
               <>
                 Last search {timeAgo(scan_.finishedAt ?? scan_.startedAt)}: {scan_.found} found, {scan_.new} new
+                {scan_.kept !== null && scan_.new > 0 && `, ${scan_.kept} kept`}
                 {scan_.status === 'failed' && ' · failed'}
               </>
             )}
@@ -385,27 +417,199 @@ function SourceCard({ source: s, hasTerms }: { source: SourceView; hasTerms: boo
   );
 }
 
-/** Gmail stays a Codex CLI plugin; it is not connected to the Questr Assistant yet. */
+const MAIL_INTERVALS = [
+  { minutes: 15, label: 'every 15 minutes' },
+  { minutes: 30, label: 'every 30 minutes' },
+  { minutes: 60, label: 'every hour' },
+  { minutes: 180, label: 'every 3 hours' },
+  { minutes: 720, label: 'twice a day' },
+  { minutes: 0, label: 'only when I ask' },
+];
+
+/** The user's mailbox: connecting it, the inbox check and its latest finds. */
 function EmailSource() {
+  const queryClient = useQueryClient();
+  const mail = useQuery({ queryKey: ['mail'], queryFn: api.mail });
+  const profile = useQuery({ queryKey: ['profile'], queryFn: api.profile });
+  const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const onView = (view: MailView) => queryClient.setQueryData(['mail'], view);
+  const patch = useMutation({ mutationFn: api.patchMail, onSuccess: onView });
+  const check = useMutation({ mutationFn: api.checkMail, onSuccess: onView });
+  const disconnect = useMutation({ mutationFn: api.disconnectMail, onSuccess: onView });
+  const m = mail.data;
+  if (!m) return null;
+  const account = m.account;
+  const on = m.enabled && account !== null;
+  const task = m.task;
+  const checking = task !== null && (task.status === 'running' || task.status === 'queued');
+  const error = patch.error ?? check.error ?? disconnect.error ?? mail.error;
+  const connected = (view: MailView) => {
+    onView(view);
+    setEditing(false);
+  };
+
   return (
-    <article className="card source-card email-source">
+    <article className={`card source-card email-source${on ? '' : ' paused'}`}>
       <div className="source-head">
         <div className="list-main">
           <div className="source-title">
             <strong>Email</strong>
-            <span className="pill">Not connected to Assistant</span>
+            <span className={`pill source-${on ? 'active' : 'paused'}`}>
+              {checking && <LoaderCircle size={11} className="spin" />}
+              {on ? 'Active' : account ? 'Off' : 'Not connected'}
+            </span>
+            {account && (
+              <button
+                className="source-toggle"
+                type="button"
+                role="switch"
+                aria-checked={on}
+                aria-label={`Email: ${on ? 'on' : 'off'}`}
+                title={on ? 'Turn mail off' : 'Turn mail on'}
+                disabled={patch.isPending}
+                onClick={() => patch.mutate({ enabled: !on })}
+              >
+                <span />
+              </button>
+            )}
           </div>
-          <span className="muted small">
-            <Mail size={12} /> Gmail is a Codex CLI plugin. Questr cannot create drafts, send mail or read replies yet.
-          </span>
+          {account && (
+            <span className="muted small">
+              <Mail size={12} /> {account.address}
+              {account.provider ? ` · ${account.provider}` : ` · ${account.imap.host}`}
+            </span>
+          )}
         </div>
         <div className="source-actions">
-          <Link className="quiet button" to="/assistant">
-            <Wand2 size={14} /> Ask the Assistant
-          </Link>
+          {on && !editing && (
+            <button className="quiet" disabled={checking || check.isPending} onClick={() => check.mutate()}>
+              <RefreshCw size={14} /> Check now
+            </button>
+          )}
+          {account && !editing && (
+            <button className="quiet" onClick={() => setEditing(true)}>
+              Change
+            </button>
+          )}
         </div>
       </div>
+
+      {!account || editing ? (
+        <>
+          {!account && (
+            <p className="muted small">
+              Connect your mailbox: Questr checks it for answers to your applications, marks rejections, interviews and
+              offers on the job, saves reply drafts in your drafts folder, and applies by email where a posting asks
+              for it. It never deletes mail and sends nothing else.
+            </p>
+          )}
+          <MailboxForm
+            account={account}
+            suggestedAddress={profile.data?.email ?? ''}
+            onDone={connected}
+            onCancel={account ? () => setEditing(false) : undefined}
+          />
+          {account && (
+            <p className="small">
+              <button
+                className="link"
+                disabled={disconnect.isPending}
+                onClick={() => {
+                  if (confirm(`Disconnect ${account.address}? Questr forgets the login; saved mail stays.`)) {
+                    disconnect.mutate(undefined, { onSuccess: () => setEditing(false) });
+                  }
+                }}
+              >
+                Disconnect this mailbox
+              </button>
+            </p>
+          )}
+        </>
+      ) : on ? (
+        <p className="muted small">
+          Questr reads answers to your applications, marks rejections, interviews and offers on the job, saves reply
+          drafts in your drafts folder and shows what needs you on Needs you. Postings that take applications only by
+          email get one, with your cover letter and CV attached. It never sends anything else.
+        </p>
+      ) : (
+        <p className="muted small">Off. Turn it on to check your inbox for answers and apply by email.</p>
+      )}
+
+      {on && !editing && m.sender.mismatch && <SenderHint mail={m} />}
+      {on && !editing && m.sender.profileEmailArrives && (
+        <p className="muted small">
+          Mail to {m.sender.profileEmail} (your profile) arrives in this mailbox too, so Questr reads replies to both
+          addresses.
+        </p>
+      )}
+      {on && !editing && (
+        <div className="source-meta muted small">
+          {task && (
+            <span className={task.status === 'failed' ? 'error' : undefined}>
+              {checking ? (
+                <span className="source-search-progress" role="status">
+                  <Cog size={14} className="spin" aria-hidden="true" />
+                  Checking{task.startedAt ? ` since ${timeAgo(task.startedAt)}` : ''}…
+                </span>
+              ) : (
+                <>
+                  Last check {timeAgo(task.finishedAt ?? task.createdAt)}
+                  {task.status === 'failed' ? ' · failed' : task.result ? `: ${task.result}` : ''}
+                </>
+              )}
+            </span>
+          )}
+          <label className="inline-select">
+            Check{' '}
+            <select
+              value={m.intervalMinutes}
+              disabled={patch.isPending}
+              onChange={(e) => patch.mutate({ intervalMinutes: Number(e.target.value) })}
+            >
+              {MAIL_INTERVALS.map((i) => (
+                <option key={i.minutes} value={i.minutes}>
+                  {i.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          {task && (
+            <button className="link" onClick={() => setOpen(!open)}>
+              {open ? 'Hide' : 'Show'} agent log
+            </button>
+          )}
+        </div>
+      )}
+      {on && task?.status === 'failed' && task.error && <p className="error small">{task.error}</p>}
+      {error && <p className="error small">{error.message}</p>}
+      {task && open && <TaskLog task={task} />}
+      {on && !editing && m.recent.length > 0 && (
+        <div className="email-list">
+          {m.recent.map((e) => (
+            <EmailRow key={e.id} email={e} showJob />
+          ))}
+        </div>
+      )}
     </article>
+  );
+}
+
+/** Mail goes out from another address than the one in the profile. */
+function SenderHint({ mail }: { mail: MailView }) {
+  const { profileEmail, fromAddress } = mail.sender;
+  const prompt = `Mail from Questr comes from ${fromAddress}, not from ${profileEmail}. What should I do?`;
+  return (
+    <details className="sender-hint">
+      <summary className="small">
+        Mail goes out from {fromAddress}, but your profile (CV, cover letter) says {profileEmail}
+      </summary>
+      <p className="small">
+        Employers who write to {profileEmail} instead of answering the mail reach a mailbox Questr does not read. Either
+        connect the mailbox of {profileEmail} here (Change), or put {fromAddress} in your profile.{' '}
+        <Link to={`/assistant?${new URLSearchParams({ prompt })}`}>Ask the Assistant</Link>
+      </p>
+    </details>
   );
 }
 

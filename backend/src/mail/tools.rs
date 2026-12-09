@@ -1,0 +1,526 @@
+//! The agent's mail tools. Questr's MCP server offers them to a turn only as
+//! far as its [`MailAccess`] allows, and checks that again on every call:
+//! the agent never sees the login, cannot delete mail, may attach only the
+//! files of its own apply step, and sends at most one mail per step.
+
+use std::path::{Path, PathBuf};
+
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::MailAccess;
+use super::account::{self, Account};
+use super::client::{self, Draft, Header, Imap};
+use crate::AppState;
+use crate::db::now;
+use crate::mcp::{parse_args, schema_of, tool_text};
+
+/// Who calls a mail tool.
+#[derive(Clone, Copy, Debug)]
+pub enum Scope {
+    Step { step_id: i64, job_id: i64 },
+    Task { task_id: i64 },
+    Chat { chat_id: i64 },
+}
+
+const MAX_RESULTS: usize = 200;
+const MAX_TEXT: usize = 20_000;
+
+#[derive(Deserialize, JsonSchema, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Folder {
+    #[default]
+    Inbox,
+    Sent,
+    Drafts,
+}
+
+impl Folder {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Inbox => "inbox",
+            Self::Sent => "sent",
+            Self::Drafts => "drafts",
+        }
+    }
+
+    fn parse(s: &str) -> Option<Self> {
+        match s {
+            "inbox" => Some(Self::Inbox),
+            "sent" => Some(Self::Sent),
+            "drafts" => Some(Self::Drafts),
+            _ => None,
+        }
+    }
+
+    /// The folder's name on the server.
+    pub fn name(self, account: &Account) -> anyhow::Result<String> {
+        match self {
+            Self::Inbox => Ok("INBOX".to_string()),
+            Self::Sent => account
+                .sent_folder
+                .clone()
+                .ok_or_else(|| anyhow::anyhow!("Questr found no sent folder in this mailbox.")),
+            Self::Drafts => account
+                .drafts_folder
+                .clone()
+                .ok_or_else(|| anyhow::anyhow!("Questr found no drafts folder in this mailbox.")),
+        }
+    }
+}
+
+/// "inbox/123" → (Inbox, 123)
+pub fn parse_id(id: &str) -> Option<(Folder, u32)> {
+    let (folder, uid) = id.trim().split_once('/')?;
+    Some((Folder::parse(folder)?, uid.parse().ok()?))
+}
+
+fn id_of(folder: Folder, uid: u32) -> String {
+    format!("{}/{uid}", folder.key())
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct SearchArgs {
+    /// inbox (default), sent or drafts.
+    #[serde(default)]
+    folder: Folder,
+    /// Only mail received on or after this: a date ("2026-12-01") or unix
+    /// seconds.
+    #[serde(default)]
+    #[schemars(with = "Option<String>")]
+    since: Option<Value>,
+    /// Part of the sender's name or address.
+    #[serde(default)]
+    from: Option<String>,
+    /// Part of a recipient's address.
+    #[serde(default)]
+    to: Option<String>,
+    /// Part of the subject.
+    #[serde(default)]
+    subject: Option<String>,
+    /// A word or phrase anywhere in the mail.
+    #[serde(default)]
+    text: Option<String>,
+    /// At most this many, newest first (default 50, at most 200).
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ReadArgs {
+    /// The id from mail_search, for example "inbox/123".
+    id: String,
+    /// Also list the mail's links with their text (for job alerts, whose
+    /// text often lacks them).
+    #[serde(default)]
+    links: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ComposeArgs {
+    /// Recipients: "name@example.com" or "Name <name@example.com>".
+    to: Vec<String>,
+    #[serde(default)]
+    cc: Vec<String>,
+    subject: String,
+    /// The message from the greeting to the last sentence, in paragraphs
+    /// separated by an empty line. Plain text: no Markdown, no line breaks
+    /// inside a paragraph. Questr formats it.
+    text: String,
+    /// The closing and the signature, one line each, for example
+    /// ["Mit freundlichen Grüßen", "Anna Müller", "+49 170 1234567",
+    /// "anna@example.com"].
+    signature: Vec<String>,
+    /// The id (from mail_search) of the mail this answers: the reply goes
+    /// into its conversation.
+    #[serde(default)]
+    reply_to: Option<String>,
+    /// Absolute paths of PDF files to attach: only the files from
+    /// get_application.
+    #[serde(default)]
+    attachments: Vec<String>,
+}
+
+pub fn list(access: MailAccess) -> Vec<Value> {
+    if access == MailAccess::Off {
+        return Vec::new();
+    }
+    let mut tools = vec![
+        json!({
+            "name": "mail_search",
+            "description": "Search the user's mailbox (inbox, sent or drafts). Returns the newest matching mails with id, date, from, to, subject, message_id and thread_id; the text needs mail_read. Criteria combine (all must match).",
+            "inputSchema": schema_of::<SearchArgs>(),
+        }),
+        json!({
+            "name": "mail_read",
+            "description": "Read one mail: headers, the text and the names of attachments; with links: true also its links.",
+            "inputSchema": schema_of::<ReadArgs>(),
+        }),
+    ];
+    if matches!(access, MailAccess::Drafts | MailAccess::Send) {
+        tools.push(json!({
+            "name": "mail_draft",
+            "description": "Save a mail as a draft in the user's drafts folder; the user checks and sends it in their mail program. Questr formats the text and adds the sender. Returns the draft_id and the thread_id.",
+            "inputSchema": schema_of::<ComposeArgs>(),
+        }));
+    }
+    if access == MailAccess::Send {
+        tools.push(json!({
+            "name": "mail_send",
+            "description": "Send a mail from the user's address: at most one per step. Questr formats the text, adds the sender and keeps a copy in the sent folder. Returns the message_id and the thread_id.",
+            "inputSchema": schema_of::<ComposeArgs>(),
+        }));
+    }
+    tools
+}
+
+pub async fn call(app: &AppState, access: MailAccess, scope: Scope, name: &str, args: Value) -> anyhow::Result<Value> {
+    let offered = list(access)
+        .iter()
+        .any(|t| t.get("name").and_then(Value::as_str) == Some(name));
+    if !offered {
+        return Ok(tool_text(format!("Unknown tool: {name}"), true));
+    }
+    let Some(account) = account::load(&app.db).await? else {
+        return Ok(tool_text("No mailbox is connected. Stop using mail tools.", true));
+    };
+    let result = match name {
+        "mail_search" => search(&account, args).await,
+        "mail_read" => read(&account, args).await,
+        "mail_draft" => compose(app, &account, scope, args, false).await,
+        "mail_send" => compose(app, &account, scope, args, true).await,
+        _ => return Ok(tool_text(format!("Unknown tool: {name}"), true)),
+    };
+    // Trouble with the mail server is for the agent to report, not a crash.
+    Ok(result.unwrap_or_else(|e| tool_text(format!("Mail error: {e:#}"), true)))
+}
+
+/// Unix seconds or "YYYY-MM-DD".
+fn parse_since(v: &Value) -> Option<i64> {
+    match v {
+        Value::Number(n) => n.as_i64().map(|n| if n > 100_000_000_000 { n / 1000 } else { n }),
+        Value::String(s) => {
+            let s = s.trim();
+            if let Ok(n) = s.parse::<i64>() {
+                return Some(n);
+            }
+            let mut parts = s.splitn(3, '-').map(|p| p.parse::<i64>().ok());
+            let (y, m, d) = (parts.next()??, parts.next()??, parts.next()??);
+            Some(crate::db::days_from_civil(y, m, d) * 86_400)
+        }
+        _ => None,
+    }
+}
+
+async fn search(account: &Account, args: Value) -> anyhow::Result<Value> {
+    let a: SearchArgs = match parse_args(args) {
+        Ok(a) => a,
+        Err(e) => return Ok(e),
+    };
+    let since = match &a.since {
+        Some(v) => match parse_since(v) {
+            Some(s) => Some(s),
+            None => return Ok(tool_text("since must be a date like 2026-12-01 or unix seconds.", true)),
+        },
+        None => None,
+    };
+    let mut criteria = Vec::new();
+    if let Some(s) = since {
+        // IMAP searches by day; the exact time is checked below.
+        criteria.push(format!("SINCE {}", client::imap_date(s)));
+    }
+    for (key, value) in [("FROM", &a.from), ("TO", &a.to), ("SUBJECT", &a.subject), ("TEXT", &a.text)] {
+        if let Some(v) = value.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+            criteria.push(format!("{key} {}", client::quote(v)));
+        }
+    }
+    if criteria.is_empty() {
+        criteria.push("ALL".to_string());
+    }
+    let limit = a.limit.unwrap_or(50).clamp(1, MAX_RESULTS);
+    let folder = a.folder.name(account)?;
+    let mut imap = client::imap(account).await?;
+    let found = imap.search(&folder, &criteria.join(" "), limit).await;
+    imap.logout().await;
+    let found: Vec<Header> = found?
+        .into_iter()
+        .filter(|h| since.is_none_or(|s| h.received_at >= s))
+        .collect();
+    let mails: Vec<Value> = found
+        .iter()
+        .map(|h| {
+            json!({
+                "id": id_of(a.folder, h.uid),
+                "date": h.received_at,
+                "from": h.from,
+                "to": h.to,
+                "subject": h.subject,
+                "message_id": h.message_id,
+                "thread_id": h.thread_id,
+            })
+        })
+        .collect();
+    let mut text = serde_json::to_string_pretty(&json!({ "mails": mails }))?;
+    if found.len() == limit {
+        text.push_str("\n(There may be more: narrow the search or raise the limit.)");
+    }
+    Ok(tool_text(text, false))
+}
+
+async fn read(account: &Account, args: Value) -> anyhow::Result<Value> {
+    let a: ReadArgs = match parse_args(args) {
+        Ok(a) => a,
+        Err(e) => return Ok(e),
+    };
+    let Some((folder, uid)) = parse_id(&a.id) else {
+        return Ok(tool_text("Use an id from mail_search, for example inbox/123.", true));
+    };
+    let name = folder.name(account)?;
+    let mut imap = client::imap(account).await?;
+    let mail = imap.read(&name, uid).await;
+    imap.logout().await;
+    let Some(m) = mail? else {
+        return Ok(tool_text(format!("There is no mail {}.", a.id), true));
+    };
+    let mut text = m.text.trim().to_string();
+    if text.chars().count() > MAX_TEXT {
+        text = text.chars().take(MAX_TEXT).collect::<String>() + "\n[... cut]";
+    }
+    let links: Option<Vec<Value>> = a.links.then(|| {
+        m.links
+            .iter()
+            .map(|(text, url)| json!({ "text": text, "url": url }))
+            .collect()
+    });
+    Ok(tool_text(
+        serde_json::to_string_pretty(&json!({
+            "links": links,
+            "id": a.id,
+            "date": m.header.received_at,
+            "from": m.header.from,
+            "to": m.header.to,
+            "cc": m.cc,
+            "subject": m.header.subject,
+            "message_id": m.header.message_id,
+            "thread_id": m.header.thread_id,
+            "attachments": m.attachments,
+            "text": text,
+        }))?,
+        false,
+    ))
+}
+
+/// The attachments: PDF files inside the step's own folder only.
+fn attachments(app: &AppState, scope: Scope, paths: &[String]) -> Result<Vec<(String, Vec<u8>)>, String> {
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    let Scope::Step { step_id, .. } = scope else {
+        return Err("Attachments are only possible when applying.".into());
+    };
+    let dir = crate::apply::step_dir(&app.config.data_dir, step_id);
+    let dir = dir.canonicalize().map_err(|_| "Call get_application first.".to_string())?;
+    paths
+        .iter()
+        .map(|p| {
+            let path = PathBuf::from(p.trim());
+            let real = path
+                .canonicalize()
+                .map_err(|_| format!("{p}: no such file"))?;
+            if !real.starts_with(&dir) || real.extension().and_then(|e| e.to_str()) != Some("pdf") {
+                return Err(format!("{p}: only the PDF files from get_application can be attached"));
+            }
+            let name = file_name(&real);
+            let bytes = std::fs::read(&real).map_err(|e| format!("{p}: {e}"))?;
+            Ok((name, bytes))
+        })
+        .collect()
+}
+
+fn file_name(p: &Path) -> String {
+    p.file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "attachment.pdf".into())
+}
+
+async fn compose(app: &AppState, account: &Account, scope: Scope, args: Value, send: bool) -> anyhow::Result<Value> {
+    let a: ComposeArgs = match parse_args(args) {
+        Ok(a) => a,
+        Err(e) => return Ok(e),
+    };
+    if a.text.trim().is_empty() || a.subject.trim().is_empty() {
+        return Ok(tool_text("subject and text are needed.", true));
+    }
+    if send && let Scope::Step { step_id, .. } = scope {
+        let sent: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM mail_log WHERE step_id = ? AND kind = 'sent')",
+        )
+        .bind(step_id)
+        .fetch_one(&app.db)
+        .await?;
+        if sent {
+            return Ok(tool_text(
+                "This step already sent a mail. Never send a second one: check the sent folder with mail_search instead.",
+                true,
+            ));
+        }
+    }
+    let files = match attachments(app, scope, &a.attachments) {
+        Ok(f) => f,
+        Err(e) => return Ok(tool_text(e, true)),
+    };
+    let from_name = crate::profile::load(&app.db).await?.name;
+
+    let mut imap: Option<Imap> = None;
+    let reply_to = match a.reply_to.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
+        Some(id) => {
+            let Some((folder, uid)) = parse_id(id) else {
+                return Ok(tool_text("reply_to must be an id from mail_search, for example inbox/123.", true));
+            };
+            let name = folder.name(account)?;
+            let session = imap.insert(client::imap(account).await?);
+            match session.header(&name, uid).await? {
+                Some(h) => Some(h),
+                None => return Ok(tool_text(format!("There is no mail {id}."), true)),
+            }
+        }
+        None => None,
+    };
+    let built = client::build(
+        account,
+        &Draft {
+            from_name: &from_name,
+            to: &a.to,
+            cc: &a.cc,
+            subject: &a.subject,
+            text: &a.text,
+            signature: &a.signature,
+            reply_to: reply_to.as_ref(),
+            attachments: files,
+        },
+    );
+    let built = match built {
+        Ok(b) => b,
+        Err(e) => {
+            if let Some(i) = imap {
+                i.logout().await;
+            }
+            return Ok(tool_text(format!("{e:#}"), true));
+        }
+    };
+
+    let mut note = String::new();
+    if send {
+        if let Some(i) = imap.take() {
+            i.logout().await;
+        }
+        client::send(account, &built).await?;
+        log(app, scope, "sent", &built.message_id, &built.thread_id, &a.to, &a.subject).await?;
+        if !account.server_saves_sent() {
+            let copy = async {
+                let folder = Folder::Sent.name(account)?;
+                let mut session = client::imap(account).await?;
+                let r = session.append(&folder, "(\\Seen)", &built.raw).await;
+                session.logout().await;
+                r
+            };
+            if let Err(e) = copy.await {
+                tracing::warn!("mail: no copy in the sent folder: {e:#}");
+                note = " (No copy in the sent folder: the server refused it. The mail was sent.)".into();
+            }
+        }
+    } else {
+        let folder = Folder::Drafts.name(account)?;
+        let session = match imap.as_mut() {
+            Some(s) => s,
+            None => imap.insert(client::imap(account).await?),
+        };
+        let r = session.append(&folder, "(\\Draft \\Seen)", &built.raw).await;
+        if let Some(i) = imap.take() {
+            i.logout().await;
+        }
+        r?;
+        log(app, scope, "draft", &built.message_id, &built.thread_id, &a.to, &a.subject).await?;
+    }
+    let what = if send {
+        format!("Sent to {}.{note}", a.to.join(", "))
+    } else {
+        format!("Saved as a draft in the user's drafts folder, to {}.", a.to.join(", "))
+    };
+    Ok(tool_text(
+        format!(
+            "{what}\n{}: {}\nthread_id: {}",
+            if send { "message_id" } else { "draft_id" },
+            built.message_id,
+            built.thread_id
+        ),
+        false,
+    ))
+}
+
+async fn log(
+    app: &AppState,
+    scope: Scope,
+    kind: &str,
+    message_id: &str,
+    thread_id: &str,
+    to: &[String],
+    subject: &str,
+) -> anyhow::Result<()> {
+    let (step, task, chat) = match scope {
+        Scope::Step { step_id, .. } => (Some(step_id), None, None),
+        Scope::Task { task_id } => (None, Some(task_id), None),
+        Scope::Chat { chat_id } => (None, None, Some(chat_id)),
+    };
+    sqlx::query(
+        "INSERT INTO mail_log (kind, step_id, task_id, chat_id, message_id, thread_id, recipients, subject, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(kind)
+    .bind(step)
+    .bind(task)
+    .bind(chat)
+    .bind(message_id)
+    .bind(thread_id)
+    .bind(to.join(", "))
+    .bind(subject.trim())
+    .bind(now())
+    .execute(&app.db)
+    .await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ids_and_dates() {
+        assert_eq!(parse_id("inbox/42"), Some((Folder::Inbox, 42)));
+        assert_eq!(parse_id("sent/7"), Some((Folder::Sent, 7)));
+        assert_eq!(parse_id("trash/7"), None);
+        assert_eq!(parse_id("inbox/x"), None);
+        assert_eq!(parse_since(&json!("2026-12-09")), Some(1_796_774_400));
+        assert_eq!(parse_since(&json!(1_796_817_535)), Some(1_796_817_535));
+        assert_eq!(parse_since(&json!("1796817535")), Some(1_796_817_535));
+        assert_eq!(parse_since(&json!("soon")), None);
+    }
+
+    #[test]
+    fn tools_follow_access() {
+        let names = |a| {
+            list(a)
+                .iter()
+                .map(|t| t["name"].as_str().unwrap().to_string())
+                .collect::<Vec<_>>()
+        };
+        assert!(names(MailAccess::Off).is_empty());
+        assert_eq!(names(MailAccess::Read), vec!["mail_search", "mail_read"]);
+        assert_eq!(names(MailAccess::Drafts), vec!["mail_search", "mail_read", "mail_draft"]);
+        assert_eq!(names(MailAccess::Send), vec!["mail_search", "mail_read", "mail_draft", "mail_send"]);
+    }
+}

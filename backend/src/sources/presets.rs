@@ -34,9 +34,10 @@ pub struct PresetView {
 }
 
 pub const WEB_SEARCH_URL: &str = "questr:web-search";
+pub const EMAIL_ALERTS_URL: &str = "questr:email-alerts";
 
 pub fn all() -> Vec<Preset> {
-    vec![bundesagentur(), arbeitnow(), web_search(), linkedin(), xing()]
+    vec![bundesagentur(), arbeitnow(), web_search(), linkedin(), xing(), email_alerts()]
 }
 
 pub fn find(key: &str) -> Option<Preset> {
@@ -177,5 +178,20 @@ pub fn xing() -> Preset {
         browser: true,
         recipe: None,
         interval_hours: Some(24),
+    }
+}
+
+/// The jobs in the job alert mails LinkedIn, Indeed, StepStone, XING and
+/// others send, read during each inbox check (see `super::alerts`).
+pub fn email_alerts() -> Preset {
+    Preset {
+        key: "email_alerts",
+        name: "Job alerts by email",
+        url: EMAIL_ALERTS_URL,
+        hosts: &[],
+        description: "Reads the job alerts that LinkedIn, Indeed, StepStone, XING and others send to your mailbox, during the inbox check. Set up the alerts on those sites first, to an address that reaches your connected mailbox.",
+        browser: false,
+        recipe: None,
+        interval_hours: None,
     }
 }

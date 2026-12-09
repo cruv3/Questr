@@ -8,8 +8,14 @@ description: Read a job posting from its link, save its details, and score how w
 1. Call `get_job` for the link, and `get_profile` for the user.
 2. Read the posting. If `get_job` already has the full posting text (a
    search in the browser saved it, because the page needs a login), use
-   that text and skip reading the page. Otherwise try in this order and
-   stop at the first that works:
+   that text and skip reading the page. If the task says to read it in
+   Questr's browser (LinkedIn or XING postings need the user's login), do
+   that with the `playwright` tools: open a new tab (`browser_tabs` with
+   action `new`) with the link, expand the full text ("Show more", "mehr
+   anzeigen") and read it, then close the tab. If the page shows a login
+   wall instead of the posting, stop and say: "Needs your login: log in on
+   Questr's Browser page." Only read: never apply, save, follow or message.
+   Otherwise try in this order and stop at the first that works:
    - `curl -sL --max-time 30 -A "Mozilla/5.0" "<url>"` and extract the text.
      Many job sites put the posting in a JSON-LD block
      (`<script type="application/ld+json">` with `"@type": "JobPosting"`);

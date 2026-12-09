@@ -83,9 +83,16 @@ agent needs and until when it waits:
   view, submits it there or not, and clicks **Done**.
 - Every request has **Cancel application**: nothing is submitted.
 
+Then **Mail** from employers that waits for the user (interview
+invitations, questions, offers, anything that needs an answer): the kind,
+the job, the sender and subject, a short summary, whether a reply draft is
+waiting in the drafts folder, and **Read the mail** (its full text from
+the mailbox), **Open in Gmail** (Gmail mailboxes only), **Reply with the
+Assistant** (when there is no draft), **Open the job** and **Done**.
+
 Below them, **Failed:** the newest run of an open job that failed, with
 the step, its error, **Retry**, **Show the log**, **Open the job** and
-**Hide**. The sidebar badge counts requests and failed runs.
+**Hide**. The sidebar badge counts requests, open mail and failed runs.
 
 ## Browser
 
@@ -100,8 +107,10 @@ A table of all jobs:
 
 - Columns: position (title, company, site, place), score with a short
   reason, status, last activity.
-- Filter chips with counts: All, New, Ready for approval, Applied,
-  Interview, Rejected by me.
+- Tabs with counts: Matches (from the minimum score), Below it, Not
+  scored yet, Applied (still open; an interview or offer shows as a
+  pill), Rejected (the employer's rejection arrived by mail), Dismissed
+  (by the user or sorted out).
 - Sorting by score or date, search, keyboard shortcuts (j/k to move, Enter
   for details).
 - A click opens a side panel: the listing, the score and why, the timeline
@@ -147,14 +156,36 @@ What Questr searches for, and where.
   recipe holds the old place (coordinates or an id instead of a city
   parameter) are learned again on their own; the card says why. While a search runs, a spinning gear appears beside its
   live status.
-- **Email** identifies the Codex CLI Gmail plugin, but the Questr Assistant
-  cannot use it yet. Draft creation, sending and inbox reading are not
-  connected.
+- **Email**: the user's mailbox. Not connected yet: the address (the
+  profile's email is suggested) and **Find settings**, which shows what
+  Questr found (the provider and its servers, **Change** to edit them by
+  hand), a hint when the provider needs an app password or IMAP turned
+  on, or why the address cannot be connected (Microsoft, a forwarding
+  address). Then the password and **Connect**, which tests reading and
+  sending. Connected: the address and provider, an on/off switch,
+  **Change** (the same form; the password can stay empty to keep it) and
+  **Disconnect**, the last inbox check ("3 emails, 1 needs you") with its
+  log, **Check now**, how often to check, and the latest mails with their
+  job (each can be opened to read it). Mail that needs the user is on
+  Needs you (Read the mail, Reply with the Assistant, Done); a job shows
+  its mail and the employer's answer (Rejected, Interview, Offer), also as
+  a pill in the job list. When the mailbox is not the profile's email,
+  the card says so and what to do; the Assistant mentions it once per
+  chat too.
 - **Add a source** by its address. Known sites (Bundesagentur für Arbeit,
-  Arbeitnow, the web search) are offered with one click.
+  Arbeitnow, the web search, LinkedIn, XING, job alerts by email) are
+  offered with one click.
 - **Sorting new jobs**: the triage runs with their result ("14 kept, 26
   skipped") and their logs.
 - **Search now** in the header searches all sources at once.
+- **Job alerts by email** is a preset too. It reads the job alerts from
+  LinkedIn, Indeed, StepStone, XING, Glassdoor and others during each
+  inbox check; its card shows the last check ("12 jobs from 3 alert
+  emails, 4 new, 2 kept"), **Check now**, and what to set up: the alerts
+  on those sites, sent to an address that reaches the connected mailbox,
+  and a LinkedIn/XING login on the Browser page. Without a connected
+  mailbox the card says so. Every source's last search shows how many of
+  its new jobs triage kept, once triage is done.
 - LinkedIn and XING are presets read by an agent in the browser. A source
   that could not be learned offers **Search in the browser**. A browser
   source that needs a login says so, with a **Log in** button that opens

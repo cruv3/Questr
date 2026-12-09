@@ -1,6 +1,6 @@
 ---
 name: fill-application-form
-description: Fill in a job's application form in the shared browser, upload the CV and cover letter, and submit it (or leave it for the user), asking the user only for logins, captchas and missing facts.
+description: Fill in a job's application form in the shared browser, upload the CV and cover letter, and submit it (or leave it for the user), asking the user only for logins, captchas and missing facts. Postings that take applications only by email get one from the user's mailbox.
 ---
 
 # Fill in an application form
@@ -32,8 +32,10 @@ application cannot be taken back.
   "only necessary", if there is one; otherwise accept.
 - Report `not_possible` and stop if:
   - the posting is gone or closed;
-  - the only way to apply is by email or post (say the address in
-    details, so the user can send it);
+  - the only way to apply is by post;
+  - the only way to apply is by email and `byEmail` in `get_application`
+    says mail is not available (say the address in details, so the user
+    can send it). If mail is available, see "Applying by email" below;
   - the site wants a phone call or an in-person visit.
 
 ## 3. Logins and accounts
@@ -91,6 +93,34 @@ application cannot be taken back.
   - No clear answer → report `maybe_submitted`. Do not try again.
   - Errors in the form → fix them and submit again; that is not a second
     application, because the first one was not accepted.
+
+## Applying by email
+
+Only when the posting asks for applications by email (and has no form you
+could use instead), and `byEmail` allows it. Follow what `byEmail` says:
+send (`mail_send`) or only save a draft (`mail_draft`). Questr adds the
+sender (the user's mailbox) and formats the mail.
+
+- The email in the signature: as `byEmail` says.
+- `to`: the address from the posting, exactly. If the posting names a
+  contact person, address them in the message.
+- `subject`: in the posting's language, with its reference number if it
+  has one, for example "Bewerbung als Backend Entwickler (Kennziffer
+  1234) - Anna Müller" or "Application: Backend Developer - Anna Müller".
+- Body: a short message in the posting's language, not the whole cover
+  letter, in two or three short paragraphs: the greeting; which job and one
+  or two sentences why the user fits; that the cover letter and CV are
+  attached and the user looks forward to hearing from them. Only facts from
+  the profile, as `text` (paragraphs separated by an empty line), and
+  the closing, name, phone and email as `signature` lines.
+- `attachments`: the absolute paths of the cover letter and the CV from
+  `get_application` (`files.coverLetter`, `files.cv`).
+- Send at most one mail per step; Questr refuses a second one. When the
+  tool answer looks odd, look in the sent folder (`mail_search` with
+  folder `sent`) instead of sending again.
+- Then `report_result`: `submitted` (sent) or `filled` (draft), with
+  "Sent by email to ..." or "Draft in the mailbox for ..." in details and
+  the `thread_id` the tool returned as `email_thread_id`.
 
 ## 6. Finish
 

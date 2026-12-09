@@ -155,12 +155,15 @@ impl Scanner {
         if crate::ideas::queue_if_due(&self.db).await? {
             self.events.send(Event::IdeasChanged);
         }
+        if crate::mail::queue_if_due(&self.db).await? {
+            self.events.send(Event::SourcesChanged);
+        }
         self.start_tasks().await
     }
 
     async fn due_sources(&self, interval_hours: u32) -> anyhow::Result<Vec<SourceRow>> {
         Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "{SOURCE_SELECT} WHERE enabled = 1 AND status = 'active'
+            "{SOURCE_SELECT} WHERE enabled = 1 AND status = 'active' AND kind != 'email'
                AND (next_scan_at <= ? OR (next_scan_at IS NULL AND ? > 0)) ORDER BY id"
         )))
         .bind(now())

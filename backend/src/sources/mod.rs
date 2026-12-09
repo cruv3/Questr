@@ -6,11 +6,13 @@
 //!   learned by an agent, and the recipe counts only once Questr has run it
 //!   and found listings.
 //! - The web search source is an agent that searches the web on each scan.
+//! - Job alerts by email are read during each inbox check (`alerts.rs`).
 //! - New listings wait as status `new` until a triage task sorts them: the
 //!   ones worth a closer look go into the pipeline, the rest are skipped.
 //!
 //! The scheduler is in `scanner.rs`, the agent tasks in `tasks.rs`.
 
+pub mod alerts;
 pub mod presets;
 pub mod recipe;
 pub mod scanner;
@@ -144,6 +146,9 @@ pub enum SourceKind {
     /// An agent searches the site in Questr's Chrome, with the user's
     /// login (LinkedIn, Xing, or any site that needs a browser).
     Browser,
+    /// Job alert mails in the user's mailbox, read during each inbox check
+    /// (see `alerts.rs`).
+    Email,
 }
 
 impl SourceKind {
@@ -152,12 +157,14 @@ impl SourceKind {
             Self::Recipe => "recipe",
             Self::WebSearch => "web_search",
             Self::Browser => "browser",
+            Self::Email => "email",
         }
     }
     pub fn parse(s: &str) -> Self {
         match s {
             "web_search" => Self::WebSearch,
             "browser" => Self::Browser,
+            "email" => Self::Email,
             _ => Self::Recipe,
         }
     }
@@ -207,6 +214,10 @@ pub struct ScanView {
     pub error: Option<String>,
     pub started_at: i64,
     pub finished_at: Option<i64>,
+    /// Of the new jobs, how many triage kept; none while some still wait
+    /// for triage.
+    #[sqlx(skip)]
+    pub kept: Option<i64>,
 }
 
 #[derive(Serialize, TS, Clone, Debug)]
@@ -311,16 +322,34 @@ pub async fn save_plan(db: &SqlitePool, plan: &SearchPlan) -> anyhow::Result<()>
 }
 
 async fn last_scan(db: &SqlitePool, source_id: i64) -> anyhow::Result<Option<ScanView>> {
-    Ok(sqlx::query_as(
+    let scan: Option<ScanView> = sqlx::query_as(
         "SELECT id, status, searches, found, new, error, started_at, finished_at FROM scans
          WHERE source_id = ? ORDER BY id DESC LIMIT 1",
     )
     .bind(source_id)
     .fetch_optional(db)
-    .await?)
+    .await?;
+    let Some(mut scan) = scan else {
+        return Ok(None);
+    };
+    if scan.status != "running" && scan.new > 0 {
+        // The scan's new jobs: this source's, created while it ran.
+        let (waiting, kept): (i64, i64) = sqlx::query_as(
+            "SELECT COALESCE(SUM(status IN ('new', 'triaging')), 0), COALESCE(SUM(status NOT IN ('new', 'triaging', 'skipped')), 0)
+             FROM jobs WHERE source_id = ? AND created_at >= ? AND created_at <= ?",
+        )
+        .bind(source_id)
+        .bind(scan.started_at)
+        .bind(scan.finished_at.unwrap_or_else(now))
+        .fetch_one(db)
+        .await?;
+        scan.kept = (waiting == 0).then_some(kept);
+    }
+    Ok(Some(scan))
 }
 
 pub async fn source_views(db: &SqlitePool) -> anyhow::Result<Vec<SourceView>> {
+    let mail_on = crate::mail::is_on(db).await?;
     let rows: Vec<SourceRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!("{SOURCE_SELECT} ORDER BY id")))
         .fetch_all(db)
         .await?;
@@ -337,7 +366,11 @@ pub async fn source_views(db: &SqlitePool) -> anyhow::Result<Vec<SourceView>> {
             id: row.id,
             kind: row.kind(),
             status: SourceStatus::parse(&row.status),
-            status_detail: row.status_detail.clone(),
+            status_detail: if row.kind() == SourceKind::Email && !mail_on {
+                Some("Connect your mailbox below and turn it on: job alerts are read during the inbox check.".into())
+            } else {
+                row.status_detail.clone()
+            },
             enabled: row.enabled,
             notes: recipe.as_ref().map(|r| r.notes.clone()).filter(|n| !n.is_empty()),
             method: recipe.as_ref().map(|r| {
@@ -351,7 +384,11 @@ pub async fn source_views(db: &SqlitePool) -> anyhow::Result<Vec<SourceView>> {
                     what.to_string()
                 }
             }).or_else(|| {
-                (row.kind() == SourceKind::Browser).then(|| "agent in the browser, with your login".to_string())
+                match row.kind() {
+                    SourceKind::Browser => Some("agent in the browser, with your login".to_string()),
+                    SourceKind::Email => Some("read during the inbox check".to_string()),
+                    _ => None,
+                }
             }),
             interval_hours: row.interval_hours,
             next_scan_at: row.next_scan_at,
@@ -665,6 +702,8 @@ pub async fn add_source(
             p.url.to_string(),
             if p.recipe.is_some() {
                 SourceKind::Recipe
+            } else if p.url == presets::EMAIL_ALERTS_URL {
+                SourceKind::Email
             } else if p.browser {
                 SourceKind::Browser
             } else {
@@ -699,7 +738,7 @@ pub async fn add_source(
     if let Some(id) = existing {
         return Ok((id, true));
     }
-    let status = if recipe.is_some() || kind.is_agent() {
+    let status = if recipe.is_some() || kind != SourceKind::Recipe {
         SourceStatus::Active
     } else {
         SourceStatus::Learning
@@ -716,7 +755,8 @@ pub async fn add_source(
     .bind(status.as_str())
     .bind(interval)
     // Scan a ready source soon; a learning one is scanned after learning.
-    .bind(t)
+    // Job alerts have no schedule: they come with the inbox check.
+    .bind((kind != SourceKind::Email).then_some(t))
     .bind(t)
     .bind(t)
     .fetch_one(db)
@@ -851,6 +891,28 @@ pub async fn trigger_scan(app: &AppState, source_id: Option<i64>) -> Result<usiz
         return Err("Add search terms first, or ask the Assistant to set up the search.".into());
     }
 
+    // Job alerts come with the inbox check: check it now.
+    let alerts = alerts::active_source(&app.db)
+        .await
+        .map_err(|e| format!("Could not read the sources: {e}"))?;
+    let check_mail = alerts.is_some() && (source_id.is_none() || source_id == alerts);
+    let mail_queued = if check_mail {
+        crate::mail::queue_now(&app.db)
+            .await
+            .map_err(|e| format!("Could not start the inbox check: {e}"))?
+    } else {
+        false
+    };
+    if source_id.is_some() && source_id == alerts {
+        if !mail_queued {
+            return Err("Connect your mailbox and turn it on first, or wait for the running check.".into());
+        }
+        app.scanner.wake();
+        app.events.send(Event::SourcesChanged);
+        app.events.send(Event::MailChanged);
+        return Ok(1);
+    }
+
     let changed = match source_id {
         Some(id) => {
             let Some(source) = source(&app.db, id)
@@ -871,13 +933,15 @@ pub async fn trigger_scan(app: &AppState, source_id: Option<i64>) -> Result<usiz
             .map_err(|e| format!("Could not schedule the search: {e}"))?
             .rows_affected() as usize
         }
-        None => sqlx::query("UPDATE sources SET next_scan_at = 0 WHERE enabled = 1 AND status = 'active'")
+        None => sqlx::query(
+            "UPDATE sources SET next_scan_at = 0 WHERE enabled = 1 AND status = 'active' AND kind != 'email'",
+        )
             .execute(&app.db)
             .await
             .map_err(|e| format!("Could not schedule the search: {e}"))?
             .rows_affected() as usize,
     };
-    if changed == 0 {
+    if changed == 0 && !mail_queued {
         return Err("There are no active sources to search.".into());
     }
     app.scanner.wake();

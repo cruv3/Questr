@@ -12,9 +12,9 @@
 │                                          │          │      │
 │              ┌───────────────────────────┼─────┐    │      │
 │              ▼                           ▼     ▼    ▼      │
-│         Web search            Gmail plugin    Chrome (MCP) │
-│                               (Codex)         headless,    │
-│                                               one shared   │
+│         Web search            Mailbox         Chrome (MCP) │
+│                               (IMAP/SMTP,     headless,    │
+│                                by Questr)     one shared   │
 │                                               instance     │
 └────────────────────────────────────────────────────────────┘
    volume: /data  (database, Codex login, browser profile)
@@ -164,21 +164,78 @@ Code: `backend/src/browser/` (Chrome, CDP, live view) and
   answered. The step is done only with a result.
 - **Tabs:** tabs that appeared during the step are closed when it ends.
 
-### Gmail: through the Codex plugin, not through Questr
+### Email: the user's own mailbox over IMAP and SMTP
 
-Questr itself never touches email. Codex reads mail and writes drafts with
-its Gmail plugin. That means no OAuth client, no app password and no mail
-credentials stored by Questr. Questr tells the agent what to do (for example
-"write a draft for application X") and shows the result.
+Questr reads and sends mail itself (`backend/src/mail/`), so any normal
+mailbox works: Gmail, GMX, Web.de, Posteo, a web host's mailbox, a
+company's server. Microsoft mailboxes (Outlook.com, Hotmail,
+Microsoft 365) do not: Microsoft allows only OAuth, which would need an
+app registration per installation. Addresses that are only forwarded
+(Cloudflare Email Routing, a registrar's forwarding) have no mailbox and
+cannot be connected either.
+
+- **Connecting** (`mail/discover.rs`, Email card on the Sources page): the
+  user gives the address; Questr finds the servers like a mail program
+  does: Thunderbird's provider list (ISPDB), the domain's autoconfig file,
+  the provider behind the domain's MX records (looked up in the ISPDB),
+  and at last the usual host names (`imap.`, `smtp.`, `mail.`). It knows
+  which providers need an app password (Google, Apple, Yahoo) or IMAP
+  turned on (GMX, Web.de), and says so. Connecting logs in to IMAP and
+  SMTP (without sending anything) and finds the sent and drafts folders by
+  their special-use marks or usual names. Reading and sending may use
+  different logins.
+- **The password** is stored encrypted (ChaCha20-Poly1305) in the
+  `settings` table. The key is `QUESTR_SECRET_KEY` (64 hex characters) or
+  `/data/secret.key`, made on the first start. The web app gets the
+  mailbox without passwords; the agent never sees them.
+- **Agent tools** (`mail/tools.rs`): `mail_search` (folder, since, from,
+  to, subject, text), `mail_read`, `mail_draft` (saved in the drafts
+  folder) and `mail_send`. A mail's id is its folder and IMAP UID
+  (`inbox/123`). The agent gives text and signature lines; Questr builds
+  the mail (plain text and simple HTML, the profile's name as sender, its
+  own Message-ID, In-Reply-To and References for replies). Nothing deletes,
+  moves or flags mail.
+- **Per-turn access:** Questr's MCP server lists and accepts the mail
+  tools only as far as the caller may use them, checked on every call:
+  the inbox check reads, and drafts when mail drafts are automatic; the
+  Assistant reads and drafts; an approved apply step ("Apply with Questr")
+  may send, in fill-only mode it drafts. Nothing else gets mail. Codex's
+  own apps and plugins are off.
+- **Sending:** at most one mail per apply step (`mail_log`), attachments
+  only from the step's own folder (the CV and cover letter PDFs). A copy
+  goes to the sent folder, except where the server keeps one itself
+  (Gmail).
+- **Threads:** a conversation is known by the Message-ID of its first
+  mail (the first `References` entry). The thread of an application sent
+  by email is stored with it (`applications.email_thread_id`), so the
+  inbox check matches the reply.
+- **Inbox check:** a `mail` task (skill `check-mail`) every hour by default
+  (`settings.mail.intervalMinutes`, 0 = only when asked), only while a
+  mailbox is connected and mail is on. It reads the mail since the last
+  good check (the first one looks back 30 days) and saves what belongs to
+  the job search in `emails` with its job; Questr reads sender, subject,
+  date and ids from the server, not from the agent. `save_emails` skips
+  mail it saved before. A rejection, an interview invitation or an offer
+  sets `jobs.response` (the newest such mail wins); any answer from an
+  employer marks the job applied. Mail that needs an answer, interviews,
+  questions and offers are open on Needs you until the user marks them
+  done or a later check sees the user's reply. With the job alert source
+  on, the same check reports the jobs in alert mails (see Job search).
+- **Reading in Questr:** Needs you and the job page show a saved mail's
+  full text, fetched from the mailbox by its Message-ID. For Gmail
+  mailboxes there is also a link to the mail in Gmail.
+- **Sender address:** mail goes out from the connected mailbox. When the
+  profile's email is another address, Questr looks in the inbox for mail
+  to it (on connecting and after each good check). Found: the address is
+  forwarded to this mailbox, replies to both are read, and apply steps keep
+  the profile's email in the signature. Not found: the Email card and the
+  Assistant (once per chat) say so: connect that address's mailbox
+  instead, or put the mailbox's address in the profile.
 
 - Codex logs in inside the container with a device code
   (`codex login --device-auth`). The web UI can walk the user through this on
   first start.
 - The Codex login state lives in the `/data` volume so it survives restarts.
-- Verified in the Phase 0 spike: the plugin (`codex plugin add
-  gmail@openai-curated-remote`) creates drafts from inside the container. It
-  uses the Gmail app connector of the ChatGPT account, so Gmail must be
-  connected there.
 
 ### Driving Codex: `codex app-server`
 
@@ -449,7 +506,7 @@ Each kind of action has its own setting: **Automatic**, **Ask me** or
 |-----------------------------------------------|-----------|
 | Search and score jobs                         | Automatic |
 | Write cover letter and CV                     | When you apply |
-| Gmail draft (Questr never sends mail)         | Automatic |
+| Gmail draft (only an approved application by email is sent) | Automatic |
 | Submit an application                         | Ask me    |
 
 Approval happens **before** the form is filled in, not at the submit button.
@@ -547,6 +604,23 @@ search plan ──► scan each source ──► new listings ──► triage �
 - **Web search source:** an agent searches the web for postings on
   companies' own career pages, once a day, and reports them with
   `report_jobs`.
+- **Job alerts by email:** a source of kind `email` (preset
+  `email_alerts`, `sources/alerts.rs`) with no schedule and no agent run
+  of its own. While it is on, each inbox check also reads the job alert
+  mails of its window (`mail_read` with `links: true`, because alert
+  mails often carry their links only in the HTML) and reports their jobs
+  with `report_alert_jobs`, at most 80 per check (the first check reads
+  only the last 7 days of alerts). Each check is one scan of the source:
+  `searches` counts the alert mails, `found` the jobs, `new` the new
+  ones. Questr cleans the links itself: LinkedIn, Indeed, XING, Glassdoor
+  and StepStone links become the posting's own address; any other link
+  is followed through its redirects (public web addresses only, no page
+  is read) until it reaches a posting, and loses its tracking
+  parameters. The jobs then go the usual way (duplicates, triage,
+  scoring). A LinkedIn or XING job without text is scored in Questr's
+  Chrome, where the user is logged in; that score step takes the browser
+  slot like an application. **Check now** on the source, and **Search
+  now**, start an inbox check.
 - **Scans:** every few hours (a setting; 0 = only on request), one source
   after the other, with a short pause between requests. Each search reads
   up to 5 result pages and stops at a page with nothing new; one scan takes

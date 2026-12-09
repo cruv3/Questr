@@ -70,6 +70,8 @@ export function useLiveEvents() {
       if (all || sources) queryClient.invalidateQueries({ queryKey: ['ideas'] });
       if (all) queryClient.invalidateQueries({ queryKey: ['chat'] });
       if (all) queryClient.invalidateQueries({ queryKey: ['requests'] });
+      // The inbox check is a task too.
+      if (all || sources) queryClient.invalidateQueries({ queryKey: ['mail'] });
       changedJobs.clear();
       all = false;
       sources = false;
@@ -115,6 +117,10 @@ export function useLiveEvents() {
           break;
         case 'ideasChanged':
           queryClient.invalidateQueries({ queryKey: ['ideas'] });
+          break;
+        case 'mailChanged':
+          queryClient.invalidateQueries({ queryKey: ['mail'] });
+          queryClient.invalidateQueries({ queryKey: ['settings'] });
           break;
         case 'taskLog':
           emit(`task:${event.taskId}`, { type: 'log', entry: event.entry });

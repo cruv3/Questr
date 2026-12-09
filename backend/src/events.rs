@@ -53,6 +53,8 @@ pub enum Event {
     SourcesChanged,
     /// Ideas or the latest review changed.
     IdeasChanged,
+    /// Saved mail, the inbox check or the mailbox settings changed.
+    MailChanged,
     /// A step asks the user for something, or a request was answered.
     RequestsChanged,
     /// A new line in a source task's log.

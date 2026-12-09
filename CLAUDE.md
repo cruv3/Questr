@@ -12,7 +12,8 @@ Other people can run it with one Docker container.
   watches it. Extra abilities come from skills and MCP servers:
   - Web search
   - Chrome automation (Playwright or Chrome DevTools MCP)
-  - Gmail (reading mail and writing drafts)
+  - Email: the user's own mailbox over IMAP/SMTP, through Questr's own
+    mail tools (no Gmail plugin; Microsoft mailboxes are not supported)
 - **Shipping:** a single Docker image and docker-compose. It is a public GitHub
   repo with a good README and a wiki (source files in `docs/wiki/`).
 

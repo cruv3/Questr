@@ -39,4 +39,5 @@ export const TASK_LABEL: Record<TaskKind, string> = {
   browser_search: 'Searching in the browser',
   triage: 'Sorting',
   ideas: 'Reviewing the profile',
+  mail: 'Checking email',
 };

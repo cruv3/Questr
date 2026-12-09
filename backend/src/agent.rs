@@ -93,6 +93,15 @@ fn mcp_servers(turn: &Turn) -> Value {
     servers
 }
 
+/// The Codex config of a thread: its MCP servers. Codex's own apps and
+/// plugins are off; mail goes through Questr's tools.
+pub fn thread_config(mcp_servers: Value) -> Value {
+    json!({
+        "mcp_servers": mcp_servers,
+        "features": { "apps": false, "plugins": false },
+    })
+}
+
 fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
@@ -118,11 +127,7 @@ pub async fn run_turn(
             json!({
                 "cwd": turn.cwd,
                 "developerInstructions": turn.instructions,
-                "config": {
-                    "mcp_servers": mcp_servers(&turn),
-                    // Text-only work needs no apps (Gmail) and no plugins.
-                    "features": { "apps": false, "plugins": false },
-                },
+                "config": thread_config(mcp_servers(&turn)),
             }),
         )
         .await?;

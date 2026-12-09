@@ -805,3 +805,112 @@ async fn triage_keeps_and_skips() {
             .unwrap();
     assert_eq!(kinds, ["score"]);
 }
+
+#[tokio::test]
+async fn mail_needs_a_mailbox() {
+    let (app, _) = app().await;
+    let (status, view) = call(&app, "GET", "/api/mail", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(view["account"], Value::Null);
+    assert_eq!(view["sender"]["fromAddress"], Value::Null);
+
+    // Mail cannot be turned on or checked without a mailbox.
+    let (status, _) = call(&app, "PATCH", "/api/mail", Some(json!({ "enabled": true }))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = call(&app, "POST", "/api/mail/check", None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, _) = call(&app, "POST", "/api/mail/discover", Some(json!({ "address": "no address" }))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let server = json!({ "host": "mail.example.org", "port": 993, "security": "tls" });
+    let (status, body) = call(
+        &app,
+        "PUT",
+        "/api/mail/account",
+        Some(json!({ "address": "not-an-address", "imap": server, "smtp": server, "username": "x", "password": "y" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let (status, body) = call(
+        &app,
+        "PUT",
+        "/api/mail/account",
+        Some(json!({ "address": "anna@example.org", "imap": server, "smtp": server, "username": "anna" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.to_string().contains("password"), "{body}");
+
+    let (status, _) = call(&app, "GET", "/api/mail/1/message", None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn job_alerts_by_email() {
+    let (app, state) = app().await;
+    let db = &state.db;
+    let plan = json!({ "terms": ["Rust Entwickler"], "places": [], "exclude": [] });
+    call(&app, "PUT", "/api/sources/plan", Some(plan)).await;
+    let (status, added) = call(&app, "POST", "/api/sources", Some(json!({ "preset": "email_alerts" }))).await;
+    assert_eq!(status, StatusCode::OK, "{added}");
+    let source_id = added["id"].as_i64().unwrap();
+
+    // Without a mailbox it says what is missing and cannot search.
+    let (_, view) = call(&app, "GET", "/api/sources", None).await;
+    let source = &view["sources"][0];
+    assert_eq!(source["kind"], "email");
+    assert_eq!(source["status"], "active");
+    assert!(source["statusDetail"].as_str().unwrap().contains("mailbox"), "{source}");
+    assert_eq!(source["nextScanAt"], Value::Null);
+    let (status, _) = call(&app, "POST", "/api/sources/scan", Some(json!({ "sourceId": source_id }))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = call(&app, "POST", "/api/sources/scan", Some(json!({}))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // An inbox check with the source on reports the jobs of alert mails.
+    let alerts = questr::sources::alerts::start_scan(db).await.unwrap().unwrap();
+    let input = json!({ "since": 0, "until": 1, "first": false, "alerts": alerts });
+    let task_id = questr::sources::tasks::create(db, questr::sources::tasks::TaskKind::Mail, None, Some(input.clone()))
+        .await
+        .unwrap();
+    sqlx::query("UPDATE tasks SET status = 'running', token = 'mail' WHERE id = ?")
+        .bind(task_id)
+        .execute(db)
+        .await
+        .unwrap();
+    let known = questr::sources::recipe::Listing {
+        url: "https://www.linkedin.com/jobs/view/111/".into(),
+        title: "Rust Entwickler".into(),
+        company: Some("Acme".into()),
+        ..Default::default()
+    };
+    let plan: questr::sources::SearchPlan = serde_json::from_value(json!({ "terms": ["Rust Entwickler"] })).unwrap();
+    questr::sources::record_listing(db, source_id, &known, &plan).await.unwrap();
+
+    let (err, text) = tool(
+        &app,
+        "mail",
+        "report_alert_jobs",
+        json!({ "mails": [{ "id": "inbox/7", "jobs": [
+            { "url": "https://www.linkedin.com/comm/jobs/view/111/?trackingId=x", "title": "Rust Entwickler", "company": "Acme" },
+            { "url": "https://www.linkedin.com/comm/jobs/view/rust-dev-at-beta-222?refId=y", "title": "Rust Developer", "company": "Beta", "location": "Dresden" },
+            { "url": "not a link", "title": "Broken" },
+        ] }] }),
+    )
+    .await;
+    assert!(!err && text.contains("1 new, 1 known") && text.contains("1 had no title"), "{text}");
+    let url: String = sqlx::query_scalar("SELECT url FROM jobs WHERE company = 'Beta'")
+        .fetch_one(db)
+        .await
+        .unwrap();
+    assert_eq!(url, "https://www.linkedin.com/jobs/view/222/");
+
+    let line = questr::sources::alerts::finish_scan(db, &input, "done", None).await.unwrap();
+    assert_eq!(line.as_deref(), Some("2 jobs from 1 job alert (1 new)"));
+    let (_, view) = call(&app, "GET", "/api/sources", None).await;
+    let scan = &view["sources"][0]["lastScan"];
+    assert_eq!((scan["searches"].as_i64(), scan["found"].as_i64(), scan["new"].as_i64()), (Some(1), Some(2), Some(1)));
+    // The new job still waits for triage, so nothing is kept yet.
+    assert_eq!(scan["kept"], Value::Null);
+}

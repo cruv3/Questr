@@ -383,10 +383,9 @@ impl Assistant {
         let mut params = json!({
             "cwd": cwd,
             "developerInstructions": self.instructions()?,
-            "config": {
-                "mcp_servers": { "questr": { "url": format!("http://127.0.0.1:{}/mcp/{token}", self.config.port) } },
-                "features": { "apps": false, "plugins": false },
-            },
+            "config": crate::agent::thread_config(
+                json!({ "questr": { "url": format!("http://127.0.0.1:{}/mcp/{token}", self.config.port) } }),
+            ),
         });
 
         let mut id = None;
@@ -553,6 +552,25 @@ impl Assistant {
                 };
                 parts.push(format!(
                     "[Questr: the user writes about {name} (job id {job_id}, {url}). Read it with get_job.]"
+                ));
+            }
+        }
+
+        // Once per chat: mail from Questr does not come from the profile's
+        // email. The agent mentions it when it fits and explains the fix.
+        let answered: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM chat_log WHERE chat_id = ? AND kind = 'message')",
+        )
+        .bind(chat_id)
+        .fetch_one(&self.db)
+        .await?;
+        if !answered {
+            let sender = crate::mail::sender(&self.db).await?;
+            if sender.mismatch() && crate::mail::is_on(&self.db).await? {
+                parts.push(format!(
+                    "[Questr: applications by email and reply drafts go out from the connected mailbox {}, but the email in the profile is {}. Mention this once, briefly, when it fits the conversation (always when the user talks about email or applying), and explain the choices from \"Sender address\" in your instructions.]",
+                    sender.from_address.as_deref().unwrap_or(""),
+                    sender.profile_email,
                 ));
             }
         }

@@ -31,7 +31,8 @@ pub enum ApprovalMode {
 pub struct Approvals {
     pub score_jobs: ApprovalMode,
     pub write_documents: ApprovalMode,
-    pub gmail_drafts: ApprovalMode,
+    /// Reply drafts and drafts of applications by email.
+    pub mail_drafts: ApprovalMode,
     pub submit_applications: ApprovalMode,
 }
 
@@ -40,7 +41,7 @@ impl Default for Approvals {
         Self {
             score_jobs: ApprovalMode::Automatic,
             write_documents: ApprovalMode::Automatic,
-            gmail_drafts: ApprovalMode::Automatic,
+            mail_drafts: ApprovalMode::Automatic,
             submit_applications: ApprovalMode::Ask,
         }
     }
@@ -86,6 +87,28 @@ impl Default for SearchSettings {
     }
 }
 
+/// Email through the user's mailbox (see `crate::mail`).
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(default, rename_all = "camelCase")]
+#[ts(export)]
+pub struct MailSettings {
+    /// Questr may use the mailbox: check the inbox, write drafts and send
+    /// applications by email. Works only with a mailbox connected; turned
+    /// on when one is.
+    pub enabled: bool,
+    /// Minutes between two inbox checks; 0 = only when asked.
+    pub interval_minutes: u32,
+}
+
+impl Default for MailSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            interval_minutes: 60,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(default, rename_all = "camelCase")]
 #[ts(export)]
@@ -96,6 +119,7 @@ pub struct Settings {
     pub waiting_tab_minutes: u32,
     pub approvals: Approvals,
     pub search: SearchSettings,
+    pub mail: MailSettings,
 }
 
 impl Default for Settings {
@@ -105,6 +129,7 @@ impl Default for Settings {
             waiting_tab_minutes: 30,
             approvals: Approvals::default(),
             search: SearchSettings::default(),
+            mail: MailSettings::default(),
         }
     }
 }
@@ -162,7 +187,8 @@ pub async fn load(db: &SqlitePool) -> anyhow::Result<Settings> {
         .await?;
     Ok(match value {
         // Unknown or missing fields fall back to defaults, so old rows keep working.
-        Some(json) => serde_json::from_str(&json).unwrap_or_else(|err| {
+        // `mailDrafts` was `gmailDrafts` while mail went through Gmail.
+        Some(json) => serde_json::from_str(&json.replace("\"gmailDrafts\"", "\"mailDrafts\"")).unwrap_or_else(|err| {
             tracing::warn!("stored settings are invalid, using defaults: {err}");
             Settings::default()
         }),
@@ -170,7 +196,7 @@ pub async fn load(db: &SqlitePool) -> anyhow::Result<Settings> {
     })
 }
 
-async fn save(db: &SqlitePool, settings: &Settings) -> anyhow::Result<()> {
+pub async fn save(db: &SqlitePool, settings: &Settings) -> anyhow::Result<()> {
     sqlx::query("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value")
         .bind(KEY)
         .bind(serde_json::to_string(settings)?)
@@ -194,6 +220,9 @@ fn validate(s: &Settings) -> ApiResult<()> {
     range("Waiting tab minutes", Some(s.waiting_tab_minutes), 5, 24 * 60)?;
     range("Search interval", Some(s.search.interval_hours), 0, 7 * 24)?;
     range("Minimum score", Some(s.search.min_score), 0, 100)?;
+    if s.mail.interval_minutes != 0 {
+        range("Inbox check interval", Some(s.mail.interval_minutes), 15, 24 * 60)?;
+    }
     Ok(())
 }
 

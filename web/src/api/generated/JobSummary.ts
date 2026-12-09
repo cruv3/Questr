@@ -5,4 +5,8 @@ export type JobSummary = { id: number, url: string, title: string | null, compan
 /**
  * When the user marked the job applied or dismissed.
  */
-appliedAt: number | null, lastRunStatus: RunStatus | null, };
+appliedAt: number | null, lastRunStatus: RunStatus | null, 
+/**
+ * What the employer answered by mail: rejected, interview or offer.
+ */
+response: string | null, };

@@ -12,6 +12,7 @@ pub mod error;
 pub mod events;
 pub mod ideas;
 pub mod jobs;
+pub mod mail;
 pub mod mcp;
 pub mod pipeline;
 pub mod profile;
@@ -54,6 +55,10 @@ pub struct AppState {
 impl AppState {
     /// The pipeline is created but not started; see [`AppState::start`].
     pub async fn new(db: SqlitePool, config: Config) -> anyhow::Result<Self> {
+        // Without the key, a mailbox cannot be connected; the rest works.
+        if let Err(err) = mail::account::init_secret(&config.data_dir) {
+            tracing::warn!("mail: no secret key: {err:#}");
+        }
         let config = Arc::new(config);
         let events = Events::default();
         // One Codex app-server for the pipeline and the Assistant.
@@ -155,6 +160,13 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/assistant/chats/{id}/stop", post(assistant::stop))
         .route("/assistant/changes/{id}/undo", post(assistant::undo))
+        .route("/mail", get(mail::get).patch(mail::patch))
+        .route("/mail/check", post(mail::check))
+        .route("/mail/discover", post(mail::discover))
+        .route("/mail/account", axum::routing::put(mail::connect).delete(mail::disconnect))
+        .route("/mail/{id}/message", get(mail::message))
+        .route("/mail/open", get(mail::list_open))
+        .route("/mail/{id}/done", post(mail::done))
         .route("/ideas", get(ideas::get))
         .route("/ideas/review", post(ideas::review))
         .route("/ideas/{id}/apply", post(ideas::apply))

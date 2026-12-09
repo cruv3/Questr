@@ -1,4 +1,5 @@
 import type { DocumentKind } from '../api/generated/DocumentKind';
+import type { EmailKind } from '../api/generated/EmailKind';
 import type { IdeaArea } from '../api/generated/IdeaArea';
 import type { JobSummary } from '../api/generated/JobSummary';
 import type { Outcome } from '../api/generated/Outcome';
@@ -23,6 +24,22 @@ export const OUTCOME_LABEL: Record<Outcome, string> = {
   maybe_submitted: 'Probably submitted',
   filled: 'Filled in, not submitted',
   not_possible: 'Not possible',
+};
+
+export const EMAIL_KIND_LABEL: Record<EmailKind, string> = {
+  confirmation: 'Received',
+  rejection: 'Rejection',
+  interview: 'Interview',
+  question: 'Question',
+  offer: 'Offer',
+  other: 'Email',
+};
+
+/** What the employer answered, as the job list shows it. */
+export const RESPONSE_LABEL: Record<string, string> = {
+  rejected: 'Rejected',
+  interview: 'Interview',
+  offer: 'Offer',
 };
 
 export const REQUEST_LABEL: Record<RequestKind, string> = {

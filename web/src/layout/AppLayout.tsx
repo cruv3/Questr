@@ -38,7 +38,8 @@ export function AppLayout() {
   const ideas = useQuery({ queryKey: ['ideas'], queryFn: api.ideas });
   const requests = useQuery({ queryKey: ['requests'], queryFn: api.requests });
   const failed = useQuery({ queryKey: ['run', 'failed'], queryFn: api.failedRuns });
-  const waiting = (requests.data?.length ?? 0) + (failed.data?.length ?? 0);
+  const mail = useQuery({ queryKey: ['mail', 'open'], queryFn: api.openEmails });
+  const waiting = (requests.data?.length ?? 0) + (failed.data?.length ?? 0) + (mail.data?.length ?? 0);
   const openIdeas = ideas.data?.ideas.filter((i) => i.status === 'open').length ?? 0;
   const running = activity.data?.running.length ?? 0;
   const badges: Record<string, string | undefined> = {

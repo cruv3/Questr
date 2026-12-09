@@ -12,9 +12,10 @@ import { JobMarks } from '../components/JobMarks';
 import { EmptyState, PageHeader } from '../components/Page';
 import { RunStatusPill, ScoreBadge, StepChips } from '../components/Pipeline';
 import { timeAgo } from '../lib/format';
-import { DOCUMENT_LABEL, OUTCOME_LABEL, jobTitle, shortUrl } from '../lib/labels';
+import { EmailRow } from '../components/EmailCard';
+import { DOCUMENT_LABEL, OUTCOME_LABEL, RESPONSE_LABEL, jobTitle, shortUrl } from '../lib/labels';
 
-type Tab = 'matches' | 'below' | 'unscored' | 'applied' | 'dismissed';
+type Tab = 'matches' | 'below' | 'unscored' | 'applied' | 'rejected' | 'dismissed';
 type Sort = 'score' | 'newest';
 
 const TABS: { key: Tab; label: (min: number) => string }[] = [
@@ -22,13 +23,14 @@ const TABS: { key: Tab; label: (min: number) => string }[] = [
   { key: 'below', label: (min) => `Below ${min}` },
   { key: 'unscored', label: () => 'Not scored yet' },
   { key: 'applied', label: () => 'Applied' },
+  { key: 'rejected', label: () => 'Rejected' },
   { key: 'dismissed', label: () => 'Dismissed' },
 ];
 
 function tabOf(job: JobSummary, min: number): Tab {
   switch (job.status) {
     case 'applied':
-      return 'applied';
+      return job.response === 'rejected' ? 'rejected' : 'applied';
     case 'dismissed':
     case 'skipped':
       return 'dismissed';
@@ -69,7 +71,7 @@ export function JobsPage() {
       return words.every((w) => text.includes(w));
     })
     .sort((a, b) => {
-      if (tab === 'applied' || tab === 'dismissed') return (b.appliedAt ?? b.updatedAt) - (a.appliedAt ?? a.updatedAt);
+      if (tab === 'applied' || tab === 'rejected' || tab === 'dismissed') return (b.appliedAt ?? b.updatedAt) - (a.appliedAt ?? a.updatedAt);
       if (sort === 'score' && (a.score ?? -1) !== (b.score ?? -1)) return (b.score ?? -1) - (a.score ?? -1);
       return b.createdAt - a.createdAt;
     });
@@ -107,7 +109,7 @@ export function JobsPage() {
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Filter by title, company or place…"
               />
-              {tab !== 'applied' && tab !== 'dismissed' && (
+              {tab !== 'applied' && tab !== 'rejected' && tab !== 'dismissed' && (
                 <select value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
                   <option value="score">Best score first</option>
                   <option value="newest">Newest first</option>
@@ -123,7 +125,7 @@ export function JobsPage() {
                     <th>Position</th>
                     <th>Score</th>
                     <th>Status</th>
-                    <th>{tab === 'applied' ? 'Applied' : tab === 'dismissed' ? 'When' : 'Added'}</th>
+                    <th>{tab === 'applied' || tab === 'rejected' ? 'Applied' : tab === 'dismissed' ? 'When' : 'Added'}</th>
                     <th />
                   </tr>
                 </thead>
@@ -148,6 +150,8 @@ export function JobsPage() {
                           <span className="pill">Sorted out</span>
                         ) : job.status === 'dismissed' ? (
                           <span className="pill">Dismissed</span>
+                        ) : job.status === 'applied' && job.response ? (
+                          <span className={`pill response-${job.response}`}>{RESPONSE_LABEL[job.response] ?? job.response}</span>
                         ) : job.status === 'applied' ? (
                           <span className="pill run-done">Applied</span>
                         ) : (
@@ -156,7 +160,9 @@ export function JobsPage() {
                       </td>
                       <td className="muted small nowrap">
                         {timeAgo(
-                          tab === 'applied' || tab === 'dismissed' ? (job.appliedAt ?? job.updatedAt) : job.createdAt,
+                          tab === 'applied' || tab === 'rejected' || tab === 'dismissed'
+                            ? (job.appliedAt ?? job.updatedAt)
+                            : job.createdAt,
                         )}
                       </td>
                       <td className="row-actions">
@@ -353,6 +359,21 @@ function JobPanel({ jobId, onClose }: { jobId: number; onClose: () => void }) {
                     )}
                   </div>
                 ))}
+              </section>
+            )}
+            {d.emails.length > 0 && (
+              <section className="applications">
+                <h3>
+                  Mail
+                  {d.job.response && (
+                    <span className={`pill response-${d.job.response}`}>{RESPONSE_LABEL[d.job.response] ?? d.job.response}</span>
+                  )}
+                </h3>
+                <div className="email-list">
+                  {d.emails.map((e) => (
+                    <EmailRow key={e.id} email={e} />
+                  ))}
+                </div>
               </section>
             )}
             <ScoreSection detail={d} />

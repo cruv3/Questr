@@ -18,6 +18,7 @@ use crate::assistant;
 use crate::db::now;
 use crate::documents::{self, DocumentKind};
 use crate::jobs::{self, StepKind};
+use crate::mail::{self, MailAccess, tools::Scope as MailScope};
 use crate::profile;
 use crate::sources::{self, tasks};
 
@@ -105,6 +106,15 @@ pub async fn post(
             "Questr's data: the user's profile and jobs. Read and change them only through these tools."
         }
     };
+    // Mail tools, as far as this caller may use mail (checked again on
+    // every call, so a change in the settings counts at once).
+    let mail = match mail_scope(&app, &caller).await {
+        Ok(m) => m,
+        Err(err) => {
+            tracing::error!("mcp: {err:#}");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
     let result = match method {
         "initialize" => Ok(json!({
             "protocolVersion": params.get("protocolVersion").cloned().unwrap_or(json!("2025-06-18")),
@@ -113,12 +123,19 @@ pub async fn post(
             "instructions": instructions,
         })),
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({ "tools": match &caller {
-            Caller::Step(ctx) => tools_for(ctx.kind),
-            Caller::Task(ctx) => tasks::tools(ctx.kind),
-            Caller::Chat { .. } => assistant::tools::tools(),
-        } })),
+        "tools/list" => {
+            let mut tools = match &caller {
+                Caller::Step(ctx) => tools_for(ctx.kind),
+                Caller::Task(ctx) => tasks::tools(ctx.kind),
+                Caller::Chat { .. } => assistant::tools::tools(),
+            };
+            tools.extend(mail::tools::list(mail.0));
+            Ok(json!({ "tools": tools }))
+        }
         "tools/call" => Ok(match &caller {
+            _ if params.get("name").and_then(Value::as_str).is_some_and(|n| n.starts_with("mail_")) => {
+                call_mail_tool(&app, mail, &params).await
+            }
             Caller::Step(ctx) => call_tool(&app, ctx, &params).await,
             Caller::Task(ctx) => call_task_tool(&app, ctx, &params).await,
             Caller::Chat { chat_id } => call_chat_tool(&app, *chat_id, &params).await,
@@ -257,6 +274,42 @@ async fn call_tool(app: &AppState, ctx: &StepContext, params: &Value) -> Value {
             true,
         )
     })
+}
+
+/// What the caller may do with mail, and who it is for the mail tools.
+async fn mail_scope(app: &AppState, caller: &Caller) -> anyhow::Result<(MailAccess, MailScope)> {
+    Ok(match caller {
+        Caller::Step(ctx) => (
+            if ctx.kind == StepKind::Apply {
+                mail::access_for_apply(&app.db, ctx.step_id).await?
+            } else {
+                MailAccess::Off
+            },
+            MailScope::Step {
+                step_id: ctx.step_id,
+                job_id: ctx.job_id,
+            },
+        ),
+        Caller::Task(ctx) => (
+            mail::access_for_task(&app.db, ctx.kind).await?,
+            MailScope::Task { task_id: ctx.task_id },
+        ),
+        Caller::Chat { chat_id } => (
+            mail::access_for_chat(&app.db).await?,
+            MailScope::Chat { chat_id: *chat_id },
+        ),
+    })
+}
+
+async fn call_mail_tool(app: &AppState, (access, scope): (MailAccess, MailScope), params: &Value) -> Value {
+    let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+    let args = params.get("arguments").cloned().unwrap_or(json!({}));
+    mail::tools::call(app, access, scope, name, args)
+        .await
+        .unwrap_or_else(|err| {
+            tracing::error!(tool = name, "mcp tool failed: {err:#}");
+            tool_text("Internal error in Questr. Try again once; if it fails again, stop.", true)
+        })
 }
 
 async fn call_task_tool(app: &AppState, ctx: &tasks::TaskContext, params: &Value) -> Value {

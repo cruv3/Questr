@@ -3,6 +3,7 @@ import { BellOff, CircleX, EyeOff, RotateCcw } from 'lucide-react';
 import { Link } from 'react-router';
 import { api } from '../api/client';
 import type { RunCard } from '../api/generated/RunCard';
+import { EmailCard } from '../components/EmailCard';
 import { EmptyState, PageHeader } from '../components/Page';
 import { RequestCard } from '../components/RequestCard';
 import { timeAgo } from '../lib/format';
@@ -11,20 +12,24 @@ import { STEP_LABEL, jobTitle } from '../lib/labels';
 export function NeedsYouPage() {
   const requests = useQuery({ queryKey: ['requests'], queryFn: api.requests });
   const failed = useQuery({ queryKey: ['run', 'failed'], queryFn: api.failedRuns });
+  const mail = useQuery({ queryKey: ['mail', 'open'], queryFn: api.openEmails });
   const open = requests.data ?? [];
   const runs = failed.data ?? [];
+  const emails = mail.data ?? [];
 
   return (
     <>
       <PageHeader
         title="Needs you"
-        description="What waits for you: logins, captchas, questions and forms to check while Questr applies, and work that failed."
+        description="What waits for you: logins, captchas, questions and forms to check while Questr applies, mail from employers, and work that failed."
       />
-      {(requests.error ?? failed.error) && <p className="error">{(requests.error ?? failed.error)?.message}</p>}
-      {open.length === 0 && runs.length === 0 ? (
+      {(requests.error ?? failed.error ?? mail.error) && (
+        <p className="error">{(requests.error ?? failed.error ?? mail.error)?.message}</p>
+      )}
+      {open.length === 0 && runs.length === 0 && emails.length === 0 ? (
         <EmptyState icon={BellOff} title="Nothing waits for you">
           When an agent fills in an application and needs a login, a captcha solved or a fact that is not in your
-          profile, it asks here and waits. Failed work shows up here too.
+          profile, it asks here and waits. Mail from employers that needs an answer and failed work show up here too.
         </EmptyState>
       ) : (
         <>
@@ -34,6 +39,16 @@ export function NeedsYouPage() {
                 <RequestCard key={r.id} request={r} />
               ))}
             </div>
+          )}
+          {emails.length > 0 && (
+            <section className="email-cards">
+              <h2>Mail</h2>
+              <div className="request-list">
+                {emails.map((e) => (
+                  <EmailCard key={e.id} email={e} />
+                ))}
+              </div>
+            </section>
           )}
           {runs.length > 0 && (
             <section className="failed-list">
