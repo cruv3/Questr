@@ -501,7 +501,8 @@ details.term-line[open] > summary .term-text::after { content: ' [-]'; }
 .pros li::marker { color: var(--ok); }
 .cons li::marker { color: var(--error); }
 .doc-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.pdf { width: 100%; height: 70vh; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
+.doc-pages { display: flex; flex-direction: column; gap: 12px; }
+.doc-pages img { display: block; width: 100%; height: auto; background: #fff; border: 1px solid var(--border); border-radius: 6px; }
 .posting summary { cursor: pointer; color: var(--muted); }
 .posting-text { margin-top: 8px; white-space: pre-wrap; font-size: 13px; color: var(--text-2); }
 

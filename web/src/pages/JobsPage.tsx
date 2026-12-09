@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Briefcase, ExternalLink, FileText, Gauge, Globe, MessageSquare, Plus, RotateCcw, Send, SquarePen, Trash2, X } from 'lucide-react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
-import { api, pdfUrl } from '../api/client';
+import { api, pageUrl, pdfUrl } from '../api/client';
 import type { ApplyMode } from '../api/generated/ApplyMode';
 import type { DocumentInfo } from '../api/generated/DocumentInfo';
 import type { DocumentKind } from '../api/generated/DocumentKind';
@@ -527,7 +527,11 @@ function Documents({ documents }: { documents: DocumentInfo[] }) {
           <ExternalLink size={14} /> Open
         </a>
       </div>
-      <iframe className="pdf" src={`${pdfUrl(doc.id)}#view=FitH`} title={`${DOCUMENT_LABEL[doc.kind]} PDF`} />
+      <div className="doc-pages">
+        {Array.from({ length: doc.pages }, (_, i) => (
+          <img key={`${doc.id}-${i}`} src={pageUrl(doc.id, i + 1)} alt={`${DOCUMENT_LABEL[doc.kind]}, page ${i + 1}`} />
+        ))}
+      </div>
     </section>
   );
 }
