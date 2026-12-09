@@ -1149,6 +1149,69 @@ async fn good_matches_wait_for_approval_or_are_applied_to() {
 }
 
 #[tokio::test]
+async fn stopped_scoring_and_open_matches_are_picked_up() {
+    use questr::automation::{decide_matches, requeue_unscored};
+    use questr::settings::{self, ApprovalMode};
+    let (app, state) = app().await;
+    let db = &state.db;
+
+    // A kept job whose score run was cancelled by "Stop everything".
+    let (_, body) = call(
+        &app,
+        "POST",
+        "/api/jobs",
+        Some(json!({ "url": "https://example.com/jobs/cut" })),
+    )
+    .await;
+    let cut = body["jobId"].as_i64().unwrap();
+    sqlx::query("UPDATE runs SET status = 'cancelled' WHERE job_id = ?")
+        .bind(cut)
+        .execute(db)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE jobs SET status = 'found' WHERE id = ?")
+        .bind(cut)
+        .execute(db)
+        .await
+        .unwrap();
+    assert_eq!(requeue_unscored(db).await.unwrap(), 1);
+    assert_eq!(queued_kinds(&state, cut).await, ["score"]);
+    assert_eq!(requeue_unscored(db).await.unwrap(), 0, "already queued");
+
+    // "Score all" finds nothing more; "Score again" also takes scored jobs.
+    let (old, _) = scored_job(&app, &state, 10, 80).await;
+    let (_, body) = call(
+        &app,
+        "POST",
+        "/api/jobs/score",
+        Some(json!({ "which": "unscored" })),
+    )
+    .await;
+    assert_eq!(body["queued"], 0);
+    let (_, body) = call(&app, "POST", "/api/jobs/score", Some(json!({ "which": "all" }))).await;
+    assert_eq!(body["queued"], 1);
+    assert_eq!(queued_kinds(&state, old).await, ["score"]);
+
+    // A match scored while applying was off is decided once it is on.
+    let (match_, _) = scored_job(&app, &state, 11, 90).await;
+    assert_eq!(decide_matches(db).await.unwrap(), 0, "applying is off");
+    let mut s = settings::load(db).await.unwrap();
+    s.approvals.applications = ApprovalMode::Automatic;
+    settings::save(db, &s).await.unwrap();
+    assert_eq!(decide_matches(db).await.unwrap(), 1);
+    assert_eq!(
+        queued_kinds(&state, match_).await,
+        ["apply", "cover_letter", "cv"]
+    );
+
+    // "Apply to all" skips jobs that already have work queued.
+    let (other, _) = scored_job(&app, &state, 12, 75).await;
+    let (_, body) = call(&app, "POST", "/api/jobs/apply-matches", None).await;
+    assert_eq!(body["queued"], 1);
+    assert_eq!(queued_kinds(&state, other).await, ["apply", "cover_letter", "cv"]);
+}
+
+#[tokio::test]
 async fn replies_need_an_open_mail_and_a_mailbox() {
     let (app, _) = app().await;
     let (status, _) = call(

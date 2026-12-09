@@ -801,6 +801,8 @@ pub async fn stop_all(State(app): State<AppState>) -> ApiResult<Json<serde_json:
 
 pub async fn resume(State(app): State<AppState>) -> ApiResult<Json<serde_json::Value>> {
     crate::settings::set_paused(&app.db, false).await?;
+    // Scoring that "Stop everything" cut off starts again.
+    crate::automation::requeue_unscored(&app.db).await?;
     app.pipeline.wake();
     app.scanner.wake();
     app.events.send(crate::events::Event::SourcesChanged);

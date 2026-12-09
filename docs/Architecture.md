@@ -534,6 +534,26 @@ scored a job ends with at least the minimum score, the setting
   `runs.auto = 1`). `approvals.applyPerDay` caps these in 24 hours (0 = no
   limit); above the cap the job waits for approval instead.
 
+**The loop and catching up.** Search → triage → score → the setting
+above is one chain: triage queues a score run for each kept job (`found`),
+and `after_run` decides when it ends. Two things can break the chain, and
+`automation.rs` mends them:
+
+- `requeue_unscored`: kept jobs whose last run was cancelled (by "Stop
+  everything" or a Stop click) get a new score run. Resume calls it; failed
+  runs are left alone (they wait on Needs you with Retry).
+- `decide_matches`: matches scored while applying was off (`approval IS
+  NULL`) go through the same decision as a fresh score.
+
+**Run now** (`POST /api/activity/run-now`, the button in the sidebar's
+status card) does all of it at once: resume, search every source (and
+check the inbox for job alerts), `requeue_unscored`, `decide_matches`.
+The Jobs page also has bulk actions: `POST /api/jobs/score` (`unscored`:
+the kept jobs without a score; `all`: those and every open scored job,
+after a profile change; waiting approvals are reset) and `POST
+/api/jobs/apply-matches` (Apply on every open match not declined and
+without work queued).
+
 **Replies to employers are never automatic** (`mail/reply.rs`). A mail
 that needs the user waits on Needs you. "Let Questr reply" takes the
 user's instruction ("send my certificates again") and starts a `reply`
@@ -663,7 +683,9 @@ search plan ──► scan each source ──► new listings ──► triage �
   `report_jobs`.
 - **Job alerts by email:** a source of kind `email` (preset
   `email_alerts`, `sources/alerts.rs`) with no schedule and no agent run
-  of its own. While it is on, each inbox check also reads the job alert
+  of its own. The web app hides it from the source list and the preset
+  grid and shows it as a switch in the Email card (the switch adds the
+  source the first time, then turns it on and off). While it is on, each inbox check also reads the job alert
   mails of its window (`mail_read` with `links: true`, because alert
   mails often carry their links only in the HTML) and reports their jobs
   with `report_alert_jobs`, at most 80 per check (the first check reads

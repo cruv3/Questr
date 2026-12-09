@@ -1,10 +1,11 @@
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Activity,
   Bell,
   Briefcase,
   Globe,
   Lightbulb,
+  Play,
   LogIn,
   MessageSquare,
   Radar,
@@ -14,12 +15,12 @@ import {
   User,
   type LucideIcon,
 } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router';
 import { api } from '../api/client';
 import { useLiveEvents } from '../api/events';
 import { ErrorBoundary } from '../components/ErrorBoundary';
-import { formatBytes } from '../lib/format';
+import { formatBytes, formatDuration, nowSeconds } from '../lib/format';
 import { useLogsSeen } from '../lib/logsSeen';
 import { Logo } from './Logo';
 
@@ -160,6 +161,7 @@ function StatusCard() {
 
   return (
     <div className="status-card">
+      <RunNow />
       <StatusRow label="Browser" ok={s?.browser !== 'off'} value={s ? browserText(s.browser, s.openTabs) : '…'} />
       <StatusRow
         label="AI (Codex)"
@@ -176,6 +178,51 @@ function StatusCard() {
         <div style={{ width: `${percent}%` }} />
       </div>
     </div>
+  );
+}
+
+/** The whole loop in one click: search every source, finish stopped
+ * scoring, and let the "Applying" setting handle open matches. */
+function RunNow() {
+  const queryClient = useQueryClient();
+  const status = useQuery({ queryKey: ['status'], queryFn: api.status, refetchInterval: 5000 });
+  const [note, setNote] = useState<string | null>(null);
+  const run = useMutation({
+    mutationFn: api.runNow,
+    onSuccess: (r) => {
+      const parts = [
+        r.searches > 0 && `searching ${r.searches} source${r.searches === 1 ? '' : 's'}`,
+        r.scoring > 0 && `scoring ${r.scoring}`,
+        r.applying > 0 && `applying to ${r.applying}`,
+      ].filter(Boolean);
+      setNote(parts.length > 0 ? `Started: ${parts.join(', ')}.` : (r.note ?? 'Nothing to do right now.'));
+      queryClient.invalidateQueries();
+    },
+    onError: (e) => setNote(e.message),
+  });
+  useEffect(() => {
+    if (!note) return;
+    const t = setTimeout(() => setNote(null), 8000);
+    return () => clearTimeout(t);
+  }, [note]);
+  const s = status.data;
+  let state = '…';
+  if (s?.paused) state = 'paused';
+  else if (s && s.working > 0) state = `working on ${s.working}`;
+  else if (s?.nextSearchAt) {
+    const wait = s.nextSearchAt - nowSeconds();
+    state = wait > 60 ? `next search in ${formatDuration(wait).replace(/ \d+ min$/, '')}` : 'searching soon';
+  } else if (s) state = 'idle';
+
+  return (
+    <>
+      <button className={`run-now ${s?.paused ? '' : 'primary'}`} disabled={run.isPending} onClick={() => run.mutate()}>
+        <Play size={14} /> {s?.paused ? 'Resume and run' : 'Run now'}
+      </button>
+      <div className="muted small run-now-state" title="Search, score and apply on their own">
+        {note ?? state}
+      </div>
+    </>
   );
 }
 

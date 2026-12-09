@@ -36,6 +36,9 @@ import type { SetupPatch } from './generated/SetupPatch';
 import type { SetupView } from './generated/SetupView';
 import type { SourcesView } from './generated/SourcesView';
 import type { SystemStatus } from './generated/SystemStatus';
+import type { BulkResult } from './generated/BulkResult';
+import type { RunNowResult } from './generated/RunNowResult';
+import type { ScoreWhich } from './generated/ScoreWhich';
 import type { CodexLoginView } from './generated/CodexLoginView';
 import type { LogLevel } from './generated/LogLevel';
 import type { LogsView } from './generated/LogsView';
@@ -106,6 +109,9 @@ export const api = {
   markJob: (id: number, mark: JobMark) => request<JobSummary>('POST', `/jobs/${id}/mark`, { mark }),
   stopAll: () => request<Ok>('POST', '/activity/stop'),
   resume: () => request<Ok>('POST', '/activity/resume'),
+  runNow: () => request<RunNowResult>('POST', '/activity/run-now'),
+  scoreAll: (which: ScoreWhich) => request<BulkResult>('POST', '/jobs/score', { which }),
+  applyMatches: () => request<BulkResult>('POST', '/jobs/apply-matches'),
 
   mail: () => request<MailView>('GET', '/mail'),
   patchMail: (patch: MailPatch) => request<MailView>('PATCH', '/mail', patch),

@@ -39,6 +39,12 @@ pub struct SystemStatus {
     pub memory_limit_bytes: u64,
     /// When the newest warning or error was logged (ms since the epoch).
     pub last_problem_at: Option<i64>,
+    /// "Stop everything" was pressed: nothing starts until resumed.
+    pub paused: bool,
+    /// Job runs and agent tasks queued or running.
+    pub working: u32,
+    /// When the next search of a source is due (seconds since the epoch).
+    pub next_search_at: Option<i64>,
 }
 
 pub async fn health() -> Json<Health> {
@@ -62,6 +68,16 @@ pub async fn status(State(app): State<AppState>) -> ApiResult<Json<SystemStatus>
         memory_used_bytes: memory_used_bytes().await,
         memory_limit_bytes: memory_limit_bytes().await,
         last_problem_at: crate::logs::last_problem_at(),
+        paused: crate::settings::paused(&app.db).await?,
+        working: sqlx::query_scalar(
+            "SELECT (SELECT COUNT(*) FROM runs WHERE status IN ('queued', 'running'))
+                  + (SELECT COUNT(*) FROM tasks WHERE status IN ('queued', 'running'))",
+        )
+        .fetch_one(&app.db)
+        .await?,
+        next_search_at: sqlx::query_scalar("SELECT MIN(next_scan_at) FROM sources WHERE enabled = 1")
+            .fetch_one(&app.db)
+            .await?,
     }))
 }
 

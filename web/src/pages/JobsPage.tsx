@@ -1,6 +1,6 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Briefcase, ExternalLink, FileText, Globe, MessageSquare, Plus, RotateCcw, Send, SquarePen, Trash2, X } from 'lucide-react';
+import { Briefcase, ExternalLink, FileText, Gauge, Globe, MessageSquare, Plus, RotateCcw, Send, SquarePen, Trash2, X } from 'lucide-react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { api, pdfUrl } from '../api/client';
 import type { ApplyMode } from '../api/generated/ApplyMode';
@@ -115,6 +115,7 @@ export function JobsPage() {
                   <option value="newest">Newest first</option>
                 </select>
               )}
+              <BulkActions tab={tab} jobs={(jobs.data ?? []).filter((j) => tabOf(j, min) === tab)} />
             </div>
             {shown.length === 0 ? (
               <p className="muted">{words.length > 0 ? 'No job matches the filter.' : 'Nothing here.'}</p>
@@ -180,6 +181,67 @@ export function JobsPage() {
         )}
       </div>
       {selected !== null && <JobPanel jobId={selected} onClose={() => select(null)} />}
+    </>
+  );
+}
+
+const busy = (j: JobSummary) => j.lastRunStatus === 'queued' || j.lastRunStatus === 'running';
+
+/** Work on every job of a tab at once: score the unscored ones, score
+ * again after a profile change, apply to all matches. */
+function BulkActions({ tab, jobs }: { tab: Tab; jobs: JobSummary[] }) {
+  const queryClient = useQueryClient();
+  // The note belongs to the tab it was made on.
+  const [noteFor, setNoteFor] = useState<{ tab: Tab; text: string } | null>(null);
+  const note = noteFor?.tab === tab ? noteFor.text : null;
+  const done = (what: string) => (res: { queued: number }) => {
+    setNoteFor({ tab, text: res.queued === 0 ? 'Nothing to start.' : `${res.queued} job${res.queued === 1 ? '' : 's'} ${what}.` });
+    queryClient.invalidateQueries({ queryKey: ['jobs'] });
+    queryClient.invalidateQueries({ queryKey: ['status'] });
+  };
+  const score = useMutation({ mutationFn: api.scoreAll, onSuccess: done('queued for scoring') });
+  const apply = useMutation({ mutationFn: api.applyMatches, onSuccess: done('queued to apply') });
+  const idle = jobs.filter((j) => !busy(j) && (tab !== 'unscored' || j.status === 'found'));
+  const error = score.error ?? apply.error;
+
+  let buttons: ReactNode = null;
+  if (tab === 'unscored') {
+    buttons = (
+      <button className="primary" disabled={idle.length === 0 || score.isPending} onClick={() => score.mutate('unscored')}>
+        <Gauge size={15} /> Score all{idle.length > 0 && ` (${idle.length})`}
+      </button>
+    );
+  } else if (tab === 'matches' || tab === 'below') {
+    const rescore = () =>
+      window.confirm(
+        'Score every open job again against your current profile? Jobs that still match wait for your approval again.',
+      ) && score.mutate('all');
+    buttons = (
+      <>
+        <button disabled={score.isPending} onClick={rescore} title="After you changed your profile or preferences">
+          <RotateCcw size={15} /> Score again
+        </button>
+        {tab === 'matches' && (
+          <button
+            className="primary"
+            disabled={idle.length === 0 || apply.isPending}
+            onClick={() =>
+              window.confirm(
+                `Apply to ${idle.length} job${idle.length === 1 ? '' : 's'}? Questr writes cover letter and CV for each and sends the application.`,
+              ) && apply.mutate()
+            }
+          >
+            <Send size={15} /> Apply to all{idle.length > 0 && ` (${idle.length})`}
+          </button>
+        )}
+      </>
+    );
+  }
+  if (!buttons) return null;
+  return (
+    <>
+      {buttons}
+      {(error || note) && <p className={`bulk-note ${error ? 'error' : 'muted'} small`}>{error?.message ?? note}</p>}
     </>
   );
 }

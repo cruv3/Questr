@@ -44,6 +44,10 @@ above the groups, with a "to do" badge.
 
 At the bottom of the sidebar, a status card:
 
+- **Run now** (or **Resume and run** while paused): searches every source,
+  starts scoring that was stopped and lets the Applying setting handle
+  open matches. Below it: "next search in 3 h", "working on 5" or
+  "paused".
 - Browser: off / idle / 2 tabs open
 - AI (Codex): signed in, or a "sign in" link
 - Memory: used of the container limit
@@ -144,6 +148,9 @@ A table of all jobs:
   scored yet, Applied (still open; an interview or offer shows as a
   pill), Rejected (the employer's rejection arrived by mail), Dismissed
   (by the user or sorted out).
+- Bulk actions next to the filter: **Score all** on Not scored yet;
+  **Score again** (after a profile change) on Matches and Below; **Apply
+  to all** on Matches, after a confirmation.
 - Sorting by score or date, search, keyboard shortcuts (j/k to move, Enter
   for details).
 - A click opens a side panel: the listing, the score and why, the timeline
@@ -218,14 +225,15 @@ What Questr searches for, and where.
 - **Sorting new jobs**: the triage runs with their result ("14 kept, 26
   skipped") and their logs.
 - **Search now** in the header searches all sources at once.
-- **Job alerts by email** is a preset too. It reads the job alerts from
-  LinkedIn, Indeed, StepStone, XING, Glassdoor and others during each
-  inbox check; its card shows the last check ("12 jobs from 3 alert
-  emails, 4 new, 2 kept"), **Check now**, and what to set up: the alerts
-  on those sites, sent to an address that reaches the connected mailbox,
-  and a LinkedIn/XING login on the Browser page. Without a connected
-  mailbox the card says so. Every source's last search shows how many of
-  its new jobs triage kept, once triage is done.
+- **Job alerts by email** is not a card of its own but a switch in the
+  **Email** card ("Also read job alerts"): it is the same mailbox and the
+  same check. On, each inbox check also reads the job alerts from
+  LinkedIn, Indeed, StepStone, XING, Glassdoor and others; the switch
+  shows the last result ("12 jobs from 3 alert emails, 4 new, 2 kept") and
+  what to set up: the alerts on those sites, sent to the connected
+  mailbox, and a LinkedIn/XING login on the Browser page. The switch shows
+  only while mail is on. Every source's last search shows how many of its
+  new jobs triage kept, once triage is done.
 - LinkedIn and XING are presets read by an agent in the browser. A source
   that could not be learned offers **Search in the browser**. A browser
   source that needs a login says so, with a **Log in** button that opens

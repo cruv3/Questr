@@ -5,4 +5,16 @@ export type SystemStatus = { version: string, codexLoggedIn: boolean, browser: B
 /**
  * When the newest warning or error was logged (ms since the epoch).
  */
-lastProblemAt: number | null, };
+lastProblemAt: number | null, 
+/**
+ * "Stop everything" was pressed: nothing starts until resumed.
+ */
+paused: boolean, 
+/**
+ * Job runs and agent tasks queued or running.
+ */
+working: number, 
+/**
+ * When the next search of a source is due (seconds since the epoch).
+ */
+nextSearchAt: number | null, };

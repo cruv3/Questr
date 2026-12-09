@@ -243,23 +243,27 @@ function ChipInput({
 // ---------------------------------------------------------------- sources
 
 function SourceList({ view }: { view: SourcesView }) {
-  const active = view.sources.filter((s) => s.enabled && s.status === 'active').length;
+  // Job alerts by email are a source in the backend, but a switch in the
+  // Email card here: it is the same mailbox and the same check.
+  const sites = view.sources.filter((s) => s.kind !== 'email');
+  const alerts = view.sources.find((s) => s.kind === 'email') ?? null;
+  const active = sites.filter((s) => s.enabled && s.status === 'active').length;
   return (
     <>
       <section className="section">
         <div className="section-head">
           <h2>Your sources</h2>
-          {view.sources.length > 0 && (
+          {sites.length > 0 && (
             <span className="muted small">
-              {active} of {view.sources.length} searching
+              {active} of {sites.length} searching
             </span>
           )}
         </div>
         <div className="source-list">
-          {view.sources.map((s) => (
+          {sites.map((s) => (
             <SourceCard key={s.id} source={s} hasTerms={view.plan.terms.length > 0} />
           ))}
-          <EmailSource />
+          <EmailSource alerts={alerts} />
         </div>
       </section>
       <section className="section">
@@ -520,7 +524,7 @@ const MAIL_INTERVALS = [
 ];
 
 /** The user's mailbox: connecting it, the inbox check and its latest finds. */
-function EmailSource() {
+function EmailSource({ alerts }: { alerts: SourceView | null }) {
   const queryClient = useQueryClient();
   const mail = useQuery({ queryKey: ['mail'], queryFn: api.mail });
   const profile = useQuery({ queryKey: ['profile'], queryFn: api.profile });
@@ -674,6 +678,7 @@ function EmailSource() {
           )}
         </div>
       )}
+      {on && !editing && <JobAlerts source={alerts} />}
       {on && task?.status === 'failed' && task.error && <p className="error small">{task.error}</p>}
       {error && <p className="error small">{error.message}</p>}
       {task && open && <TaskLog task={task} />}
@@ -685,6 +690,63 @@ function EmailSource() {
         </div>
       )}
     </article>
+  );
+}
+
+/** The switch in the Email card that also reads job alert mails: on turns
+ * the "Job alerts by email" source on, or adds it the first time. */
+function JobAlerts({ source }: { source: SourceView | null }) {
+  const queryClient = useQueryClient();
+  const done = () => queryClient.invalidateQueries({ queryKey: ['sources'] });
+  const add = useMutation({ mutationFn: () => api.addSource({ preset: 'email_alerts' }), onSuccess: done });
+  const toggle = useMutation({
+    mutationFn: (enabled: boolean) => api.updateSource(source!.id, { enabled }),
+    onSuccess: done,
+  });
+  const on = !!source?.enabled;
+  const scan = source?.lastScan;
+  const error = add.error ?? toggle.error;
+  return (
+    <div className="job-alerts">
+      <div className="source-title">
+        <button
+          className="source-toggle"
+          type="button"
+          role="switch"
+          aria-checked={on}
+          aria-label={`Read job alerts: ${on ? 'on' : 'off'}`}
+          disabled={add.isPending || toggle.isPending}
+          onClick={() => (source ? toggle.mutate(!on) : add.mutate())}
+        >
+          <span />
+        </button>
+        <strong className="small">Also read job alerts</strong>
+        {source && source.jobs > 0 && <span className="muted small">{source.jobs} jobs</span>}
+      </div>
+      <p className="muted small">
+        {on ? (
+          <>
+            Each check also reads the job alerts from LinkedIn, Indeed, StepStone, XING, Glassdoor and others; their
+            jobs are sorted and scored like any other. Set up the alerts on those sites, sent to this mailbox. For
+            LinkedIn and XING postings, <Link to="/browser">log in once in Questr's browser</Link>.
+          </>
+        ) : (
+          'Turn on to find jobs in the alert mails that job sites send you.'
+        )}
+      </p>
+      {on && scan && scan.status !== 'running' && (
+        <p className={`small ${scan.status === 'failed' ? 'error' : 'muted'}`}>
+          Job alerts, last check {timeAgo(scan.finishedAt ?? scan.startedAt)}:{' '}
+          {scan.searches === 0
+            ? 'none'
+            : `${scan.found} job${scan.found === 1 ? '' : 's'} from ${scan.searches} alert email${scan.searches === 1 ? '' : 's'}, ${scan.new} new`}
+          {scan.kept !== null && scan.new > 0 && `, ${scan.kept} kept`}
+          {scan.status === 'failed' && ' · failed'}
+        </p>
+      )}
+      {on && scan?.error && <ScanErrors text={scan.error} />}
+      {error && <p className="error small">{error.message}</p>}
+    </div>
   );
 }
 
@@ -769,7 +831,7 @@ function AddSource({ view }: { view: SourcesView }) {
             </p>
           )}
           <div className="preset-grid">
-            {view.presets.map((p) => (
+            {view.presets.filter((p) => p.key !== 'email_alerts').map((p) => (
               <div className="preset-tile" key={p.key}>
                 <div className="preset-tile-head">
                   <strong>{p.name}</strong>
