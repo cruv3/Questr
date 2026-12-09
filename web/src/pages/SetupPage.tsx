@@ -42,6 +42,7 @@ import type { JobSummary } from '../api/generated/JobSummary';
 import type { SetupStep } from '../api/generated/SetupStep';
 import type { SetupView } from '../api/generated/SetupView';
 import type { SwipeCard } from '../api/generated/SwipeCard';
+import { CodexSignIn } from '../components/CodexSignIn';
 import { PageHeader } from '../components/Page';
 import { ScoreBadge } from '../components/Pipeline';
 import { DISLIKE_REASONS, DOCUMENT_LABEL, jobTitle } from '../lib/labels';
@@ -71,6 +72,8 @@ export function SetupPage() {
     onSuccess: (view) => queryClient.setQueryData(['setup'], view),
   });
   const v = setup.data;
+  const status = useQuery({ queryKey: ['status'], queryFn: api.status, refetchInterval: 5000 });
+  const signedOut = status.data !== undefined && !status.data.codexLoggedIn;
   const chat = useQuery({
     queryKey: ['chat', v?.chatId],
     queryFn: () => api.chat(v!.chatId),
@@ -83,20 +86,28 @@ export function SetupPage() {
   };
 
   return (
-    <div className={`setup-page ${chatOpen ? 'with-chat' : ''}`}>
+    <div className={`setup-page ${chatOpen && !signedOut ? 'with-chat' : ''}`}>
       <div className="setup-main">
         <PageHeader
           title="Setup"
           description="Teach Questr what you want, one step at a time. You can come back and change anything later."
           actions={
-            <button className="quiet" onClick={() => setChatOpen(!chatOpen)}>
-              <MessageSquare size={15} /> {chatOpen ? 'Hide chat' : 'Ask Questr'}
-            </button>
+            !signedOut && (
+              <button className="quiet" onClick={() => setChatOpen(!chatOpen)}>
+                <MessageSquare size={15} /> {chatOpen ? 'Hide chat' : 'Ask Questr'}
+              </button>
+            )
           }
         />
         {setup.isError && <p className="error">{setup.error.message}</p>}
         {patch.isError && <p className="error">{patch.error.message}</p>}
-        {v && (
+        {v && signedOut && (
+          <>
+            <Stepper view={v} onSelect={go} />
+            <CodexSignIn />
+          </>
+        )}
+        {v && !signedOut && (
           <>
             <Stepper view={v} onSelect={go} />
             <WorkingBanner chat={chat.data} />
@@ -112,7 +123,7 @@ export function SetupPage() {
           </>
         )}
       </div>
-      {chatOpen && v && (
+      {chatOpen && v && !signedOut && (
         <aside className="setup-chat">
           <div className="setup-chat-head">
             <strong>Ask Questr</strong>
@@ -1196,8 +1207,10 @@ function DoneStep({ view, onBack }: { view: SetupView; onBack: () => void }) {
       navigate('/jobs');
     },
   });
+  const mail = useQuery({ queryKey: ['mail'], queryFn: api.mail });
   const plan = sources.data?.plan;
   const active = sources.data?.sources.filter((s) => s.enabled).map((s) => s.name) ?? [];
+  const loginSites = sources.data?.sources.filter((s) => s.enabled && s.kind === 'browser').map((s) => s.name) ?? [];
   const places = plan?.places.map((p) => (p.remote ? 'Remote' : `${p.location} +${p.radiusKm} km`)) ?? [];
 
   const rows: { ok: boolean; label: string; value: ReactNode }[] = [
@@ -1232,6 +1245,32 @@ function DoneStep({ view, onBack }: { view: SetupView; onBack: () => void }) {
     },
   ];
 
+  const extras: { ok: boolean; label: string; value: ReactNode }[] = [
+    {
+      ok: !!mail.data?.account,
+      label: 'Mailbox',
+      value: mail.data?.account ? (
+        'Connected: Questr reads replies and can apply by email'
+      ) : (
+        <>
+          Not connected. Needed to apply by email and to see replies. <Link to="/sources">Connect on Sources</Link>
+        </>
+      ),
+    },
+  ];
+  if (loginSites.length > 0) {
+    extras.push({
+      ok: false,
+      label: 'Logins',
+      value: (
+        <>
+          {loginSites.join(', ')} search{loginSites.length === 1 ? 'es' : ''} with your account. Log in once on the{' '}
+          <Link to="/browser">Browser</Link> page.
+        </>
+      ),
+    });
+  }
+
   return (
     <div className="setup-step">
       <section className="card">
@@ -1251,6 +1290,38 @@ function DoneStep({ view, onBack }: { view: SetupView; onBack: () => void }) {
         </ul>
         {view.paused && <p className="muted small">Finishing also resumes Questr.</p>}
         {finish.isError && <p className="error small">{finish.error.message}</p>}
+      </section>
+      <section className="card">
+        <h2>Optional</h2>
+        <p className="muted">Questr works without these. You can set them up later.</p>
+        <ul className="done-list">
+          {extras.map((r) => (
+            <li key={r.label} className={r.ok ? 'ok' : ''}>
+              <span className="done-icon">{r.ok ? <Check size={14} /> : <CircleHelp size={14} />}</span>
+              <span className="done-label">{r.label}</span>
+              <span className="done-value">{r.value}</span>
+            </li>
+          ))}
+        </ul>
+      </section>
+      <section className="card">
+        <h2>How you use Questr from now on</h2>
+        <ul className="next-list">
+          <li>
+            <strong>Needs you</strong>: questions, logins and replies that wait for you. Look here first.
+          </li>
+          <li>
+            <strong>Jobs</strong>: every job Questr found, best matches first. Open one to write the application or let
+            Questr apply.
+          </li>
+          <li>
+            <strong>Activity</strong>: what the agents are doing right now, with a live log.
+          </li>
+          <li>
+            <strong>Assistant</strong>: ask anything or change your profile in your own words.
+          </li>
+        </ul>
+        <p className="muted small">Questr never sends an application or an email without your go.</p>
       </section>
       <StepNav
         onBack={onBack}

@@ -55,6 +55,13 @@ impl Codex {
         *guard = Some(server.clone());
         Ok(server)
     }
+
+    /// Forgets the running app-server, so the next use starts a new one that
+    /// reads the login again. Turns still running keep the old one until
+    /// they end.
+    pub async fn restart(&self) {
+        self.server.lock().await.take();
+    }
 }
 
 type Pending = Mutex<HashMap<i64, oneshot::Sender<Result<Value, String>>>>;

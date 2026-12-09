@@ -40,7 +40,7 @@ button {
 }
 button:hover:not(:disabled) { border-color: #4a4e5a; }
 button:disabled { opacity: 0.45; cursor: default; }
-button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 500; }
+button.primary, a.button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 500; }
 button.quiet { background: transparent; }
 
 input {
@@ -72,7 +72,8 @@ label small { font-weight: 400; }
   border-right: 1px solid var(--border);
 }
 .brand { display: flex; align-items: center; gap: 10px; padding: 0 6px; font-size: 18px; font-weight: 600; }
-.sidebar nav { display: flex; flex-direction: column; gap: 2px; }
+.sidebar nav { display: flex; flex-direction: column; gap: 2px; overflow-y: auto; }
+.nav-section { display: flex; flex-direction: column; gap: 2px; }
 .nav-item {
   display: flex;
   align-items: center;
@@ -164,6 +165,8 @@ label small { font-weight: 400; }
   .sidebar { position: sticky; top: 0; z-index: 20; width: 100%; min-width: 0; height: auto; gap: 8px; padding: 10px 12px; border-right: 0; border-bottom: 1px solid var(--border); }
   .sidebar nav { width: 100%; max-width: 100%; min-width: 0; flex-direction: row; overflow-x: auto; scrollbar-width: thin; }
   .sidebar nav .nav-item { flex: 0 0 auto; padding: 7px 9px; }
+  .nav-section { display: contents; }
+  .nav-group { display: none; }
   .sidebar .status-card { display: none; }
   .content { min-width: 0; padding: 20px; }
 }
@@ -1002,3 +1005,26 @@ button.list-row.task-row:hover { background: var(--surface-2); }
 .suggestions { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
 .suggestions-head { display: flex; gap: 12px; align-items: center; }
 .suggestions .preset strong a { font-weight: normal; }
+
+/* ---- sign-in and getting started ---- */
+.signin-card h2 { display: flex; align-items: center; gap: 8px; }
+.signin-card { border-color: var(--accent); }
+.signin-actions, .signin-key { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+.signin-key input { flex: 1; min-width: 220px; }
+.signin-steps { margin-top: 12px; }
+.signin-steps ol { margin: 0 0 10px; padding-left: 20px; display: grid; gap: 8px; }
+.signin-steps a { display: inline-flex; align-items: center; gap: 4px; }
+.signin-code {
+  display: inline-block; margin: 0 8px; padding: 3px 10px; border-radius: 6px;
+  background: var(--surface-2); font-family: ui-monospace, monospace; font-size: 17px; letter-spacing: 0.08em;
+}
+.app-banner {
+  display: flex; align-items: center; gap: 10px; margin-bottom: 18px; padding: 10px 14px;
+  border: 1px solid var(--accent); border-radius: var(--radius); background: var(--accent-soft);
+}
+.app-banner span { flex: 1; }
+.nav-group { margin: 14px 0 4px; padding: 0 10px; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+nav > .nav-section:first-child .nav-group { margin-top: 0; }
+.next-list { margin: 10px 0 6px; padding-left: 18px; display: grid; gap: 6px; }
+.done-value a { color: var(--accent); }
+.signin-steps > button { margin-top: 10px; }

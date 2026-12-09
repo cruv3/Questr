@@ -5,43 +5,55 @@ how well they match you, writes tailored applications and emails, and fills
 in application forms for you. You stay in control: Questr asks before it
 sends anything.
 
-> **Status:** early development. Questr searches job sites on a schedule
-> (the Bundesagentur für Arbeit, Arbeitnow, the web, and any site you add:
-> an agent learns how to read it), sorts out what does not fit, scores the
-> rest, and writes a cover letter and a tailored CV as PDFs for the good
-> ones. You can also paste a job link. It fills in application forms in a
-> shared browser and reads and sends mail from your own mailbox (IMAP/SMTP).
+> **Status:** in active development. Everything below works today; expect
+> rough edges and changes between versions.
 
-## Planned features
+## What it does
 
-- Job search across job boards and company career pages
-- Matching and scoring against your profile and preferences
-- Tailored CVs, cover letters and emails
-- Browser automation for application forms
-- Your own mailbox (IMAP/SMTP: Gmail, GMX, Web.de, Posteo, your web host,
-  ...) for applications by email, reply drafts and inbox tracking
-- A web dashboard to review and approve everything
-- One Docker container you run yourself
+- **Finds jobs** on a schedule: the Bundesagentur für Arbeit, Arbeitnow,
+  StepStone and other boards, a web search, LinkedIn/XING/Indeed with your
+  own login, job alert emails, and any site you add (an agent learns how to
+  read it). It can also suggest new sites.
+- **Sorts and scores** every job against your profile and what you taught
+  it by rating example jobs.
+- **Writes** a tailored cover letter and CV (PDF) for the jobs you pick.
+- **Applies** for you: fills in application forms in a shared browser you
+  can watch live, or sends the application by email from your own mailbox
+  (IMAP/SMTP). It asks you when it needs a fact, a login or a captcha.
+- **Tracks replies** in your inbox and marks rejections and questions.
+- **Never sends** an application or an email unless you start it.
 
 ## Quick start
 
-From a clone of this repository:
+You need Docker and a ChatGPT account (Plus, Pro or a business plan), or an
+OpenAI API key. Questr's agents run on the Codex CLI.
 
 ```bash
+git clone <this repository>
+cd Questr
 docker compose up -d --build
-docker exec -it questr codex login --device-auth   # once; uses your ChatGPT account
 ```
 
-Open http://localhost:8080. If port 8080 is taken, start with
-`QUESTR_HOST_PORT=8096 docker compose up -d`.
+Open http://localhost:8080 (if port 8080 is taken, start with
+`QUESTR_HOST_PORT=8096 docker compose up -d` and use that port). The
+**Setup** page guides you through everything:
 
-1. **Profile:** enter your contact data and your master CV (every job,
-   degree and skill). The agents use only these facts.
-2. **Jobs:** paste the link of a job posting and click **Add and run**.
-3. **Activity:** watch the agent read and score the job, then write the
-   cover letter and the CV in parallel. Click a card for the live log; you
-   can send the agent a message while a step runs ("write it in German").
-4. The PDFs show up on the job in the **Jobs** list. Every version is kept.
+1. **Sign in** Questr's AI with your ChatGPT account: click the button,
+   open the link and enter the code it shows.
+2. **Profile & search:** drop your CV, say what you look for, check the
+   search.
+3. **Rate jobs:** swipe through a few found jobs so Questr learns what
+   fits.
+4. **CV & letter:** check a sample cover letter and CV and say what to
+   change.
+
+Then Questr works on its own. Look at **Needs you** for what waits for
+you, and **Jobs** for the best matches. Optional, any time later: connect
+your mailbox (Sources page) and log in to LinkedIn or XING (Browser page).
+
+See [Getting Started](docs/wiki/Getting-Started.md) for details.
+
+### Safety
 
 The web UI has no login, and it controls a browser with your logged-in
 sessions. Anyone who can reach the port can use it. Keep it on `localhost`

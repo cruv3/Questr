@@ -26,11 +26,18 @@ export function ActivityPage() {
   const stopAll = useMutation({ mutationFn: api.stopAll, onSuccess: refresh });
   const resume = useMutation({ mutationFn: api.resume, onSuccess: refresh });
 
+  const [filter, setFilter] = useState<HistoryFilter>('main');
+  const activeTasks = a?.tasks.filter((t) => t.task.status === 'running' || t.task.status === 'queued') ?? [];
+  const doneTasks = a?.tasks.filter((t) => t.task.status !== 'running' && t.task.status !== 'queued') ?? [];
+  const history = historyItems(a?.recent ?? [], doneTasks);
+  const counts = new Map(HISTORY_FILTERS.map((f) => [f.key, history.filter((h) => f.match(h.status)).length]));
+  const shown = history.filter((h) => HISTORY_FILTERS.find((f) => f.key === filter)!.match(h.status));
+
   return (
     <>
       <PageHeader
         title="Activity"
-        description="What the agents are doing right now, live."
+        description="What the agents are doing right now, and what they did today."
         actions={
           a &&
           !a.paused && (
@@ -62,18 +69,23 @@ export function ActivityPage() {
           </button>
         </div>
       )}
-      {a && a.running.map((card) => <WorkerCard key={card.run.id} card={card} />)}
-      {idle && (
-        <EmptyState icon={Activity} title="No agent is running">
-          Add a job link on the <Link to="/jobs">Jobs</Link> page. Its pipeline shows up here, with a live log and a box
-          to steer the agent.
-        </EmptyState>
-      )}
-      {a && a.tasks.length > 0 && <SearchTasks tasks={a.tasks} />}
+
+      <section className="section">
+        <h2>Now</h2>
+        {a && a.running.map((card) => <WorkerCard key={card.run.id} card={card} />)}
+        {activeTasks.length > 0 && <TaskList tasks={activeTasks} />}
+        {idle && (
+          <EmptyState icon={Activity} title="Nothing is running">
+            Questr searches on its schedule and starts work on its own. To try it now, paste a job link on the{' '}
+            <Link to="/jobs">Jobs</Link> page.
+          </EmptyState>
+        )}
+      </section>
+
       {a && a.queued.length > 0 && (
         <section className="section">
           <h2>
-            Queue <span className="muted">{a.queued.length}</span>
+            Waiting <span className="muted">{a.queued.length}</span>
           </h2>
           <div className="list scroll">
             {a.queued.map((card) => (
@@ -82,20 +94,70 @@ export function ActivityPage() {
           </div>
         </section>
       )}
-      {a && a.recent.length > 0 && (
+
+      {history.length > 0 && (
         <section className="section">
-          <h2>
-            Recent <span className="muted">{a.recent.length}</span>
-          </h2>
-          <div className="list scroll">
-            {a.recent.map((card) => (
-              <RunRow key={card.run.id} card={card} />
-            ))}
+          <div className="card-head">
+            <h2>Last 24 hours</h2>
+            <div className="job-tabs">
+              {HISTORY_FILTERS.map((f) => (
+                <button key={f.key} className={f.key === filter ? 'selected' : ''} onClick={() => setFilter(f.key)}>
+                  {f.label} <span className="count">{counts.get(f.key) ?? 0}</span>
+                </button>
+              ))}
+            </div>
           </div>
+          {shown.length === 0 ? (
+            <p className="muted">Nothing here.</p>
+          ) : (
+            <div className="list scroll">
+              {shown.map((h) =>
+                h.kind === 'run' ? <RunRow key={h.key} card={h.run} /> : <TaskList key={h.key} tasks={[h.task]} bare />,
+              )}
+            </div>
+          )}
         </section>
       )}
     </>
   );
+}
+
+type HistoryFilter = 'main' | 'failed' | 'stopped';
+
+/** Stopped work is hidden by default: it is what the user cancelled. */
+const HISTORY_FILTERS: {
+  key: HistoryFilter;
+  label: string;
+  match: (status: string) => boolean;
+}[] = [
+  { key: 'main', label: 'Done and failed', match: (s) => s !== 'cancelled' },
+  { key: 'failed', label: 'Failed', match: (s) => s === 'failed' },
+  { key: 'stopped', label: 'Stopped', match: (s) => s === 'cancelled' },
+];
+
+type HistoryItem =
+  | { kind: 'run'; key: string; at: number; status: string; run: RunCard }
+  | { kind: 'task'; key: string; at: number; status: string; task: TaskCard };
+
+/** Finished runs and search tasks in one list, newest first. */
+function historyItems(runs: RunCard[], tasks: TaskCard[]): HistoryItem[] {
+  const items: HistoryItem[] = [
+    ...runs.map((run) => ({
+      kind: 'run' as const,
+      key: `run-${run.run.id}`,
+      at: run.run.finishedAt ?? run.run.createdAt,
+      status: run.run.status,
+      run,
+    })),
+    ...tasks.map((task) => ({
+      kind: 'task' as const,
+      key: `task-${task.task.id}`,
+      at: task.task.finishedAt ?? task.task.startedAt ?? task.task.createdAt,
+      status: task.task.status,
+      task,
+    })),
+  ];
+  return items.sort((x, y) => y.at - x.at);
 }
 
 function WorkerCard({ card }: { card: RunCard }) {
@@ -161,52 +223,44 @@ const TASK_STATUS: Record<string, string> = {
 };
 
 /** The job search's agent tasks: learning sites, searching, sorting, reviews. */
-function SearchTasks({ tasks }: { tasks: TaskCard[] }) {
+function TaskList({ tasks, bare = false }: { tasks: TaskCard[]; bare?: boolean }) {
   const [open, setOpen] = useState<number | null>(null);
-  const active = tasks.filter((t) => t.task.status === 'running' || t.task.status === 'queued').length;
-  return (
-    <section className="section">
-      <h2>
-        Job search <span className="muted">{active > 0 ? `${active} active` : tasks.length}</span>
-      </h2>
-      <p className="muted small">Agents that learn job sites, search, sort new listings and review your profile.</p>
-      <div className="list scroll">
-        {tasks.map(({ task, source }) => {
-          const running = task.status === 'running';
-          const line = running
-            ? (task.activity ?? 'Starting')
-            : task.status === 'queued'
-              ? 'Waiting for a free agent'
-              : task.result && task.result !== 'verified' && !task.result.startsWith('blocked')
-                ? task.result
-                : task.result === 'verified'
-                  ? 'Recipe checked and saved'
-                  : null;
-          return (
-            <div key={task.id}>
-              <button
-                className={`list-row task-row ${open === task.id ? 'selected' : ''}`}
-                onClick={() => setOpen(open === task.id ? null : task.id)}
-                aria-expanded={open === task.id}
-              >
-                <div className="list-main">
-                  <span>
-                    {running && <LoaderCircle size={13} className="spin" />} {TASK_LABEL[task.kind]}
-                    {source && <span className="muted"> · {source}</span>}
-                  </span>
-                  {line && <span className="muted small">{line}</span>}
-                  {task.error && <span className="error small">{task.error}</span>}
-                </div>
-                <span className={`pill run-${task.status}`}>{TASK_STATUS[task.status] ?? task.status}</span>
-                <span className="muted small nowrap">
-                  {timeAgo(task.finishedAt ?? task.startedAt ?? task.createdAt)}
+  const rows = (
+    <>
+      {tasks.map(({ task, source }) => {
+        const running = task.status === 'running';
+        const line = running
+          ? (task.activity ?? 'Starting')
+          : task.status === 'queued'
+            ? 'Waiting for a free agent'
+            : task.result && task.result !== 'verified' && !task.result.startsWith('blocked')
+              ? task.result
+              : task.result === 'verified'
+                ? 'Recipe checked and saved'
+                : null;
+        return (
+          <div key={task.id}>
+            <button
+              className={`list-row task-row ${open === task.id ? 'selected' : ''}`}
+              onClick={() => setOpen(open === task.id ? null : task.id)}
+              aria-expanded={open === task.id}
+            >
+              <div className="list-main">
+                <span>
+                  {running && <LoaderCircle size={13} className="spin" />} {TASK_LABEL[task.kind]}
+                  {source && <span className="muted"> · {source}</span>}
                 </span>
-              </button>
-              {open === task.id && <TaskLog task={task} />}
-            </div>
-          );
-        })}
-      </div>
-    </section>
+                {line && <span className="muted small">{line}</span>}
+                {task.error && <span className="error small">{task.error}</span>}
+              </div>
+              <span className={`pill run-${task.status}`}>{TASK_STATUS[task.status] ?? task.status}</span>
+              <span className="muted small nowrap">{timeAgo(task.finishedAt ?? task.startedAt ?? task.createdAt)}</span>
+            </button>
+            {open === task.id && <TaskLog task={task} />}
+          </div>
+        );
+      })}
+    </>
   );
+  return bare ? rows : <div className="list">{rows}</div>;
 }

@@ -5,6 +5,7 @@ import {
   Briefcase,
   Globe,
   Lightbulb,
+  LogIn,
   MessageSquare,
   Radar,
   Settings,
@@ -12,23 +13,44 @@ import {
   User,
   type LucideIcon,
 } from 'lucide-react';
-import { NavLink, Outlet } from 'react-router';
+import type { ReactNode } from 'react';
+import { Link, NavLink, Outlet, useLocation } from 'react-router';
 import { api } from '../api/client';
 import { useLiveEvents } from '../api/events';
 import { formatBytes } from '../lib/format';
 import { Logo } from './Logo';
 
-const NAV: { to: string; label: string; icon: LucideIcon; attention?: boolean }[] = [
-  { to: '/setup', label: 'Setup', icon: Sparkles },
-  { to: '/needs-you', label: 'Needs you', icon: Bell, attention: true },
-  { to: '/activity', label: 'Activity', icon: Activity },
-  { to: '/jobs', label: 'Jobs', icon: Briefcase },
-  { to: '/sources', label: 'Sources', icon: Radar },
-  { to: '/browser', label: 'Browser', icon: Globe },
-  { to: '/assistant', label: 'Assistant', icon: MessageSquare },
-  { to: '/ideas', label: 'Ideas', icon: Lightbulb },
-  { to: '/profile', label: 'Profile', icon: User },
-  { to: '/settings', label: 'Settings', icon: Settings },
+type NavEntry = { to: string; label: string; icon: LucideIcon; attention?: boolean };
+
+const SETUP: NavEntry = { to: '/setup', label: 'Setup', icon: Sparkles };
+
+/** Grouped so a new user sees what is for every day and what is set up once. */
+const NAV: { title: string; items: NavEntry[] }[] = [
+  {
+    title: 'Every day',
+    items: [
+      { to: '/needs-you', label: 'Needs you', icon: Bell, attention: true },
+      { to: '/jobs', label: 'Jobs', icon: Briefcase },
+      { to: '/activity', label: 'Activity', icon: Activity },
+    ],
+  },
+  {
+    title: 'Tools',
+    items: [
+      { to: '/assistant', label: 'Assistant', icon: MessageSquare },
+      { to: '/browser', label: 'Browser', icon: Globe },
+    ],
+  },
+  {
+    title: 'Set up',
+    items: [
+      SETUP,
+      { to: '/profile', label: 'Profile', icon: User },
+      { to: '/sources', label: 'Sources', icon: Radar },
+      { to: '/ideas', label: 'Ideas', icon: Lightbulb },
+      { to: '/settings', label: 'Settings', icon: Settings },
+    ],
+  },
 ];
 
 export function AppLayout() {
@@ -42,6 +64,7 @@ export function AppLayout() {
   const waiting = (requests.data?.length ?? 0) + (failed.data?.length ?? 0) + (mail.data?.length ?? 0);
   const openIdeas = ideas.data?.ideas.filter((i) => i.status === 'open').length ?? 0;
   const running = activity.data?.running.length ?? 0;
+  const setupOpen = !!setup.data && !setup.data.finished;
   const badges: Record<string, string | undefined> = {
     '/needs-you': waiting > 0 ? `${waiting}` : undefined,
     '/setup': setup.data && !setup.data.finished ? 'to do' : undefined,
@@ -57,19 +80,53 @@ export function AppLayout() {
           <span>Questr</span>
         </div>
         <nav>
-          {NAV.map(({ to, label, icon: Icon, attention }) => (
-            <NavLink key={to} to={to} className={({ isActive }) => navClass(isActive, attention)}>
-              <Icon size={18} />
-              <span>{label}</span>
-              {badges[to] && <span className="badge">{badges[to]}</span>}
-            </NavLink>
+          {/* Until the setup is finished it comes first, above everything. */}
+          {setupOpen && <NavItem entry={SETUP} badge={badges[SETUP.to]} />}
+          {NAV.map((group) => (
+            <div key={group.title} className="nav-section">
+              <div className="nav-group">{group.title}</div>
+              {group.items
+                .filter((entry) => !(setupOpen && entry === SETUP))
+                .map((entry) => (
+                  <NavItem key={entry.to} entry={entry} badge={badges[entry.to]} />
+                ))}
+            </div>
           ))}
         </nav>
         <StatusCard />
       </aside>
       <main className="content">
+        <SignInBanner />
         <Outlet />
       </main>
+    </div>
+  );
+}
+
+function NavItem({ entry: { to, label, icon: Icon, attention }, badge }: { entry: NavEntry; badge?: string }) {
+  return (
+    <NavLink to={to} className={({ isActive }) => navClass(isActive, attention)}>
+      <Icon size={18} />
+      <span>{label}</span>
+      {badge && <span className="badge">{badge}</span>}
+    </NavLink>
+  );
+}
+
+/** Everywhere but the setup (which shows the sign-in itself): nothing runs without it. */
+function SignInBanner() {
+  const status = useQuery({ queryKey: ['status'], queryFn: api.status, refetchInterval: 5000 });
+  const { pathname } = useLocation();
+  if (!status.data || status.data.codexLoggedIn || pathname.startsWith('/setup')) return null;
+  return (
+    <div className="app-banner" role="alert">
+      <LogIn size={16} />
+      <span>
+        <strong>Questr's AI is not signed in.</strong> Nothing is searched, scored or written until you sign in.
+      </span>
+      <Link className="button primary" to="/setup">
+        Sign in
+      </Link>
     </div>
   );
 }
@@ -88,7 +145,11 @@ function StatusCard() {
   return (
     <div className="status-card">
       <StatusRow label="Browser" ok={s?.browser !== 'off'} value={s ? browserText(s.browser, s.openTabs) : '…'} />
-      <StatusRow label="Codex" ok={!!s?.codexLoggedIn} value={s ? (s.codexLoggedIn ? 'logged in' : 'not logged in') : '…'} />
+      <StatusRow
+        label="AI (Codex)"
+        ok={!!s?.codexLoggedIn}
+        value={s ? s.codexLoggedIn ? 'signed in' : <Link to="/setup">sign in</Link> : '…'}
+      />
       <div className="status-row">
         <span>Memory</span>
         <span className="muted">
@@ -102,7 +163,7 @@ function StatusCard() {
   );
 }
 
-function StatusRow({ label, ok, value }: { label: string; ok: boolean; value: string }) {
+function StatusRow({ label, ok, value }: { label: string; ok: boolean; value: ReactNode }) {
   return (
     <div className="status-row">
       <span>

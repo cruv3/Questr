@@ -35,6 +35,7 @@ import type { SetupPatch } from './generated/SetupPatch';
 import type { SetupView } from './generated/SetupView';
 import type { SourcesView } from './generated/SourcesView';
 import type { SystemStatus } from './generated/SystemStatus';
+import type { CodexLoginView } from './generated/CodexLoginView';
 
 export class ApiError extends Error {
   status: number;
@@ -62,6 +63,10 @@ type Ok = { ok: boolean };
 
 export const api = {
   status: () => request<SystemStatus>('GET', '/status'),
+  codexLogin: () => request<CodexLoginView>('GET', '/codex/login'),
+  startCodexLogin: () => request<CodexLoginView>('POST', '/codex/login'),
+  cancelCodexLogin: () => request<CodexLoginView>('DELETE', '/codex/login'),
+  codexApiKey: (key: string) => request<CodexLoginView>('POST', '/codex/api-key', { key }),
   settings: () => request<SettingsView>('GET', '/settings'),
   saveSettings: (settings: Settings) => request<SettingsView>('PUT', '/settings', settings),
   profile: () => request<Profile>('GET', '/profile'),

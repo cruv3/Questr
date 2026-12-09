@@ -279,6 +279,17 @@ Only the plugins and apps Questr needs are enabled (Gmail). In the spike,
 other apps of the ChatGPT account (for example Canva) started too and failed
 with auth errors.
 
+**Signing in from the web UI.** Nobody needs a terminal to sign Codex in.
+`POST /api/codex/login` runs `codex login --device-auth` with Questr's
+`CODEX_HOME`, reads the link and the one-time code from its output and
+returns them; the Setup page shows them and polls `GET /api/codex/login`
+until the process ends. `POST /api/codex/api-key` runs
+`codex login --with-api-key` with the key on stdin. After either sign-in
+the backend drops its app-server handle, so the next turn starts a new
+app-server that reads the new `auth.json` (turns that still run keep the
+old one until they end). Whether Codex is signed in is still read from the
+presence of `auth.json`.
+
 ### Agent runs: a pipeline per job, run by the backend
 
 The backend, not Codex, splits the work for one job into steps and runs each

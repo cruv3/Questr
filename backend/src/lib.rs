@@ -5,6 +5,7 @@ pub mod apply;
 pub mod assistant;
 pub mod browser;
 pub mod codex;
+pub mod codex_login;
 pub mod config;
 pub mod db;
 pub mod documents;
@@ -50,6 +51,7 @@ pub struct AppState {
     pub scanner: Arc<Scanner>,
     pub browser: Arc<Browser>,
     pub requests: Arc<Requests>,
+    pub codex_login: Arc<codex_login::CodexLogin>,
 }
 
 impl AppState {
@@ -77,7 +79,8 @@ impl AppState {
             requests.clone(),
         );
         let assistant = Assistant::new(db.clone(), config.clone(), events.clone(), codex.clone());
-        let scanner = Scanner::new(db.clone(), config.clone(), events.clone(), codex, browser.clone());
+        let scanner = Scanner::new(db.clone(), config.clone(), events.clone(), codex.clone(), browser.clone());
+        let codex_login = codex_login::CodexLogin::new(codex, config.clone());
         Ok(Self {
             db,
             config,
@@ -87,6 +90,7 @@ impl AppState {
             scanner,
             browser,
             requests,
+            codex_login,
         })
     }
 
@@ -104,6 +108,11 @@ pub fn router(state: AppState) -> Router {
     let api = Router::new()
         .route("/health", get(system::health))
         .route("/status", get(system::status))
+        .route(
+            "/codex/login",
+            get(codex_login::get).post(codex_login::start).delete(codex_login::cancel),
+        )
+        .route("/codex/api-key", post(codex_login::api_key))
         .route("/settings", get(settings::get).put(settings::put))
         .route("/profile", get(profile::get).put(profile::put))
         .route("/profile/cvs", get(profile::cvs))

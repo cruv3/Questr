@@ -2,12 +2,12 @@
 
 Welcome to the Questr documentation.
 
-## Pages (planned)
+## Pages
 
-- **Getting Started**: run Questr with Docker
-- **Configuration**: API keys, mailbox and browser setup
-- **Architecture**: how the backend, web app and agent work together
-- **UI**: the pages of the web app and what each one shows
-- **Skills & Plugins**: extending the agent
-- **Contributing**: development setup and guidelines
-- **FAQ**
+- [Getting Started](Getting-Started.md): run Questr with Docker and set it
+  up, step by step
+- [UI](UI.md): the pages of the web app and what each one shows
+- [Architecture](Architecture.md): how the backend, web app and agent work
+  together (for contributors)
+
+Planned: Configuration, Contributing, FAQ.

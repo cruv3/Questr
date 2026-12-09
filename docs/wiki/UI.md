@@ -14,25 +14,36 @@ A sidebar on the left, the page on the right. Dark theme first.
 Keep it clear: few pages, one purpose each, the most important thing at the
 top. No page needs a manual to understand.
 
-Sidebar:
+Sidebar, in three groups so a new user sees what is for every day and
+what is set up once. Until the setup is finished, **Setup** sits on top,
+above the groups, with a "to do" badge.
 
-| Entry          | Badge                                  |
-|----------------|----------------------------------------|
-| **Needs you**  | number of open items, highlighted      |
-| **Activity**   | "3 running"                            |
-| **Jobs**       | number of new jobs                     |
-| **Sources**    | "2 scanning"                           |
-| **Browser**    |                                        |
-| **Assistant**  |                                        |
-| **Ideas**      | number of open ideas                   |
-| **Profile**    |                                        |
-| **Settings**   |                                        |
+| Group      | Entry          | Badge                                  |
+|------------|----------------|----------------------------------------|
+| Every day  | **Needs you**  | number of open items, highlighted      |
+|            | **Jobs**       |                                        |
+|            | **Activity**   | "3 running"                            |
+| Tools      | **Assistant**  |                                        |
+|            | **Browser**    |                                        |
+| Set up     | **Setup**      | "to do" until finished                 |
+|            | **Profile**    |                                        |
+|            | **Sources**    |                                        |
+|            | **Ideas**      | number of open ideas                   |
+|            | **Settings**   |                                        |
 
 At the bottom of the sidebar, a status card:
 
-- Browser: off / idle / 2 tabs open, with a **Live view** button
-- Codex: logged in or not
+- Browser: off / idle / 2 tabs open
+- AI (Codex): signed in, or a "sign in" link
 - Memory: used of the container limit
+
+While Codex is not signed in, every page but Setup shows a banner on top
+("Questr's AI is not signed in") with a **Sign in** button. The Setup page
+then shows the sign-in card in place of the current step: **Sign in with
+ChatGPT** starts `codex login --device-auth` in the container and shows the
+link and the one-time code; the card notices the finished sign-in on its
+own. An OpenAI API key works too. After a sign-in the backend restarts the
+Codex app-server, so the new login is used at once.
 
 ## Activity (the live pipeline)
 
@@ -60,14 +71,17 @@ Senior Backend Engineer @ Example GmbH                     12 min
   - **Stop**, and the browser live view next to the log for browser steps;
   - the earlier steps of this job with their documents and token use.
 
-Below the cards:
+The page has three parts:
 
-- **Job search:** the agent tasks of the job search (learning a site,
-  web and browser searches, sorting new listings, profile reviews), with
-  the source they belong to, what they do now or their result. A click
-  opens the live log with **Stop** and a steer box.
-- **Queue:** steps waiting for a worker or a browser slot, in order.
-- **Recent:** finished and failed runs of the last hours.
+- **Now:** the worker cards, then the job search's agent tasks that run or
+  wait (learning a site, web and browser searches, sorting new listings,
+  profile reviews), with the source they belong to and what they do now.
+  A click on a task opens its live log with **Stop** and a steer box.
+- **Waiting:** runs waiting for a worker or a browser slot, in order.
+- **Last 24 hours:** finished runs and tasks in one list, newest first,
+  with the filters **Done and failed** (the default), **Failed** and
+  **Stopped**. Stopped work is what the user cancelled, so it stays out of
+  the way unless asked for.
 
 ## Needs you
 
@@ -232,7 +246,11 @@ the work that needs judgment and answers in a sentence or two.
    letter, shown as PDFs. "Looks good", or feedback chips ("Too formal",
    "Too long") and a note: the agent updates the writing style when the
    wish holds for every application, and writes that document again.
-4. **Done:** a summary. Finishing resumes Questr if it was paused.
+4. **Done:** a summary, then the optional extras (a mailbox; logins for
+   sites searched with the user's account, when such a source is on) with
+   links to where they are set up, and a short "How you use Questr from now
+   on" (Needs you, Jobs, Activity, Assistant). Finishing resumes Questr if
+   it was paused.
 
 The start page opens the setup until it is finished. Settings links to it,
 to run it again.
