@@ -12,6 +12,7 @@ axum = { version = "0.8.9", features = ["multipart", "ws"] }
 futures-util = "0.3.34"
 hickory-resolver = "0.26"
 lettre = { version = "0.11.25", default-features = false, features = ["smtp-transport", "builder", "hostname", "tokio1-rustls-tls"] }
+log = "0.4"
 mail-parser = "1"
 regex = "1.13.2"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "gzip", "json"] }

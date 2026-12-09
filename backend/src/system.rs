@@ -43,8 +43,54 @@ pub struct SystemStatus {
     pub paused: bool,
     /// Job runs and agent tasks queued or running.
     pub working: u32,
+    /// What that work is, biggest first: "scoring" 51, "applying" 2, …
+    pub work: Vec<WorkItem>,
     /// When the next search of a source is due (seconds since the epoch).
     pub next_search_at: Option<i64>,
+}
+
+/// One kind of work in progress and how many of it.
+#[derive(Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct WorkItem {
+    /// scoring, writing, applying, searching, sorting, mail or reviewing.
+    pub what: String,
+    pub count: u32,
+}
+
+/// The work queued or running, in words the status card shows.
+async fn work(db: &sqlx::SqlitePool) -> anyhow::Result<Vec<WorkItem>> {
+    let rows: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT what, COUNT(*) FROM (
+           SELECT CASE
+             WHEN EXISTS (SELECT 1 FROM steps s WHERE s.run_id = r.id AND s.kind = 'apply') THEN 'applying'
+             WHEN EXISTS (SELECT 1 FROM steps s WHERE s.run_id = r.id AND s.kind = 'score'
+                          AND s.status NOT IN ('done', 'skipped')) THEN 'scoring'
+             ELSE 'writing' END AS what
+           FROM runs r WHERE r.status IN ('queued', 'running')
+           UNION ALL
+           SELECT CASE kind
+             WHEN 'triage' THEN 'sorting'
+             WHEN 'mail' THEN 'mail'
+             WHEN 'reply' THEN 'mail'
+             WHEN 'ideas' THEN 'reviewing'
+             ELSE 'searching' END
+           FROM tasks WHERE status IN ('queued', 'running')
+           UNION ALL
+           SELECT 'searching' FROM scans s JOIN sources src ON src.id = s.source_id
+           WHERE s.status = 'running' AND src.kind <> 'email'
+         ) GROUP BY what ORDER BY COUNT(*) DESC, what",
+    )
+    .fetch_all(db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(what, count)| WorkItem {
+            what,
+            count: count as u32,
+        })
+        .collect())
 }
 
 pub async fn health() -> Json<Health> {
@@ -75,6 +121,7 @@ pub async fn status(State(app): State<AppState>) -> ApiResult<Json<SystemStatus>
         )
         .fetch_one(&app.db)
         .await?,
+        work: work(&app.db).await?,
         next_search_at: sqlx::query_scalar("SELECT MIN(next_scan_at) FROM sources WHERE enabled = 1")
             .fetch_one(&app.db)
             .await?,

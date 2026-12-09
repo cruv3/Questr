@@ -2,9 +2,10 @@
 
 use std::path::Path;
 use std::str::FromStr;
+use std::time::Duration;
 
-use sqlx::SqlitePool;
-use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
+use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
+use sqlx::{ConnectOptions, SqlitePool};
 
 pub async fn open(path: &Path) -> anyhow::Result<SqlitePool> {
     if let Some(dir) = path.parent() {
@@ -14,7 +15,13 @@ pub async fn open(path: &Path) -> anyhow::Result<SqlitePool> {
         .filename(path)
         .create_if_missing(true)
         .journal_mode(SqliteJournalMode::Wal)
-        .foreign_keys(true);
+        // Safe with WAL (a power cut may lose the last commits, never
+        // corrupts) and much faster commits while many agents write.
+        .synchronous(SqliteSynchronous::Normal)
+        .foreign_keys(true)
+        // With many agents at work a write may wait a moment for the lock:
+        // that is no problem worth showing on the Logs page.
+        .log_slow_statements(log::LevelFilter::Info, Duration::from_secs(1));
     let pool = SqlitePoolOptions::new()
         .max_connections(8)
         .connect_with(options)

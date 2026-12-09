@@ -5,6 +5,7 @@ import {
   Briefcase,
   Globe,
   Lightbulb,
+  LoaderCircle,
   Play,
   LogIn,
   MessageSquare,
@@ -183,6 +184,16 @@ function StatusCard() {
 
 /** The whole loop in one click: search every source, finish stopped
  * scoring, and let the "Applying" setting handle open matches. */
+const WORK_LABEL: Record<string, string> = {
+  scoring: 'scoring',
+  writing: 'writing documents for',
+  applying: 'applying to',
+  searching: 'searching',
+  sorting: 'sorting',
+  mail: 'mail',
+  reviewing: 'reviewing profile',
+};
+
 function RunNow() {
   const queryClient = useQueryClient();
   const status = useQuery({ queryKey: ['status'], queryFn: api.status, refetchInterval: 5000 });
@@ -206,9 +217,13 @@ function RunNow() {
     return () => clearTimeout(t);
   }, [note]);
   const s = status.data;
+  const working = !!s && !s.paused && s.working > 0;
   let state = '…';
   if (s?.paused) state = 'paused';
-  else if (s && s.working > 0) state = `working on ${s.working}`;
+  else if (s && s.working > 0) {
+    const words = s.work.map((w) => `${WORK_LABEL[w.what] ?? w.what} ${w.count}`).join(' · ');
+    state = words.charAt(0).toUpperCase() + words.slice(1);
+  }
   else if (s?.nextSearchAt) {
     const wait = s.nextSearchAt - nowSeconds();
     state = wait > 60 ? `next search in ${formatDuration(wait).replace(/ \d+ min$/, '')}` : 'searching soon';
@@ -216,9 +231,15 @@ function RunNow() {
 
   return (
     <>
-      <button className={`run-now ${s?.paused ? '' : 'primary'}`} disabled={run.isPending} onClick={() => run.mutate()}>
-        <Play size={14} /> {s?.paused ? 'Resume and run' : 'Run now'}
-      </button>
+      {working ? (
+        <Link className="button run-now" to="/activity" title="See what Questr is doing">
+          <LoaderCircle size={14} className="spin" /> Running…
+        </Link>
+      ) : (
+        <button className={`run-now ${s?.paused ? '' : 'primary'}`} disabled={run.isPending} onClick={() => run.mutate()}>
+          <Play size={14} /> {s?.paused ? 'Resume and run' : 'Run now'}
+        </button>
+      )}
       <div className="muted small run-now-state" title="Search, score and apply on their own">
         {note ?? state}
       </div>

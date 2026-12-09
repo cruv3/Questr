@@ -2791,6 +2791,7 @@ dependencies = [
  "hickory-resolver",
  "http-body-util",
  "lettre",
+ "log",
  "mail-parser",
  "regex",
  "reqwest",

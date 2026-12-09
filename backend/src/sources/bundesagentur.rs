@@ -90,6 +90,11 @@ pub async fn fill_details(db: &SqlitePool, job_id: i64) -> anyhow::Result<()> {
         .and_then(|r| r.error_for_status())
     {
         Ok(resp) => resp.json().await.unwrap_or_default(),
+        // Taken down since it was found: scoring finds that out too.
+        Err(e) if e.status() == Some(reqwest::StatusCode::NOT_FOUND) => {
+            tracing::info!(job_id, "arbeitsagentur details: the posting is no longer online");
+            return Ok(());
+        }
         Err(e) => {
             tracing::warn!(job_id, "arbeitsagentur details: {e:#}");
             return Ok(());
