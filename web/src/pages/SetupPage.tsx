@@ -44,7 +44,7 @@ import type { SetupView } from '../api/generated/SetupView';
 import type { SwipeCard } from '../api/generated/SwipeCard';
 import { PageHeader } from '../components/Page';
 import { ScoreBadge } from '../components/Pipeline';
-import { DOCUMENT_LABEL, jobTitle } from '../lib/labels';
+import { DISLIKE_REASONS, DOCUMENT_LABEL, jobTitle } from '../lib/labels';
 import { Chat } from './AssistantPage';
 import { PlanEditor } from './SourcesPage';
 
@@ -470,7 +470,6 @@ function SourceToggles() {
 
 // ---------------------------------------------------------------- 2. rate jobs
 
-const DISLIKE_REASONS = ['Too far', 'Wrong role', 'Wrong tech', 'Too junior', 'Too senior', 'Agency', 'Salary', 'Company'];
 const LIKE_REASONS = ['Great role', 'Good tech', 'Good place', 'Remote', 'Good company', 'Salary'];
 
 type Last = { jobId: number; title: string; rating: JobRating; reasons: string[] };

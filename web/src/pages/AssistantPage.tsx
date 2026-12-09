@@ -15,11 +15,13 @@ import {
   Briefcase,
   ExternalLink,
   FileText,
+  History,
   LoaderCircle,
   MessageSquarePlus,
   Paperclip,
   Send,
   Square,
+  Trash2,
   Undo2,
   X,
 } from 'lucide-react';
@@ -29,15 +31,28 @@ import { subscribeChat } from '../api/events';
 import type { ChatEntry } from '../api/generated/ChatEntry';
 import type { ChatView } from '../api/generated/ChatView';
 import { PageHeader } from '../components/Page';
-import { clock } from '../lib/format';
+import { clock, timeAgo } from '../lib/format';
 import { jobTitle, shortUrl } from '../lib/labels';
 
 export function AssistantPage() {
   const queryClient = useQueryClient();
-  const chat = useQuery({ queryKey: ['assistant'], queryFn: api.assistant });
+  // null: the chat used last.
+  const [chatId, setChatId] = useState<number | null>(null);
+  const [showChats, setShowChats] = useState(() => localStorage.getItem('questr.chats') === '1');
+  const toggleChats = () => {
+    localStorage.setItem('questr.chats', showChats ? '0' : '1');
+    setShowChats(!showChats);
+  };
+  const chat = useQuery({
+    queryKey: chatId === null ? ['assistant'] : ['chat', chatId],
+    queryFn: () => (chatId === null ? api.assistant() : api.chat(chatId)),
+  });
   const newChat = useMutation({
     mutationFn: api.newChat,
-    onSuccess: (view) => queryClient.setQueryData(['assistant'], view),
+    onSuccess: (view) => {
+      queryClient.setQueryData(['assistant'], view);
+      setChatId(null);
+    },
   });
 
   return (
@@ -46,18 +61,83 @@ export function AssistantPage() {
         title="Assistant"
         description="Tell Questr about yourself, upload your CV, or talk about a job. Every change to your profile can be undone."
         actions={
-          <button
-            onClick={() => newChat.mutate()}
-            disabled={!chat.data || chat.data.busy || chat.data.entries.length === 0 || newChat.isPending}
-          >
-            <MessageSquarePlus size={15} /> New chat
-          </button>
+          <>
+            <button className={showChats ? 'active' : ''} onClick={toggleChats} aria-pressed={showChats}>
+              <History size={15} /> Chats
+            </button>
+            <button
+              onClick={() => newChat.mutate()}
+              disabled={!chat.data || chat.data.busy || chat.data.entries.length === 0 || newChat.isPending}
+            >
+              <MessageSquarePlus size={15} /> New chat
+            </button>
+          </>
         }
       />
       {chat.isError && <p className="error">{chat.error.message}</p>}
       {newChat.isError && <p className="error">{newChat.error.message}</p>}
-      {chat.data && <Chat key={chat.data.id} view={chat.data} />}
+      <div className={`assistant-body ${showChats ? 'with-chats' : ''}`}>
+        {showChats && (
+          <ChatList
+            selected={chat.data?.id ?? null}
+            onOpen={setChatId}
+            onDeleted={(id) => {
+              if (id === chat.data?.id) setChatId(null);
+              queryClient.invalidateQueries({ queryKey: ['assistant'] });
+            }}
+          />
+        )}
+        {chat.data && <Chat key={chat.data.id} view={chat.data} />}
+      </div>
     </div>
+  );
+}
+
+/** Earlier chats, used last first. Opening one continues it. */
+function ChatList({
+  selected,
+  onOpen,
+  onDeleted,
+}: {
+  selected: number | null;
+  onOpen: (id: number) => void;
+  onDeleted: (id: number) => void;
+}) {
+  const queryClient = useQueryClient();
+  const chats = useQuery({ queryKey: ['chats'], queryFn: api.chats });
+  const remove = useMutation({
+    mutationFn: (id: number) => api.deleteChat(id),
+    onSuccess: (_, id) => {
+      queryClient.invalidateQueries({ queryKey: ['chats'] });
+      onDeleted(id);
+    },
+  });
+  const list = chats.data ?? [];
+
+  return (
+    <nav className="chat-list" aria-label="Chats">
+      {chats.isError && <p className="error small">{chats.error.message}</p>}
+      {remove.isError && <p className="error small">{remove.error.message}</p>}
+      {chats.data && list.length === 0 && <p className="muted small">No earlier chats yet.</p>}
+      {list.map((c) => (
+        <div key={c.id} className={`chat-list-item ${c.id === selected ? 'selected' : ''}`}>
+          <button className="chat-list-open" onClick={() => onOpen(c.id)} title={c.title}>
+            <span className="chat-list-title">{c.title}</span>
+            <span className="muted small">
+              {c.busy ? 'Answering…' : timeAgo(c.updatedAt)} · {c.messages} message{c.messages === 1 ? '' : 's'}
+            </span>
+          </button>
+          <button
+            className="quiet icon chat-list-delete"
+            title="Delete this chat"
+            disabled={c.busy || remove.isPending}
+            onClick={() => window.confirm(`Delete the chat "${c.title}"? Changes it made to your profile stay.`) && remove.mutate(c.id)}
+          >
+            <Trash2 size={13} />
+          </button>
+        </div>
+      ))}
+    </nav>
   );
 }
 
@@ -325,7 +405,10 @@ function ChangeCard({ entry }: { entry: ChatEntry }) {
   const queryClient = useQueryClient();
   const undo = useMutation({
     mutationFn: () => api.undoChange(entry.change!.id),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['assistant'] }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['assistant'] });
+      queryClient.invalidateQueries({ queryKey: ['chat'] });
+    },
   });
   const undone = entry.change?.undone ?? false;
   return (

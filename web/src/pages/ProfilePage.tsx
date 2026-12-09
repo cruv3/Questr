@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ExternalLink, MessageSquare } from 'lucide-react';
+import { ExternalLink, MessageSquare, Sparkles } from 'lucide-react';
 import { Link } from 'react-router';
 import { api } from '../api/client';
 import type { Profile } from '../api/generated/Profile';
@@ -15,9 +15,14 @@ export function ProfilePage() {
         title="Profile"
         description="Everything the agents know about you. They use only these facts, nothing else."
         actions={
-          <Link className="button" to="/assistant">
-            <MessageSquare size={15} /> Fill in with the Assistant
-          </Link>
+          <>
+            <Link className="button" to="/assistant">
+              <MessageSquare size={15} /> Fill in with the Assistant
+            </Link>
+            <Link className="button primary" to="/ideas/improve">
+              <Sparkles size={15} /> Improve with the Assistant
+            </Link>
+          </>
         }
       />
       {profile.isError && <p className="error">{profile.error.message}</p>}

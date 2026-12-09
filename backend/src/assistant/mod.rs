@@ -72,6 +72,20 @@ pub struct ChangeState {
     pub undone: bool,
 }
 
+/// One chat in the list of chats.
+#[derive(Serialize, TS, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ChatSummary {
+    pub id: i64,
+    /// The user's first message, shortened.
+    pub title: String,
+    pub messages: i64,
+    pub busy: bool,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
 #[derive(Serialize, TS, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -157,6 +171,12 @@ impl Assistant {
             self.log(chat_id, LogKind::User, message.text.trim(), None, None)
                 .await;
         }
+        // The chat the user writes in is the current one again.
+        let _ = sqlx::query("UPDATE chats SET updated_at = ? WHERE id = ?")
+            .bind(now())
+            .bind(chat_id)
+            .execute(&self.db)
+            .await;
         if let Some(a) = &message.attachment {
             self.log(
                 chat_id,
@@ -609,12 +629,12 @@ pub(crate) async fn create_chat(db: &SqlitePool) -> anyhow::Result<i64> {
     )
 }
 
-/// The newest chat, created if there is none. The setup's chat belongs to
-/// the setup page and is never the Assistant page's chat.
+/// The chat used last, created if there is none. The setup's chat belongs
+/// to the setup page and is never the Assistant page's chat.
 async fn current_chat(db: &SqlitePool) -> anyhow::Result<i64> {
     let setup = crate::setup::setup_chat(db).await?;
     let id: Option<i64> =
-        sqlx::query_scalar("SELECT id FROM chats WHERE id IS NOT ? ORDER BY id DESC LIMIT 1")
+        sqlx::query_scalar("SELECT id FROM chats WHERE id IS NOT ? ORDER BY updated_at DESC, id DESC LIMIT 1")
             .bind(setup)
             .fetch_optional(db)
             .await?;
@@ -666,6 +686,11 @@ async fn chat_view(app: &AppState, chat_id: i64) -> anyhow::Result<ChatView> {
         activity: app.assistant.activity(chat_id),
         entries,
     })
+}
+
+/// A chat of the Assistant page: it exists and is not the setup's chat.
+pub async fn is_page_chat(db: &SqlitePool, chat_id: i64) -> anyhow::Result<bool> {
+    Ok(chat_exists(db, chat_id).await? && !crate::setup::is_setup_chat(db, chat_id).await?)
 }
 
 async fn chat_exists(db: &SqlitePool, chat_id: i64) -> anyhow::Result<bool> {
@@ -810,6 +835,72 @@ pub async fn get_chat(State(app): State<AppState>, Path(chat_id): Path<i64>) -> 
         return Err(ApiError::not_found("No such chat."));
     }
     Ok(Json(chat_view(&app, chat_id).await?))
+}
+
+/// Every chat with messages, used last first. Not the setup's chat.
+pub async fn list_chats(State(app): State<AppState>) -> ApiResult<Json<Vec<ChatSummary>>> {
+    let setup = crate::setup::setup_chat(&app.db).await?;
+    let rows: Vec<(i64, Option<String>, i64, i64, i64)> = sqlx::query_as(
+        "SELECT c.id,
+            (SELECT text FROM chat_log WHERE chat_id = c.id AND kind = 'user' ORDER BY id LIMIT 1),
+            (SELECT COUNT(*) FROM chat_log WHERE chat_id = c.id AND kind IN ('user', 'message')),
+            c.created_at, c.updated_at
+         FROM chats c
+         WHERE c.id IS NOT ? AND EXISTS (SELECT 1 FROM chat_log WHERE chat_id = c.id)
+         ORDER BY c.updated_at DESC, c.id DESC LIMIT 200",
+    )
+    .bind(setup)
+    .fetch_all(&app.db)
+    .await?;
+    Ok(Json(
+        rows.into_iter()
+            .map(|(id, first, messages, created_at, updated_at)| ChatSummary {
+                id,
+                title: chat_title(first.as_deref()),
+                messages,
+                busy: app.assistant.is_busy(id),
+                created_at,
+                updated_at,
+            })
+            .collect(),
+    ))
+}
+
+/// A chat's name: its first message on one line, shortened.
+fn chat_title(first: Option<&str>) -> String {
+    let line = first
+        .unwrap_or("")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if line.is_empty() {
+        return "Chat without a message".to_string();
+    }
+    if line.chars().count() > 70 {
+        let cut: String = line.chars().take(67).collect();
+        format!("{}…", cut.trim_end())
+    } else {
+        line
+    }
+}
+
+/// Deletes a chat and its log. Profile changes it made stay.
+pub async fn delete_chat(State(app): State<AppState>, Path(chat_id): Path<i64>) -> ApiResult<Json<Value>> {
+    if !chat_exists(&app.db, chat_id).await? {
+        return Err(ApiError::not_found("No such chat."));
+    }
+    if crate::setup::is_setup_chat(&app.db, chat_id).await? {
+        return Err(ApiError::bad_request("The setup's chat belongs to the Setup page."));
+    }
+    if app.assistant.is_busy(chat_id) {
+        return Err(ApiError::bad_request("The Assistant is still answering in this chat. Stop it first."));
+    }
+    sqlx::query("DELETE FROM chats WHERE id = ?")
+        .bind(chat_id)
+        .execute(&app.db)
+        .await?;
+    app.events.send(Event::ChatChanged { chat_id });
+    Ok(Json(json!({ "ok": true })))
 }
 
 /// Starts a new chat. The old one stays in the database.
@@ -1011,6 +1102,15 @@ async fn pdf_text(dir: &FsPath, name: &str, bytes: Vec<u8>) -> Result<String, St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chat_titles_are_one_short_line() {
+        assert_eq!(chat_title(Some("  Hello\nthere ")), "Hello there");
+        assert_eq!(chat_title(None), "Chat without a message");
+        let long = "word ".repeat(30);
+        let title = chat_title(Some(&long));
+        assert!(title.ends_with('…') && title.chars().count() <= 68, "{title}");
+    }
 
     #[test]
     fn changes_are_described_per_field() {

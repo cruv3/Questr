@@ -1,4 +1,5 @@
 import type { DocumentKind } from '../api/generated/DocumentKind';
+import type { IdeaArea } from '../api/generated/IdeaArea';
 import type { JobSummary } from '../api/generated/JobSummary';
 import type { Outcome } from '../api/generated/Outcome';
 import type { RequestKind } from '../api/generated/RequestKind';
@@ -54,3 +55,24 @@ export function shortUrl(url: string): string {
     return url;
   }
 }
+
+/** Why a job does not fit: quick choices on job ratings. */
+export const DISLIKE_REASONS = [
+  'Too far',
+  'Wrong role',
+  'Wrong tech',
+  'Too junior',
+  'Too senior',
+  'Agency',
+  'Salary',
+  'Company',
+];
+
+export const AREA_LABEL: Record<IdeaArea, string> = {
+  cv: 'CV',
+  preferences: 'What you look for',
+  search: 'Search',
+  writing: 'Writing style',
+};
+
+export const PRIORITY_LABEL: Record<number, string> = { 1: 'Important', 2: 'Worth doing', 3: 'Nice to have' };

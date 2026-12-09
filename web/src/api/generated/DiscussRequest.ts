@@ -4,4 +4,9 @@ export type DiscussRequest = {
 /**
  * The user's answer to the idea's question, if they wrote one.
  */
-answer: string | null, };
+answer: string | null, 
+/**
+ * Continue this chat instead of starting a fresh one: the improvement
+ * wizard sends all its answers to one chat.
+ */
+chatId?: number, };

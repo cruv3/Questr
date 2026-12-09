@@ -144,8 +144,11 @@ pub fn router(state: AppState) -> Router {
         .route("/tasks/{id}/stop", post(sources::stop_task))
         .route("/tasks/{id}/steer", post(sources::steer_task))
         .route("/assistant", get(assistant::get))
-        .route("/assistant/chats", post(assistant::new_chat))
-        .route("/assistant/chats/{id}", get(assistant::get_chat))
+        .route("/assistant/chats", get(assistant::list_chats).post(assistant::new_chat))
+        .route(
+            "/assistant/chats/{id}",
+            get(assistant::get_chat).delete(assistant::delete_chat),
+        )
         .route(
             "/assistant/chats/{id}/messages",
             post(assistant::send).layer(DefaultBodyLimit::max(assistant::UPLOAD_MAX_BYTES)),

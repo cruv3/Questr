@@ -62,6 +62,10 @@ Senior Backend Engineer @ Example GmbH                     12 min
 
 Below the cards:
 
+- **Job search:** the agent tasks of the job search (learning a site,
+  web and browser searches, sorting new listings, profile reviews), with
+  the source they belong to, what they do now or their result. A click
+  opens the live log with **Stop** and a steer box.
 - **Queue:** steps waiting for a worker or a browser slot, in order.
 - **Recent:** finished and failed runs of the last hours.
 
@@ -102,8 +106,11 @@ A table of all jobs:
   for details).
 - A click opens a side panel: the listing, the score and why, the timeline
   of all steps, and a quick preview of the cover letter and CV of every run.
-  Feedback buttons ("doesn't fit" plus a reason) go to the same path as the
-  chat.
+  **Doesn't fit** (in the row and in the panel) asks for reasons (quick
+  chips like "Too far" or "Agency", or free text), hides the job and stops
+  its work. The reasons are stored as a rating, like the swipes in the
+  setup: the profile review learns from them and suggests rules on the
+  Ideas page. **Reopen** takes the rating back.
 - In the side panel of a scored job: **Apply with Questr** (fill in and
   submit) and **Fill in only** (the user submits). Each asks for a short
   confirmation: that click approves the package. Cover letter and CV are
@@ -112,6 +119,11 @@ A table of all jobs:
   under "Applications".
 
 ## Assistant
+
+**Chats** opens the list of earlier chats, used last first, named by their
+first message. A click opens one; writing in it continues that chat. Chats
+can be deleted (profile changes they made stay). **New chat** starts an
+empty one.
 
 The conversation shows an activity list alongside its answers. Tool calls,
 loaded skills, commands and web searches can be expanded to inspect their
@@ -131,7 +143,9 @@ What Questr searches for, and where.
   paused) with an active toggle, how it is read (JSON API, HTML page, feed),
   the last search ("12 found, 3 new"), the next one, **Search**,
   **Learn again** and remove. While an agent learns a site, its live log is
-  open on the card. While a search runs, a spinning gear appears beside its
+  open on the card. When the places in the plan change, learned sites whose
+  recipe holds the old place (coordinates or an id instead of a city
+  parameter) are learned again on their own; the card says why. While a search runs, a spinning gear appears beside its
   live status.
 - **Email** identifies the Codex CLI Gmail plugin, but the Questr Assistant
   cannot use it yet. Draft creation, sending and inbox reading are not
@@ -202,6 +216,13 @@ what would make applications stronger.
   - **Send answer** (for a question) or **Discuss** opens the Assistant
     with the idea as context; it puts the answer into the profile.
   - **Not for me** dismisses it; Questr does not suggest it again.
+- **Go through them** opens the improvement wizard (`/ideas/improve`, also
+  "Improve with the Assistant" on the Profile page): the open ideas one at
+  a time, most important first, with a progress bar. Each step offers
+  **Apply**, **Send answer**, **Skip** or **Not for me**. All answers go to
+  one Assistant chat, which works in the background; the last step lists
+  what happened and the profile changes the Assistant made, each with
+  **Undo**. Without open ideas, the wizard offers to start a review.
 - **Review now** starts a review. Questr also starts one on its own after
   the setup: when the profile or the search changed, or after several new
   ratings (at most once a day), and once a week.
@@ -212,6 +233,6 @@ profile good.
 ## Profile and Settings
 
 - **Profile:** CV, experience, skills, job preferences, rules, writing style,
-  saved answers. "Improve with the Assistant" button.
+  saved answers. "Improve with the Assistant" opens the improvement wizard.
 - **Settings:** a link to the setup, workers and browser slots (with the
   recommended values), schedules and backups.

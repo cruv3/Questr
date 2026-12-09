@@ -104,6 +104,7 @@ export function useLiveEvents() {
         case 'chatChanged':
           queryClient.invalidateQueries({ queryKey: ['assistant'] });
           queryClient.invalidateQueries({ queryKey: ['chat', event.chatId] });
+          queryClient.invalidateQueries({ queryKey: ['chats'] });
           break;
         case 'sourcesChanged':
           sources = true;

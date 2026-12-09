@@ -315,6 +315,9 @@ pub struct Activity {
     pub recent: Vec<RunCard>,
     /// The user stopped everything; nothing new starts until they resume.
     pub paused: bool,
+    /// Agent tasks of the job search (learning, searching, sorting,
+    /// reviews): waiting or running, then those of the last day.
+    pub tasks: Vec<crate::sources::tasks::TaskCard>,
 }
 
 // ---------------------------------------------------------------- rows
@@ -754,6 +757,7 @@ pub async fn activity(State(app): State<AppState>) -> ApiResult<Json<Activity>> 
         )
         .await?,
         paused: crate::settings::paused(db).await?,
+        tasks: crate::sources::tasks::activity_cards(db).await?,
     }))
 }
 
@@ -826,7 +830,13 @@ pub async fn set_mark(app: &AppState, job_id: i64, mark: JobMark) -> anyhow::Res
         }
     };
     sqlx::query(sql).bind(now()).bind(job_id).execute(&app.db).await?;
-    if mark != JobMark::Open {
+    if mark == JobMark::Open {
+        // "Doesn't fit" no longer holds for a job the user opens again.
+        sqlx::query("DELETE FROM job_ratings WHERE job_id = ? AND rating = 'dislike'")
+            .bind(job_id)
+            .execute(&app.db)
+            .await?;
+    } else {
         let runs: Vec<i64> =
             sqlx::query_scalar("SELECT id FROM runs WHERE job_id = ? AND status IN ('queued', 'running')")
                 .bind(job_id)

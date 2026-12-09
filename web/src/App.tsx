@@ -4,6 +4,7 @@ import { ActivityPage } from './pages/ActivityPage';
 import { AssistantPage } from './pages/AssistantPage';
 import { BrowserPage } from './pages/BrowserPage';
 import { IdeasPage } from './pages/IdeasPage';
+import { ImprovePage } from './pages/ImprovePage';
 import { JobsPage } from './pages/JobsPage';
 import { NeedsYouPage } from './pages/NeedsYouPage';
 import { ProfilePage } from './pages/ProfilePage';
@@ -26,6 +27,7 @@ export function App() {
         <Route path="browser" element={<BrowserPage />} />
         <Route path="assistant" element={<AssistantPage />} />
         <Route path="ideas" element={<IdeasPage />} />
+        <Route path="ideas/improve" element={<ImprovePage />} />
         <Route path="calibration" element={<Navigate to="/setup" replace />} />
         <Route path="profile" element={<ProfilePage />} />
         <Route path="settings" element={<SettingsPage />} />

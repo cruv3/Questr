@@ -2,6 +2,7 @@
 // (see src/api/generated, written by `cargo test` in backend/).
 
 import type { Activity } from './generated/Activity';
+import type { ChatSummary } from './generated/ChatSummary';
 import type { ChatView } from './generated/ChatView';
 import type { AddJobResponse } from './generated/AddJobResponse';
 import type { ApplyMode } from './generated/ApplyMode';
@@ -104,7 +105,9 @@ export const api = {
   steerTask: (id: number, text: string) => request<Ok>('POST', `/tasks/${id}/steer`, { text }),
 
   assistant: () => request<ChatView>('GET', '/assistant'),
+  chats: () => request<ChatSummary[]>('GET', '/assistant/chats'),
   newChat: () => request<ChatView>('POST', '/assistant/chats'),
+  deleteChat: (chatId: number) => request<Ok>('DELETE', `/assistant/chats/${chatId}`),
   chat: (chatId: number) => request<ChatView>('GET', `/assistant/chats/${chatId}`),
   sendMessage: (chatId: number, message: { text: string; jobId?: number | null; file?: File | null }) => {
     const form = new FormData();
@@ -121,8 +124,8 @@ export const api = {
   applyIdea: (id: number) => request<IdeasView>('POST', `/ideas/${id}/apply`),
   undoIdea: (id: number) => request<IdeasView>('POST', `/ideas/${id}/undo`),
   dismissIdea: (id: number) => request<IdeasView>('POST', `/ideas/${id}/dismiss`),
-  discussIdea: (id: number, answer?: string) =>
-    request<DiscussResponse>('POST', `/ideas/${id}/discuss`, { answer: answer ?? null }),
+  discussIdea: (id: number, answer?: string, chatId?: number) =>
+    request<DiscussResponse>('POST', `/ideas/${id}/discuss`, { answer: answer ?? null, chatId }),
 
   setup: () => request<SetupView>('GET', '/setup'),
   patchSetup: (patch: SetupPatch) => request<SetupView>('PATCH', '/setup', patch),

@@ -554,9 +554,85 @@ pub async fn put_plan(
     Json(mut plan): Json<SearchPlan>,
 ) -> ApiResult<Json<SearchPlan>> {
     plan.validate().map_err(ApiError::bad_request)?;
+    let old = load_plan(&app.db).await?;
     save_plan(&app.db, &plan).await?;
+    relearn_for_places(&app, &old, &plan).await?;
     app.events.send(Event::SourcesChanged);
     Ok(Json(plan))
+}
+
+/// The places a search runs in, as far as a recipe can depend on them:
+/// city and radius, lower case, sorted. Remote searches need no place.
+fn fixed_places(places: &[Place]) -> Vec<(String, u32)> {
+    let mut out: Vec<(String, u32)> = places
+        .iter()
+        .filter(|p| !p.remote)
+        .map(|p| (p.location.trim().to_lowercase(), p.radius_km))
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Whether a learned recipe has to be learned again for `places`: it was
+/// made for other places and cannot take a place as a parameter (it holds
+/// coordinates or an id of the old city, or no place at all).
+fn needs_relearn(url: &str, recipe: &Recipe, learned: Option<&str>, places: &[Place]) -> bool {
+    if presets::for_address(url).is_some() {
+        return false;
+    }
+    let takes_place = recipe.url.contains("{location}")
+        || recipe.remote_url.as_deref().is_some_and(|u| u.contains("{location}"));
+    if takes_place {
+        return false;
+    }
+    let Some(learned) = learned.and_then(|l| serde_json::from_str::<Vec<Place>>(l).ok()) else {
+        return false;
+    };
+    fixed_places(&learned) != fixed_places(places)
+}
+
+/// After the plan's places changed: has an agent learn again every learned
+/// site whose recipe was made for the old places.
+pub async fn relearn_for_places(app: &AppState, old: &SearchPlan, new: &SearchPlan) -> anyhow::Result<usize> {
+    if fixed_places(&old.places) == fixed_places(&new.places) {
+        return Ok(0);
+    }
+    let rows: Vec<(i64, String, String, Option<String>)> = sqlx::query_as(
+        "SELECT id, url, recipe, learned_places FROM sources
+         WHERE kind = 'recipe' AND recipe IS NOT NULL AND status != 'learning'",
+    )
+    .fetch_all(&app.db)
+    .await?;
+    let mut count = 0;
+    for (id, url, recipe, learned) in rows {
+        let Ok(recipe) = serde_json::from_str::<Recipe>(&recipe) else {
+            continue;
+        };
+        if !needs_relearn(&url, &recipe, learned.as_deref(), &new.places) {
+            continue;
+        }
+        if tasks::active_for_source(&app.db, id).await? {
+            continue;
+        }
+        start_learning(app, id, Some("Learning again: the search places changed.")).await?;
+        count += 1;
+    }
+    Ok(count)
+}
+
+/// Sets a source to learning and queues the agent task.
+async fn start_learning(app: &AppState, id: i64, why: Option<&str>) -> anyhow::Result<()> {
+    sqlx::query("UPDATE sources SET status = 'learning', status_detail = ?, updated_at = ? WHERE id = ?")
+        .bind(why)
+        .bind(now())
+        .bind(id)
+        .execute(&app.db)
+        .await?;
+    tasks::create(&app.db, tasks::TaskKind::Learn, Some(id), None).await?;
+    app.events.send(Event::SourcesChanged);
+    app.scanner.wake();
+    Ok(())
 }
 
 #[derive(Deserialize, TS)]
@@ -746,14 +822,7 @@ pub async fn learn(State(app): State<AppState>, Path(id): Path<i64>) -> ApiResul
             "An agent is already working on this source.",
         ));
     }
-    sqlx::query("UPDATE sources SET status = 'learning', status_detail = NULL, updated_at = ? WHERE id = ?")
-        .bind(now())
-        .bind(id)
-        .execute(&app.db)
-        .await?;
-    tasks::create(&app.db, tasks::TaskKind::Learn, Some(id), None).await?;
-    app.events.send(Event::SourcesChanged);
-    app.scanner.wake();
+    start_learning(&app, id, None).await?;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -860,6 +929,46 @@ pub async fn steer_task(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recipes_made_for_other_places_are_learned_again() {
+        let place = |city: &str, radius_km: u32| Place {
+            location: city.into(),
+            radius_km,
+            remote: false,
+        };
+        let remote = Place {
+            remote: true,
+            ..Default::default()
+        };
+        let learned = serde_json::to_string(&vec![place("Amberg", 100), remote.clone()]).unwrap();
+        let fixed = Recipe {
+            url: "https://jobs.example.com/search?q={query}&lat=49.44&lon=11.86".into(),
+            remote_url: None,
+            headers: Default::default(),
+            format: recipe::Format::Json,
+            items: String::new(),
+            fields: Default::default(),
+            link_pattern: None,
+            first_page: 1,
+            max_pages: None,
+            notes: String::new(),
+        };
+        let url = "https://jobs.example.com/";
+        let moved = [place("Dresden", 30)];
+        assert!(needs_relearn(url, &fixed, Some(&learned), &moved));
+        // Same places (remote and case do not matter): nothing to learn.
+        assert!(!needs_relearn(url, &fixed, Some(&learned), &[place("amberg", 100)]));
+        // A recipe that takes the place as a parameter fits any place.
+        let flexible = Recipe {
+            url: "https://jobs.example.com/search?q={query}&where={location}".into(),
+            ..fixed.clone()
+        };
+        assert!(!needs_relearn(url, &flexible, Some(&learned), &moved));
+        // Known sites and recipes without a record are left alone.
+        assert!(!needs_relearn("https://www.arbeitnow.com/", &fixed, Some(&learned), &moved));
+        assert!(!needs_relearn(url, &fixed, None, &moved));
+    }
 
     #[test]
     fn same_job_same_key() {

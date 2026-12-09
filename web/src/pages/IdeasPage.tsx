@@ -10,11 +10,12 @@ import {
   MessageSquare,
   RefreshCw,
   Send,
+  Sparkles,
   Undo2,
   Wand2,
   X,
 } from 'lucide-react';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { api } from '../api/client';
 import type { AreaGrade } from '../api/generated/AreaGrade';
 import type { Idea } from '../api/generated/Idea';
@@ -22,15 +23,9 @@ import type { IdeaArea } from '../api/generated/IdeaArea';
 import type { IdeasView } from '../api/generated/IdeasView';
 import { EmptyState, PageHeader } from '../components/Page';
 import { timeAgo } from '../lib/format';
+import { AREA_LABEL, PRIORITY_LABEL } from '../lib/labels';
 
-const AREA_LABEL: Record<IdeaArea, string> = {
-  cv: 'CV',
-  preferences: 'What you look for',
-  search: 'Search',
-  writing: 'Writing style',
-};
 const AREAS: IdeaArea[] = ['cv', 'preferences', 'search', 'writing'];
-const PRIORITY_LABEL: Record<number, string> = { 1: 'Important', 2: 'Worth doing', 3: 'Nice to have' };
 const STATUS_LABEL: Record<string, string> = {
   applied: 'Applied',
   discussed: 'Discussed with the Assistant',
@@ -54,10 +49,17 @@ export function IdeasPage() {
         title="Ideas"
         description="Questr looks at your profile, your search and the jobs you rated now and then, and suggests what would make your applications stronger."
         actions={
-          <button onClick={() => review.mutate()} disabled={!v || reviewing || review.isPending}>
-            {reviewing ? <LoaderCircle size={15} className="spin" /> : <RefreshCw size={15} />}
-            {reviewing ? 'Reviewing…' : 'Review now'}
-          </button>
+          <>
+            {v && v.ideas.some((i) => i.status === 'open') && (
+              <Link className="button primary" to="/ideas/improve">
+                <Sparkles size={15} /> Go through them
+              </Link>
+            )}
+            <button onClick={() => review.mutate()} disabled={!v || reviewing || review.isPending}>
+              {reviewing ? <LoaderCircle size={15} className="spin" /> : <RefreshCw size={15} />}
+              {reviewing ? 'Reviewing…' : 'Review now'}
+            </button>
+          </>
         }
       />
       {ideas.isError && <p className="error">{ideas.error.message}</p>}

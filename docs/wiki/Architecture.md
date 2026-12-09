@@ -428,8 +428,13 @@ How it works today (`backend/src/assistant/`):
   next message.
 - The user can attach a CV (PDF or text). The backend reads a PDF with
   `pdftotext` and gives the text to the agent with the message.
-- **New chat** starts a new thread. Old chats stay in the database but are
-  not shown yet.
+- **New chat** starts a new thread. Old chats stay in the database; the
+  page lists them (`GET /api/assistant/chats`) and can open, continue or
+  delete them. The page's current chat is the one used last
+  (`chats.updated_at`, set when the user writes).
+- The improvement wizard sends every answer to one chat
+  (`POST /api/ideas/{id}/discuss` with `chatId`); the agent is told that
+  the user does not watch it, so it applies answers without asking back.
 
 It is called **Assistant**, not "setup agent". The setup wizard uses it, but
 it is a general assistant: the user can talk with it about the CV, the
@@ -524,6 +529,12 @@ search plan ──► scan each source ──► new listings ──► triage �
   recipe; 8 checks per task. A site that needs a browser or a login is
   reported with `report_blocked`, and the source shows why. This idea comes
   from AutoJob's source trials.
+- **Places change:** a recipe is stored with the plan's places it was
+  learned for (`sources.learned_places`). When the user or the Assistant
+  saves a plan with other places (city or radius), every learned recipe
+  that has no `{location}` placeholder and was made for other places is
+  learned again; the learning prompt asks the agent to fit it to the new
+  places. Known sites take the place as a parameter and are left alone.
 - **Browser sources:** sites that need a login or a real browser
   (presets: LinkedIn and XING; or a learned source that failed, with
   **Search in the browser**). A `browser_search` task (skill

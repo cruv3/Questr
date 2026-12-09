@@ -613,13 +613,22 @@ async fn save_search_plan(app: &AppState, args: Value) -> anyhow::Result<Value> 
     if let Err(message) = plan.validate() {
         return Ok(tool_text(message, true));
     }
+    let old = sources::load_plan(&app.db).await?;
     sources::save_plan(&app.db, &plan).await?;
+    let relearning = sources::relearn_for_places(app, &old, &plan).await?;
     app.events.send(crate::events::Event::SourcesChanged);
     app.scanner.wake();
     let searches = plan.terms.len() * plan.places.len().max(1);
+    let relearn_note = if relearning > 0 {
+        format!(
+            " The places changed, so {relearning} site(s) whose recipe was made for the old places are being learned again; tell the user in a few words."
+        )
+    } else {
+        String::new()
+    };
     Ok(tool_text(
         format!(
-            "Saved: {searches} searches per source. Questr searches on its schedule; the Sources page has a button to search now."
+            "Saved: {searches} searches per source. Questr searches on its schedule; the Sources page has a button to search now.{relearn_note}"
         ),
         false,
     ))

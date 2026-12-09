@@ -56,8 +56,9 @@ Call `get_search_plan` for real terms and places, then `save_source_recipe`.
 - Narrow by place whenever the site can: a nationwide feed of thousands of
   postings is a poor recipe when the user searches in one city. If the site
   wants coordinates or an id instead of a city name, put the plan's values
-  in the address and say so in `notes` ("coordinates of Dresden"); the
-  user learns the site again after changing places.
+  in the address and say so in `notes` ("coordinates of Dresden");
+  Questr has the site learned again when the plan's places change. Use
+  `{location}` whenever the site takes a city name.
 - JSON: `items` is the dot path to the list (`data.jobs`); each field is a
   template with `{path}` pieces from one item: `"{title}"`,
   `"{company.name}"`, `"{locations.0.city}"`,

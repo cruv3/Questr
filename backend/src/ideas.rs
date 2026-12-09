@@ -792,6 +792,10 @@ pub async fn dismiss(State(app): State<AppState>, Path(id): Path<i64>) -> ApiRes
 pub struct DiscussRequest {
     /// The user's answer to the idea's question, if they wrote one.
     pub answer: Option<String>,
+    /// Continue this chat instead of starting a fresh one: the improvement
+    /// wizard sends all its answers to one chat.
+    #[ts(optional)]
+    pub chat_id: Option<i64>,
 }
 
 #[derive(Serialize, TS)]
@@ -808,9 +812,14 @@ pub async fn discuss(
     Json(req): Json<DiscussRequest>,
 ) -> ApiResult<Json<DiscussResponse>> {
     let idea = open_idea(&app.db, id).await?;
-    let chat_id = crate::assistant::fresh_chat(&app)
-        .await
-        .map_err(|e| ApiError::bad_request(format!("{e:#}")))?;
+    let wizard = req.chat_id.is_some();
+    let chat_id = match req.chat_id {
+        Some(id) if crate::assistant::is_page_chat(&app.db, id).await? => id,
+        Some(_) => return Err(ApiError::not_found("No such chat.")),
+        None => crate::assistant::fresh_chat(&app)
+            .await
+            .map_err(|e| ApiError::bad_request(format!("{e:#}")))?,
+    };
     let answer = req.answer.as_deref().map(str::trim).filter(|a| !a.is_empty());
     let text = match answer {
         Some(a) => a.to_string(),
@@ -826,13 +835,23 @@ pub async fn discuss(
         }
         None => String::new(),
     };
+    let source = if wizard {
+        "the user goes through the ideas one by one in the improvement wizard and does not watch this chat. They answer this idea"
+    } else {
+        "the user comes from the Ideas page, about this idea"
+    };
     let context = format!(
-        "[Questr: the user comes from the Ideas page, about this idea.\nIdea: {}\nWhy: {}{}{}\n{} Help them with it: use what they tell you, change the profile or the search the usual way (each change can be undone), and ask when facts are missing. Keep it short.]",
+        "[Questr: {source}.\nIdea: {}\nWhy: {}{}{}\n{} Help them with it: use what they tell you, change the profile or the search the usual way (each change can be undone), and {}. Keep it short.]",
         idea.title,
         idea.reason,
         idea.question.as_deref().map(|q| format!("\nQuestion to the user: {q}")).unwrap_or_default(),
         change,
         if answer.is_some() { "The message below is their answer." } else { "They want to talk about it." },
+        if wizard {
+            "use what is there without asking back; reply in one sentence. More answers may follow in this chat"
+        } else {
+            "ask when facts are missing"
+        },
     );
     app.assistant
         .send(

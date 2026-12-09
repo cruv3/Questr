@@ -221,6 +221,44 @@ pub async fn triage_views(db: &SqlitePool) -> anyhow::Result<Vec<TaskView>> {
     Ok(rows.into_iter().filter_map(TaskRow::view).collect())
 }
 
+/// An agent task as the Activity page shows it.
+#[derive(Serialize, TS, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TaskCard {
+    pub task: TaskView,
+    /// The source's name, for tasks that belong to one.
+    pub source: Option<String>,
+}
+
+/// Agent tasks for the Activity page: those that wait or run, then the ones
+/// that ended in the last day, newest first.
+pub async fn activity_cards(db: &SqlitePool) -> anyhow::Result<Vec<TaskCard>> {
+    let rows: Vec<TaskRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{TASK_SELECT} WHERE status IN ('queued', 'running') OR finished_at > ?
+         ORDER BY CASE status WHEN 'running' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END,
+                  COALESCE(finished_at, id) DESC
+         LIMIT 60"
+    )))
+    .bind(now() - 24 * 3600)
+    .fetch_all(db)
+    .await?;
+    let mut out = Vec::new();
+    for row in rows {
+        let source = match row.source_id {
+            Some(id) => sqlx::query_scalar("SELECT name FROM sources WHERE id = ?")
+                .bind(id)
+                .fetch_optional(db)
+                .await?,
+            None => None,
+        };
+        if let Some(task) = row.view() {
+            out.push(TaskCard { task, source });
+        }
+    }
+    Ok(out)
+}
+
 pub async fn log_entries(db: &SqlitePool, task_id: i64) -> anyhow::Result<Vec<LogEntry>> {
     let rows: Vec<(i64, i64, String, String, Option<String>)> =
         sqlx::query_as("SELECT id, at, kind, text, detail FROM task_log WHERE task_id = ? ORDER BY id")
@@ -281,9 +319,13 @@ pub async fn prompt(db: &SqlitePool, row: &TaskRow) -> anyhow::Result<String> {
                 bail!("The source no longer exists.");
             };
             let before = match (src.recipe(), &src.status_detail) {
-                (Some(r), _) => format!(
-                    "\n\nThe recipe saved before (it may no longer work):\n{}",
-                    serde_json::to_string_pretty(&r)?
+                (Some(r), detail) => format!(
+                    "\n\nThe recipe saved before (it may no longer work):\n{}{}",
+                    serde_json::to_string_pretty(&r)?,
+                    match detail.as_deref() {
+                        Some(d) if d.contains("places changed") => "\n\nThe user changed the places in the search plan since. Make the recipe fit the new places: put the new values (coordinates, ids) in the address, or better, use {location} if the site takes a city name.",
+                        _ => "",
+                    }
                 ),
                 (None, Some(detail)) => format!("\n\nThe last attempt ended with: {detail}"),
                 _ => String::new(),
@@ -609,9 +651,10 @@ async fn save_recipe(app: &AppState, ctx: &TaskContext, args: Value) -> anyhow::
     .filter(|(_, none)| *none)
     .map(|(name, _)| name)
     .collect();
-    sqlx::query("UPDATE sources SET recipe = ?, name = ?, updated_at = ? WHERE id = ?")
+    sqlx::query("UPDATE sources SET recipe = ?, name = ?, learned_places = ?, updated_at = ? WHERE id = ?")
         .bind(serde_json::to_string(&a.recipe)?)
         .bind(a.name.trim())
+        .bind(serde_json::to_string(&plan.places)?)
         .bind(now())
         .bind(ctx.source_id)
         .execute(&app.db)

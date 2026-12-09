@@ -1,11 +1,14 @@
+import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Activity, CirclePause, Play, Square } from 'lucide-react';
+import { Activity, CirclePause, LoaderCircle, Play, Square } from 'lucide-react';
 import { Link, useNavigate } from 'react-router';
 import { api } from '../api/client';
 import type { RunCard } from '../api/generated/RunCard';
+import type { TaskCard } from '../api/generated/TaskCard';
 import { JobMarks } from '../components/JobMarks';
 import { EmptyState, PageHeader } from '../components/Page';
 import { RunStatusPill, StepChips } from '../components/Pipeline';
+import { TASK_LABEL, TaskLog } from '../components/TaskLog';
 import { formatDuration, timeAgo } from '../lib/format';
 import { STEP_LABEL, jobTitle } from '../lib/labels';
 import { useNow } from '../lib/useNow';
@@ -13,7 +16,8 @@ import { useNow } from '../lib/useNow';
 export function ActivityPage() {
   const activity = useQuery({ queryKey: ['activity'], queryFn: api.activity });
   const a = activity.data;
-  const idle = a && a.running.length === 0 && a.queued.length === 0;
+  const tasksActive = a?.tasks.some((t) => t.task.status === 'running' || t.task.status === 'queued') ?? false;
+  const idle = a && a.running.length === 0 && a.queued.length === 0 && !tasksActive;
   const queryClient = useQueryClient();
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: ['activity'] });
@@ -65,6 +69,7 @@ export function ActivityPage() {
           to steer the agent.
         </EmptyState>
       )}
+      {a && a.tasks.length > 0 && <SearchTasks tasks={a.tasks} />}
       {a && a.queued.length > 0 && (
         <section className="section">
           <h2>
@@ -144,5 +149,64 @@ function RunRow({ card, queued = false }: { card: RunCard; queued?: boolean }) {
       <span className="muted small nowrap">{timeAgo(run.finishedAt ?? run.createdAt)}</span>
       {queued && <JobMarks job={job} compact />}
     </Link>
+  );
+}
+
+const TASK_STATUS: Record<string, string> = {
+  queued: 'Queued',
+  running: 'Running',
+  done: 'Done',
+  failed: 'Failed',
+  cancelled: 'Stopped',
+};
+
+/** The job search's agent tasks: learning sites, searching, sorting, reviews. */
+function SearchTasks({ tasks }: { tasks: TaskCard[] }) {
+  const [open, setOpen] = useState<number | null>(null);
+  const active = tasks.filter((t) => t.task.status === 'running' || t.task.status === 'queued').length;
+  return (
+    <section className="section">
+      <h2>
+        Job search <span className="muted">{active > 0 ? `${active} active` : tasks.length}</span>
+      </h2>
+      <p className="muted small">Agents that learn job sites, search, sort new listings and review your profile.</p>
+      <div className="list scroll">
+        {tasks.map(({ task, source }) => {
+          const running = task.status === 'running';
+          const line = running
+            ? (task.activity ?? 'Starting')
+            : task.status === 'queued'
+              ? 'Waiting for a free agent'
+              : task.result && task.result !== 'verified' && !task.result.startsWith('blocked')
+                ? task.result
+                : task.result === 'verified'
+                  ? 'Recipe checked and saved'
+                  : null;
+          return (
+            <div key={task.id}>
+              <button
+                className={`list-row task-row ${open === task.id ? 'selected' : ''}`}
+                onClick={() => setOpen(open === task.id ? null : task.id)}
+                aria-expanded={open === task.id}
+              >
+                <div className="list-main">
+                  <span>
+                    {running && <LoaderCircle size={13} className="spin" />} {TASK_LABEL[task.kind]}
+                    {source && <span className="muted"> · {source}</span>}
+                  </span>
+                  {line && <span className="muted small">{line}</span>}
+                  {task.error && <span className="error small">{task.error}</span>}
+                </div>
+                <span className={`pill run-${task.status}`}>{TASK_STATUS[task.status] ?? task.status}</span>
+                <span className="muted small nowrap">
+                  {timeAgo(task.finishedAt ?? task.startedAt ?? task.createdAt)}
+                </span>
+              </button>
+              {open === task.id && <TaskLog task={task} />}
+            </div>
+          );
+        })}
+      </div>
+    </section>
   );
 }
