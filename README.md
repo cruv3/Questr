@@ -102,4 +102,4 @@ See the [wiki](docs/wiki/Home.md).
 
 ## License
 
-To be decided.
+[MIT](LICENSE): free to use, change and share, also commercially.
