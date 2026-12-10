@@ -219,12 +219,37 @@ pub fn client() -> reqwest::Client {
         .expect("HTTP client")
 }
 
+/// Why a result page gave no listings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FetchError {
+    pub message: String,
+    /// The answer looks like a search without results (an HTTP 404, or an
+    /// HTML page without a single listing link) rather than a broken
+    /// recipe. Many sites answer so when nothing matches one term.
+    pub maybe_empty: bool,
+}
+
+impl std::fmt::Display for FetchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl From<String> for FetchError {
+    fn from(message: String) -> Self {
+        FetchError {
+            message,
+            maybe_empty: false,
+        }
+    }
+}
+
 /// Fetches one result page and reads its listings.
 pub async fn fetch_page(
     client: &reqwest::Client,
     recipe: &Recipe,
     address: &str,
-) -> Result<Vec<Listing>, String> {
+) -> Result<Vec<Listing>, FetchError> {
     let mut request = client.get(address);
     for (key, value) in &recipe.headers {
         request = request.header(key, value);
@@ -265,14 +290,17 @@ pub async fn fetch_page(
         attempt += 1;
     };
     if body.len() > MAX_BYTES {
-        return Err(format!("{address}: the answer is larger than 8 MB"));
+        return Err(format!("{address}: the answer is larger than 8 MB").into());
     }
     let text = String::from_utf8_lossy(&body);
     if !status.is_success() {
-        return Err(format!(
-            "{address}: HTTP {status}. Start of the answer: {}",
-            snippet(&text, 300)
-        ));
+        return Err(FetchError {
+            message: format!(
+                "{address}: HTTP {status}. Start of the answer: {}",
+                snippet(&text, 300)
+            ),
+            maybe_empty: status == reqwest::StatusCode::NOT_FOUND,
+        });
     }
     match recipe.format {
         Format::Json => {
@@ -282,9 +310,12 @@ pub async fn fetch_page(
                     snippet(&text, 300)
                 )
             })?;
-            parse_json(recipe, &value)
+            Ok(parse_json(recipe, &value)?)
         }
-        Format::Html => parse_html(recipe, &final_url, &text),
+        Format::Html => parse_html(recipe, &final_url, &text).map_err(|message| FetchError {
+            message: format!("{address}: {message}"),
+            maybe_empty: true,
+        }),
     }
 }
 

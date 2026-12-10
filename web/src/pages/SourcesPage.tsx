@@ -324,7 +324,7 @@ function Suggestions({ view }: { view: SourcesView }) {
       )}
       {task?.status === 'failed' && task.error && <p className="error small">{task.error}</p>}
       {error && <p className="error small">{error.message}</p>}
-      {task && open && <TaskLog task={task} />}
+      {task && open && <TaskLog task={task} shownError={task.status === 'failed' ? task.error : null} />}
       {view.suggestions.length > 0 && (
         <div className="presets">
           {view.suggestions.map((s) => (
@@ -509,7 +509,7 @@ function SourceCard({ source: s, hasTerms }: { source: SourceView; hasTerms: boo
         </p>
       )}
       {error && <p className="error small">{error.message}</p>}
-      {task && showLog && <TaskLog task={task} />}
+      {task && showLog && <TaskLog task={task} shownError={s.statusDetail} />}
     </article>
   );
 }
@@ -681,7 +681,7 @@ function EmailSource({ alerts }: { alerts: SourceView | null }) {
       {on && !editing && <JobAlerts source={alerts} />}
       {on && task?.status === 'failed' && task.error && <p className="error small">{task.error}</p>}
       {error && <p className="error small">{error.message}</p>}
-      {task && open && <TaskLog task={task} />}
+      {task && open && <TaskLog task={task} shownError={on && task.status === 'failed' ? task.error : null} />}
       {on && !editing && m.recent.length > 0 && (
         <div className="email-list">
           {m.recent.map((e) => (

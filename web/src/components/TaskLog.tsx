@@ -6,8 +6,9 @@ import type { TaskView } from '../api/generated/TaskView';
 import { formatTokens, timeAgo } from '../lib/format';
 import { SteerBox, Terminal } from './Terminal';
 
-/** A job search task's live log, with Stop and a box to steer it. */
-export function TaskLog({ task }: { task: TaskView }) {
+/** A job search task's live log, with Stop and a box to steer it.
+ * `shownError`: an error the page shows already, not repeated here. */
+export function TaskLog({ task, shownError }: { task: TaskView; shownError?: string | null }) {
   const stop = useMutation({ mutationFn: () => api.stopTask(task.id) });
   const running = task.status === 'running';
   const tokens = task.inputTokens + task.outputTokens;
@@ -26,7 +27,7 @@ export function TaskLog({ task }: { task: TaskView }) {
           </button>
         )}
       </div>
-      {task.error && <p className="error small">{task.error}</p>}
+      {task.error && task.error !== shownError && <p className="error small">{task.error}</p>}
       <Terminal key={task.id} taskId={task.id} />
       {running && <SteerBox taskId={task.id} disabled={false} />}
     </div>

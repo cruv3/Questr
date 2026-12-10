@@ -280,21 +280,33 @@ impl Scanner {
         };
         let mut counts = Counts::default();
         let mut errors = Vec::new();
-        'searches: for search in &searches {
+        // Searches whose first page looked empty (a 404, no listing link):
+        // most likely nothing matched that term. They count as failures
+        // only when no search of the scan found anything at all.
+        let mut empty = Vec::new();
+        let mut any_listings = false;
+        'searches: for (i, search) in searches.iter().enumerate() {
             let mut worked = false;
             for page in 0..recipe.pages() {
                 let address = recipe.address(search, page);
-                if page > 0 || counts.searches > 0 {
+                if page > 0 || i > 0 {
                     tokio::time::sleep(REQUEST_GAP).await;
                 }
                 let listings = match recipe::fetch_page(&client, recipe, &address).await {
                     Ok(listings) => listings,
+                    // A later page past the last result.
+                    Err(e) if e.maybe_empty && page > 0 => break,
+                    Err(e) if e.maybe_empty => {
+                        empty.push(e.message);
+                        break;
+                    }
                     Err(e) => {
-                        errors.push(e);
+                        errors.push(e.message);
                         break;
                     }
                 };
                 worked = true;
+                any_listings |= !listings.is_empty();
                 if listings.is_empty() {
                     break;
                 }
@@ -328,6 +340,11 @@ impl Scanner {
             if worked {
                 counts.searches += 1;
             }
+        }
+        if any_listings {
+            counts.searches += empty.len() as i64;
+        } else {
+            errors.extend(empty);
         }
         Ok((counts, errors))
     }
