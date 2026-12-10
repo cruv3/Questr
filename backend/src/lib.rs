@@ -141,6 +141,12 @@ pub fn router(state: AppState) -> Router {
         .route("/profile/extras/{id}", axum::routing::delete(extras::delete))
         .route("/profile/extras/{id}/pdf", get(extras::pdf))
         .route(
+            "/profile/extras/{id}/small",
+            axum::routing::post(extras::make_small).delete(extras::discard_small),
+        )
+        .route("/profile/extras/{id}/small/approve", axum::routing::post(extras::approve_small))
+        .route("/profile/extras/{id}/small.pdf", get(extras::small_pdf))
+        .route(
             "/profile/signature",
             get(signature::get)
                 .put(signature::put)

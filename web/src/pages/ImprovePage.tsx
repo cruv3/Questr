@@ -17,11 +17,12 @@ import {
 } from 'lucide-react';
 import { Link } from 'react-router';
 import { api } from '../api/client';
+import { DocumentChange } from '../components/DocumentChange';
 import { TermChange } from '../components/TermChange';
 import type { Idea } from '../api/generated/Idea';
 import type { IdeasView } from '../api/generated/IdeasView';
 import { EmptyState, PageHeader } from '../components/Page';
-import { AREA_LABEL, PRIORITY_LABEL } from '../lib/labels';
+import { applyLabelOf, AREA_LABEL, PRIORITY_LABEL } from '../lib/labels';
 
 type Outcome = 'applied' | 'answered' | 'skipped' | 'dismissed';
 
@@ -187,7 +188,7 @@ function Step({
   });
   const busy = apply.isPending || dismiss.isPending || send.isPending;
   const error = apply.error ?? dismiss.error ?? send.error;
-  const applyLabel = idea.action?.type !== 'addSearchTerms' ? 'Apply' : idea.action.remove.length > 0 ? 'Change search' : 'Add to search';
+  const applyLabel = applyLabelOf(idea);
 
   return (
     <article className={`card improve-card priority-${idea.priority}`}>
@@ -217,6 +218,7 @@ function Step({
         </div>
       )}
       <TermChange idea={idea} />
+      <DocumentChange idea={idea} />
 
       {idea.question && (
         <div className="idea-question">

@@ -1,9 +1,11 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ExternalLink, FileText, MessageSquare, PenLine, Sparkles, Upload } from 'lucide-react';
+import { Check, ExternalLink, FileText, MessageSquare, PenLine, Shrink, Sparkles, Upload } from 'lucide-react';
 import { Link } from 'react-router';
 import { api } from '../api/client';
 import type { Profile } from '../api/generated/Profile';
+import type { ExtraDocument } from '../api/generated/ExtraDocument';
+import { fileSize, FORM_LIMIT_BYTES } from '../components/DocumentChange';
 import { PageHeader } from '../components/Page';
 import { SignaturePad, type SignaturePadHandle } from '../components/SignaturePad';
 import { timeAgo } from '../lib/format';
@@ -145,6 +147,11 @@ function ExtraDocuments() {
     },
   });
   const remove = useMutation({ mutationFn: api.deleteExtraDocument, onSuccess: done });
+  const make = useMutation({ mutationFn: api.makeSmallCopy, onSuccess: done });
+  const approve = useMutation({ mutationFn: api.approveSmallCopy, onSuccess: done });
+  const discard = useMutation({ mutationFn: api.discardSmallCopy, onSuccess: done });
+  const copyBusy = make.isPending || approve.isPending || discard.isPending;
+  const copyError = make.error ?? approve.error ?? discard.error;
   const list = docs.data ?? [];
 
   return (
@@ -152,31 +159,41 @@ function ExtraDocuments() {
       <h2>Extra documents</h2>
       <p className="muted">
         Job references, degree certificates, transcripts of grades. The agent adds them to every application whose
-        form or email can take them, also when the posting calls them optional. PDF only, up to 10 MB each.
+        form or email can take them, also when the posting calls them optional. PDF only, up to 10 MB each. For
+        a file above 2 MB Questr makes a smaller copy for forms with that limit; it is used once you approved it.
       </p>
       {list.length === 0 ? (
         <p className="muted small">None yet.</p>
       ) : (
         <div className="saved-answers">
           {list.map((d) => (
-            <div key={d.id} className="saved-answer-row">
-              <FileText size={15} />
-              <span>
-                {d.label}{' '}
-                <span className="muted small">
-                  · {d.fileName} · {Math.max(1, Math.round(d.size / 1024))} KB
+            <div key={d.id}>
+              <div className="saved-answer-row">
+                <FileText size={15} />
+                <span>
+                  {d.label}{' '}
+                  <span className="muted small">
+                    · {d.fileName} · {fileSize(d.size)}
+                  </span>
                 </span>
-              </span>
-              <a className="button quiet small-button" href={d.url} target="_blank" rel="noreferrer">
-                <ExternalLink size={14} /> Open
-              </a>
-              <button
-                className="quiet danger small-button"
-                disabled={remove.isPending}
-                onClick={() => window.confirm(`Delete "${d.label}"?`) && remove.mutate(d.id)}
-              >
-                Delete
-              </button>
+                <a className="button quiet small-button" href={d.url} target="_blank" rel="noreferrer">
+                  <ExternalLink size={14} /> Open
+                </a>
+                <button
+                  className="quiet danger small-button"
+                  disabled={remove.isPending}
+                  onClick={() => window.confirm(`Delete "${d.label}"?`) && remove.mutate(d.id)}
+                >
+                  Delete
+                </button>
+              </div>
+              <SmallCopyRow
+                doc={d}
+                busy={copyBusy}
+                onMake={() => make.mutate(d.id)}
+                onApprove={() => approve.mutate(d.id)}
+                onDiscard={() => discard.mutate(d.id)}
+              />
             </div>
           ))}
         </div>
@@ -203,8 +220,58 @@ function ExtraDocuments() {
           <Upload size={14} /> {upload.isPending ? 'Uploading…' : 'Upload'}
         </button>
       </form>
-      {(upload.error || remove.error) && <p className="error">{(upload.error ?? remove.error)?.message}</p>}
+      {(upload.error || remove.error || copyError) && (
+        <p className="error">{(upload.error ?? remove.error ?? copyError)?.message}</p>
+      )}
     </section>
+  );
+}
+
+/** The smaller copy of a document above 2 MB: open it, then let the agent
+ * use it, or throw it away. */
+function SmallCopyRow({
+  doc,
+  busy,
+  onMake,
+  onApprove,
+  onDiscard,
+}: {
+  doc: ExtraDocument;
+  busy: boolean;
+  onMake: () => void;
+  onApprove: () => void;
+  onDiscard: () => void;
+}) {
+  if (!doc.tooLarge) return null;
+  const small = doc.small;
+  if (!small) {
+    return (
+      <div className="small-copy">
+        <span className="muted small">Above 2 MB: many forms refuse it.</span>
+        <button className="quiet small-button" onClick={onMake} disabled={busy}>
+          <Shrink size={14} /> Make a smaller copy
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className="small-copy">
+      <span className="muted small">
+        Smaller copy for forms with a 2 MB limit · {fileSize(small.size)}
+        {small.size > FORM_LIMIT_BYTES && ' (still too large)'} · {small.approved ? 'in use' : 'check it first'}
+      </span>
+      <a className="button quiet small-button" href={small.url} target="_blank" rel="noreferrer">
+        <ExternalLink size={14} /> Open
+      </a>
+      {!small.approved && (
+        <button className="small-button" onClick={onApprove} disabled={busy}>
+          <Check size={14} /> Use it
+        </button>
+      )}
+      <button className="quiet small-button" onClick={onDiscard} disabled={busy}>
+        {small.approved ? 'Stop using it' : 'Discard'}
+      </button>
+    </div>
   );
 }
 

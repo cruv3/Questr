@@ -6,8 +6,9 @@
 //!   below. The scanner queues one now and then (see [`queue_if_due`]), and
 //!   the user can ask for one on the Ideas page.
 //! - An idea may carry a change Questr can make with one click (an edit of
-//!   a profile field, or search terms to add). Nothing changes without that
-//!   click, and every applied idea can be undone.
+//!   a profile field, search terms to add, or the smaller copy of a large
+//!   document to use). Nothing changes without that click, and every
+//!   applied idea can be undone.
 //! - Everything that needs a conversation goes to the Assistant: "Discuss"
 //!   opens a chat with the idea as context.
 
@@ -134,6 +135,13 @@ pub enum IdeaAction {
         #[serde(default)]
         remove: Vec<String>,
     },
+    /// Let applications use the smaller copy Questr made of an extra
+    /// document above 2 MB, after the user looked at it.
+    #[serde(rename_all = "camelCase")]
+    UseSmallerCopy {
+        /// The extra document's id, from get_applications.
+        document_id: i64,
+    },
 }
 
 /// What Apply changed, to undo it.
@@ -150,6 +158,8 @@ enum Undo {
         #[serde(default)]
         removed: Vec<String>,
     },
+    #[serde(rename_all = "camelCase")]
+    UseSmallerCopy { document_id: i64 },
 }
 
 #[derive(Serialize, TS, Clone, Debug)]
@@ -167,6 +177,8 @@ pub struct Idea {
     /// For a change of search terms: what each term finds now, with
     /// examples.
     pub evidence: Vec<TermCheck>,
+    /// For the smaller copy of a document: the document, with both sizes.
+    pub document: Option<crate::extras::ExtraDocument>,
     /// open, applied, discussed, dismissed or resolved.
     pub status: String,
     pub can_undo: bool,
@@ -256,6 +268,7 @@ fn idea(r: Row) -> Idea {
         evidence: evidence
             .and_then(|e| serde_json::from_str(&e).ok())
             .unwrap_or_default(),
+        document: None,
         can_undo: status == "applied" && undo.is_some(),
         status,
         created_at,
@@ -272,6 +285,14 @@ async fn load_idea(db: &SqlitePool, id: i64) -> anyhow::Result<Option<(Idea, Opt
         let undo = r.8.clone();
         (idea(r), undo)
     }))
+}
+
+/// Adds the document an idea about a smaller copy is about.
+async fn with_document(db: &SqlitePool, mut idea: Idea) -> anyhow::Result<Idea> {
+    if let Some(IdeaAction::UseSmallerCopy { document_id }) = &idea.action {
+        idea.document = crate::extras::find(db, *document_id).await?;
+    }
+    Ok(idea)
 }
 
 async fn open_ideas(db: &SqlitePool) -> anyhow::Result<Vec<Idea>> {
@@ -634,16 +655,19 @@ async fn applications(db: &SqlitePool) -> anyhow::Result<Value> {
     )
     .fetch_one(db)
     .await?;
-    let extras: Vec<(String, i64)> =
-        sqlx::query_as("SELECT label, length(pdf) FROM extra_documents ORDER BY id")
-            .fetch_all(db)
-            .await?;
+    let extras = crate::extras::list_all(db).await?;
     let signature = crate::signature::load(db).await?.is_some();
     Ok(json!({
         "submitted": submitted,
         "repliesByKind": totals.into_iter().collect::<std::collections::BTreeMap<_, _>>(),
         "hasSignature": signature,
-        "extraDocuments": extras.into_iter().map(|(label, size)| json!({ "label": label, "sizeKb": (size + 1023) / 1024 })).collect::<Vec<_>>(),
+        "extraDocuments": extras.into_iter().map(|d| json!({
+            "id": d.id,
+            "label": d.label,
+            "sizeKb": (d.size + 1023) / 1024,
+            "above2Mb": d.too_large,
+            "smallCopy": d.small.map(|c| json!({ "sizeKb": (c.size + 1023) / 1024, "approved": c.approved })),
+        })).collect::<Vec<_>>(),
         "applications": list,
     }))
 }
@@ -698,7 +722,23 @@ fn check_action(action: &IdeaAction, p: &Profile, terms: &[String]) -> Option<St
                 None
             }
         }
+        // Needs the database: see `check_document`.
+        IdeaAction::UseSmallerCopy { .. } => None,
     }
+}
+
+/// Why Questr cannot offer the smaller copy of a document, or `None` when
+/// it can. Makes the copy if there is none yet.
+async fn check_document(db: &SqlitePool, document_id: i64) -> anyhow::Result<Option<String>> {
+    Ok(match crate::extras::ensure_small(db, document_id).await? {
+        None => Some("there is no extra document with this id; take it from get_applications.".into()),
+        Some(d) if !d.too_large => Some("this document is not above 2 MB.".into()),
+        Some(d) => match d.small {
+            None => Some("Questr could not make a smaller copy of it; ask the user for a new scan at 150 to 200 dpi instead, without an action.".into()),
+            Some(c) if c.approved => Some("the user approved its smaller copy already.".into()),
+            Some(_) => None,
+        },
+    })
 }
 
 async fn save_review(app: &AppState, task_id: i64, args: Value) -> anyhow::Result<Value> {
@@ -746,6 +786,11 @@ async fn save_review(app: &AppState, task_id: i64, args: Value) -> anyhow::Resul
             .action
             .as_ref()
             .and_then(|x| check_action(x, &p, &plan.terms))
+        {
+            problems.push(format!("idea {} (\"{}\"): {why}", i + 1, idea.title));
+        }
+        if let Some(IdeaAction::UseSmallerCopy { document_id }) = &idea.action
+            && let Some(why) = check_document(db, *document_id).await?
         {
             problems.push(format!("idea {} (\"{}\"): {why}", i + 1, idea.title));
         }
@@ -832,6 +877,11 @@ pub async fn view(db: &SqlitePool) -> anyhow::Result<IdeasView> {
     .fetch_all(db)
     .await?;
     ideas.extend(closed.into_iter().map(idea));
+    let mut with_documents = Vec::with_capacity(ideas.len());
+    for i in ideas {
+        with_documents.push(with_document(db, i).await?);
+    }
+    let ideas = with_documents;
     Ok(IdeasView {
         ideas,
         areas: state.areas,
@@ -934,6 +984,17 @@ pub async fn apply(State(app): State<AppState>, Path(id): Path<i64>) -> ApiResul
                 removed,
             }
         }
+        IdeaAction::UseSmallerCopy { document_id } => {
+            if !crate::extras::set_small_approved(db, *document_id, true).await? {
+                return Err(ApiError::bad_request(
+                    "This document or its smaller copy is gone. Upload it again on the Profile page.",
+                ));
+            }
+            app.events.send(Event::ProfileChanged);
+            Undo::UseSmallerCopy {
+                document_id: *document_id,
+            }
+        }
     };
     close(db, id, "applied", Some(&undo)).await?;
     app.events.send(Event::IdeasChanged);
@@ -977,6 +1038,10 @@ pub async fn undo(State(app): State<AppState>, Path(id): Path<i64>) -> ApiResult
             }
             save_plan(db, &plan).await?;
             app.events.send(Event::SourcesChanged);
+        }
+        Undo::UseSmallerCopy { document_id } => {
+            crate::extras::set_small_approved(db, document_id, false).await?;
+            app.events.send(Event::ProfileChanged);
         }
     }
     sqlx::query("UPDATE ideas SET status = 'open', undo = NULL, resolved_at = NULL WHERE id = ?")
@@ -1059,6 +1124,7 @@ pub async fn discuss(
                 }
             )
         }
+        Some(IdeaAction::UseSmallerCopy { .. }) => "\nThe change Questr proposed: let applications use the smaller copy it made of this document (the user can open it on the Ideas or the Profile page and approve it there).".to_string(),
         None => String::new(),
     };
     let source = if wizard {

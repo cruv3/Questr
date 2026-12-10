@@ -111,11 +111,12 @@ what the profile turns into:
   documents or the targeting are off; say which, with the evidence.
 - Form: no signature (`hasSignature`: the user can sign once on the
   Profile page, and German cover letters and CVs look finished with it),
-  extra documents above 2 MB (many forms refuse them; suggest a smaller
-  scan).
+  extra documents above 2 MB without an approved smaller copy (many forms
+  refuse them; use the action `useSmallerCopy`).
 
 Ideas about form and outcomes that are not in a profile field use area
-`writing` (documents) or `cv`, without an action.
+`writing` (documents) or `cv`, without an action (except
+`useSmallerCopy`).
 
 ## 3. Think further than the gaps
 
@@ -170,6 +171,11 @@ Each idea:
     `remove`, terms of the plan to take out, copied exactly. The plan
     holds at most six terms, so when it is full, swap: remove the weakest
     term the new one covers or outdoes.
+  - `useSmallerCopy`: `documentId`, an extra document from
+    `get_applications` with `above2Mb` and no approved `smallCopy`. Questr
+    makes the copy (if it has none yet) and shows it to the user, who
+    checks it before Apply. If Questr answers that it cannot make one, ask
+    for a new scan at 150 to 200 dpi instead, without an action.
   An idea with a question has no action: the user answers in a chat with
   the Assistant, which makes the change.
 

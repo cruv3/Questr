@@ -152,8 +152,8 @@ Code: `backend/src/browser/` (Chrome, CDP, live view) and
   `get_application` (mode, job, CV and cover letter written to the step's
   folder as `Lebenslauf_<Name>.pdf` and so on, the user's extra documents
   (references, certificates, transcripts from the `extra_documents` table,
-  named after their labels, cut to 32 characters, with a copy compressed
-  by Ghostscript next to any file over 2 MB), the letter as text, saved
+  named after their labels, cut to 32 characters, with the smaller copy
+  next to any file over 2 MB once the user approved it), the letter as text, saved
   answers, site notes, checkpoint, earlier attempts), `get_site_notes`,
   `add_site_note`, `save_progress`, `ask_user` and `report_result`.
 - **Waiting for the user:** `ask_user` blocks until the user answers in the

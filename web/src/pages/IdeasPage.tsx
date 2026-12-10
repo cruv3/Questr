@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { Link, useNavigate } from 'react-router';
 import { api } from '../api/client';
+import { DocumentChange } from '../components/DocumentChange';
 import { TermChange } from '../components/TermChange';
 import type { AreaGrade } from '../api/generated/AreaGrade';
 import type { Idea } from '../api/generated/Idea';
@@ -24,7 +25,7 @@ import type { IdeaArea } from '../api/generated/IdeaArea';
 import type { IdeasView } from '../api/generated/IdeasView';
 import { EmptyState, PageHeader } from '../components/Page';
 import { timeAgo } from '../lib/format';
-import { AREA_LABEL, PRIORITY_LABEL } from '../lib/labels';
+import { applyLabelOf, AREA_LABEL, PRIORITY_LABEL } from '../lib/labels';
 
 const AREAS: IdeaArea[] = ['cv', 'preferences', 'search', 'writing'];
 const STATUS_LABEL: Record<string, string> = {
@@ -195,7 +196,7 @@ function IdeaRow({ idea, expanded, onToggle }: { idea: Idea; expanded: boolean; 
   });
   const busy = apply.isPending || dismiss.isPending || discuss.isPending;
   const error = apply.error ?? dismiss.error ?? discuss.error;
-  const applyLabel = idea.action?.type !== 'addSearchTerms' ? 'Apply' : idea.action.remove.length > 0 ? 'Change search' : 'Add to search';
+  const applyLabel = applyLabelOf(idea);
 
   return (
     <article className={`idea-row priority-${idea.priority} ${expanded ? 'expanded' : ''}`}>
@@ -209,7 +210,7 @@ function IdeaRow({ idea, expanded, onToggle }: { idea: Idea; expanded: boolean; 
           </span>
           <span className="pill">{AREA_LABEL[idea.area]}</span>
         </button>
-        {!expanded && idea.action && (
+        {!expanded && idea.action && idea.action.type !== 'useSmallerCopy' && (
           <button className="primary small-button" onClick={() => apply.mutate()} disabled={busy}>
             <Check size={14} /> {applyLabel}
           </button>
@@ -227,6 +228,7 @@ function IdeaRow({ idea, expanded, onToggle }: { idea: Idea; expanded: boolean; 
             </div>
           )}
           <TermChange idea={idea} />
+          <DocumentChange idea={idea} />
 
           {idea.question && (
             <div className="idea-question">

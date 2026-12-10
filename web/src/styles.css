@@ -1271,3 +1271,11 @@ h3.subhead { margin: 18px 0 8px; font-size: 11px; font-weight: 600; letter-spaci
 .term-examples { margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
 .term-examples li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
 .term-examples a { display: inline-flex; align-items: center; gap: 4px; }
+
+/* An idea about the smaller copy of a document. */
+.document-change { display: flex; align-items: center; gap: 8px; white-space: normal; }
+.document-change span { flex: 1; }
+.idea-before.document-change { text-decoration: none; }
+.document-change a { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.small-copy { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 2px 0 6px 23px; }
+.small-copy .muted { flex: 1; }

@@ -302,8 +302,11 @@ what would make applications stronger.
   after, or as search terms to add and take out) or a question for the
   user. A search-term idea shows what each term finds right now on the
   sources: postings, how many are new, how many only this term finds, and
-  a few example postings with links.
-  - **Apply** / **Add to search** / **Change search** makes the change; it can be undone under
+  a few example postings with links. An idea about an extra document above
+  2 MB shows the original and the smaller copy Questr made, with sizes,
+  both to open; the folded row has no one-click Apply for it, so the user
+  looks at the copy first.
+  - **Apply** / **Add to search** / **Change search** / **Use the smaller copy** makes the change; it can be undone under
     "Recently".
   - **Send answer** (for a question) or **Discuss** opens the Assistant
     with the idea as context; it puts the answer into the profile.
@@ -326,7 +329,9 @@ profile good.
 
 - **Profile:** CV, experience, skills, job preferences, rules, writing style,
   extra documents (references, certificates, transcripts as PDFs, added to
-  every application that can take them), signature (drawn once with mouse,
+  every application that can take them; a file above 2 MB gets a smaller
+  copy made with Ghostscript, which the user opens and approves with "Use
+  it" before forms with a 2 MB limit get it), signature (drawn once with mouse,
   pen or finger; it goes on cover letters and German CVs), saved answers. "Improve with the Assistant" opens the improvement wizard.
 - **Settings** save by themselves shortly after each change (no Save
   button; the header says "Saving…", "Saved" or "Not saved" with the

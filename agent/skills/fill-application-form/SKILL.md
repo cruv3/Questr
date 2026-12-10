@@ -89,9 +89,12 @@ application cannot be taken back.
   field if it takes several files. Leave them out only when there is no
   place for them, or the field's limits (file count, size) do not allow
   it: then the most recent reference and the highest degree come first.
-  Upload each file once. A large file has a compressed copy
-  (`smallPath`, `smallSizeKb`): upload that one when the form names a
-  size limit the original exceeds, or rejects the original as too large.
+  Upload each file once. A large file may have a smaller copy the user
+  checked (`smallPath`, `smallSizeKb`): upload that one when the form
+  names a size limit the original exceeds, or rejects the original as too
+  large. Without one (`noSmallCopy`), never shrink a file yourself: leave
+  that file out, finish the application, and name it in the report's
+  details, so Questr offers the user a smaller copy.
 - A required document the package does not have (for example a
   certificate or a work permit): `ask_user` with kind `question` and say
   which one. If the user uploads it on the Profile page, call

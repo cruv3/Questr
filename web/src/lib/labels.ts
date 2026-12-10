@@ -1,5 +1,6 @@
 import type { DocumentKind } from '../api/generated/DocumentKind';
 import type { EmailKind } from '../api/generated/EmailKind';
+import type { Idea } from '../api/generated/Idea';
 import type { IdeaArea } from '../api/generated/IdeaArea';
 import type { JobSummary } from '../api/generated/JobSummary';
 import type { Outcome } from '../api/generated/Outcome';
@@ -93,3 +94,15 @@ export const AREA_LABEL: Record<IdeaArea, string> = {
 };
 
 export const PRIORITY_LABEL: Record<number, string> = { 1: 'Important', 2: 'Worth doing', 3: 'Nice to have' };
+
+/** The Apply button of an idea, in words for its change. */
+export function applyLabelOf(idea: Idea): string {
+  switch (idea.action?.type) {
+    case 'addSearchTerms':
+      return idea.action.remove.length > 0 ? 'Change search' : 'Add to search';
+    case 'useSmallerCopy':
+      return 'Use the smaller copy';
+    default:
+      return 'Apply';
+  }
+}

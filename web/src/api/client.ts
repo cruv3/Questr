@@ -97,6 +97,9 @@ export const api = {
     return request<ExtraDocument[]>('POST', '/profile/extras', form);
   },
   deleteExtraDocument: (id: number) => request<ExtraDocument[]>('DELETE', `/profile/extras/${id}`),
+  makeSmallCopy: (id: number) => request<ExtraDocument[]>('POST', `/profile/extras/${id}/small`),
+  approveSmallCopy: (id: number) => request<ExtraDocument[]>('POST', `/profile/extras/${id}/small/approve`),
+  discardSmallCopy: (id: number) => request<ExtraDocument[]>('DELETE', `/profile/extras/${id}/small`),
   signature: () => request<SignatureView>('GET', '/profile/signature'),
   saveSignature: (png: Blob) => request<SignatureView>('PUT', '/profile/signature', png),
   deleteSignature: () => request<SignatureView>('DELETE', '/profile/signature'),

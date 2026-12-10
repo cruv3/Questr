@@ -21,4 +21,8 @@ terms: Array<string>,
 /**
  * Terms of the plan to take out, copied exactly.
  */
-remove: Array<string>, };
+remove: Array<string>, } | { "type": "useSmallerCopy", 
+/**
+ * The extra document's id, from get_applications.
+ */
+documentId: number, };

@@ -812,21 +812,22 @@ async fn get_application(app: &AppState, step_id: i64, job_id: i64) -> anyhow::R
             "path": path.display().to_string(),
             "sizeKb": extra.pdf.len().div_ceil(1024),
         });
-        // Many forms take at most 2 MB a file, and scans are often larger:
-        // offer a smaller copy next to the original.
-        if extra.pdf.len() > SMALL_PDF_BYTES {
-            let small = dir.join(format!("{base}_small.pdf"));
-            if let Some(size) = compress_pdf(&path, &small).await {
-                entry["smallPath"] = json!(small.display().to_string());
-                entry["smallSizeKb"] = json!(size.div_ceil(1024));
-            }
+        // Many forms take at most 2 MB a file: the smaller copy the user
+        // approved, or a note that there is none.
+        if let Some(small) = &extra.small {
+            let small_path = dir.join(format!("{base}_small.pdf"));
+            std::fs::write(&small_path, small)?;
+            entry["smallPath"] = json!(small_path.display().to_string());
+            entry["smallSizeKb"] = json!(small.len().div_ceil(1024));
+        } else if extra.pdf.len() > crate::extras::FORM_LIMIT_BYTES {
+            entry["noSmallCopy"] = json!(true);
         }
         extras.push(entry);
     }
     let extras_advice = if extras.is_empty() {
         "The user has no extra documents (references, certificates, transcripts). If the form requires one, ask_user with kind question: the user can upload it on the Profile page; then call get_application again."
     } else {
-        "files.extra are the user's references, certificates and transcripts. Add every one wherever the form takes more files (a field for other documents, certificates or attachments, or a multi-file upload field), and attach them to an application by email. Leave them out only when there is no place for them."
+        "files.extra are the user's references, certificates and transcripts. Add every one wherever the form takes more files (a field for other documents, certificates or attachments, or a multi-file upload field), and attach them to an application by email. Leave them out only when there is no place for them. One with noSmallCopy is above 2 MB and the user has approved no smaller copy: if a form refuses it as too large, leave it out, finish the application, and name it in the report's details."
     };
     if !extras.is_empty() {
         files.insert("extra".to_string(), json!(extras));
@@ -902,40 +903,6 @@ fn cover_letter_text(data: &str) -> Option<String> {
     Some(parts.join("\n\n"))
 }
 
-/// "Anna-Lena Müller" → "Anna-Lena_Mueller": safe in file names and
-/// readable for recruiters.
-/// Files above this size get a compressed copy for forms with a limit.
-const SMALL_PDF_BYTES: usize = 2 * 1000 * 1000;
-
-/// Writes a smaller copy of a PDF with Ghostscript (images at 150 dpi, still
-/// sharp to read) and returns its size, or `None` when Ghostscript is
-/// missing or the copy is not smaller.
-async fn compress_pdf(from: &std::path::Path, to: &std::path::Path) -> Option<usize> {
-    let output = tokio::process::Command::new("gs")
-        .args([
-            "-sDEVICE=pdfwrite",
-            "-dCompatibilityLevel=1.6",
-            "-dPDFSETTINGS=/ebook",
-            "-dNOPAUSE",
-            "-dQUIET",
-            "-dBATCH",
-            "-dSAFER",
-        ])
-        .arg(format!("-sOutputFile={}", to.display()))
-        .arg(from)
-        .output()
-        .await
-        .ok()?;
-    let original = std::fs::metadata(from).ok()?.len() as usize;
-    let size = std::fs::metadata(to).ok()?.len() as usize;
-    if output.status.success() && size > 0 && size < original {
-        Some(size)
-    } else {
-        let _ = std::fs::remove_file(to);
-        None
-    }
-}
-
 /// Cuts a file name part to at most `max` characters, at an underscore
 /// where possible.
 fn shorten_name(name: &str, max: usize) -> String {
@@ -949,6 +916,8 @@ fn shorten_name(name: &str, max: usize) -> String {
     }
 }
 
+/// "Anna-Lena Müller" → "Anna-Lena_Mueller": safe in file names and
+/// readable for recruiters.
 pub(crate) fn file_name_part(name: &str) -> String {
     let mut out = String::new();
     for c in name.trim().chars() {
