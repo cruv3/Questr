@@ -135,11 +135,12 @@ pub async fn ensure_small(db: &SqlitePool, id: i64) -> anyhow::Result<Option<Ext
 
 /// Lets the apply step use the smaller copy, or stops it.
 pub async fn set_small_approved(db: &SqlitePool, id: i64, approved: bool) -> anyhow::Result<bool> {
-    let done = sqlx::query("UPDATE extra_documents SET small_approved = ? WHERE id = ? AND small_pdf IS NOT NULL")
-        .bind(approved)
-        .bind(id)
-        .execute(db)
-        .await?;
+    let done =
+        sqlx::query("UPDATE extra_documents SET small_approved = ? WHERE id = ? AND small_pdf IS NOT NULL")
+            .bind(approved)
+            .bind(id)
+            .execute(db)
+            .await?;
     Ok(done.rows_affected() == 1)
 }
 
@@ -228,14 +229,15 @@ pub async fn upload(State(app): State<AppState>, mut form: Multipart) -> ApiResu
             .to_string(),
         l => l.to_string(),
     };
-    let id = sqlx::query("INSERT INTO extra_documents (label, file_name, pdf, created_at) VALUES (?, ?, ?, ?)")
-        .bind(label.chars().take(120).collect::<String>())
-        .bind(&file_name)
-        .bind(pdf)
-        .bind(now())
-        .execute(&app.db)
-        .await?
-        .last_insert_rowid();
+    let id =
+        sqlx::query("INSERT INTO extra_documents (label, file_name, pdf, created_at) VALUES (?, ?, ?, ?)")
+            .bind(label.chars().take(120).collect::<String>())
+            .bind(&file_name)
+            .bind(pdf)
+            .bind(now())
+            .execute(&app.db)
+            .await?
+            .last_insert_rowid();
     // A large scan gets its smaller copy right away, for the user to check.
     ensure_small(&app.db, id).await?;
     app.events.send(Event::ProfileChanged);
@@ -252,10 +254,15 @@ pub async fn delete(State(app): State<AppState>, Path(id): Path<i64>) -> ApiResu
 }
 
 /// Makes the smaller copy of a large document now.
-pub async fn make_small(State(app): State<AppState>, Path(id): Path<i64>) -> ApiResult<Json<Vec<ExtraDocument>>> {
+pub async fn make_small(
+    State(app): State<AppState>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<Vec<ExtraDocument>>> {
     match ensure_small(&app.db, id).await? {
         None => return Err(ApiError::not_found("No such document.")),
-        Some(d) if !d.too_large => return Err(ApiError::bad_request("This document is small enough already.")),
+        Some(d) if !d.too_large => {
+            return Err(ApiError::bad_request("This document is small enough already."));
+        }
         Some(d) if d.small.is_none() => {
             return Err(ApiError::bad_request(
                 "Questr could not make a smaller copy of this PDF. Scan it again at a lower resolution (150 to 200 dpi) and upload that.",
@@ -268,7 +275,10 @@ pub async fn make_small(State(app): State<AppState>, Path(id): Path<i64>) -> Api
 }
 
 /// The user looked at the smaller copy: the agent may upload it.
-pub async fn approve_small(State(app): State<AppState>, Path(id): Path<i64>) -> ApiResult<Json<Vec<ExtraDocument>>> {
+pub async fn approve_small(
+    State(app): State<AppState>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<Vec<ExtraDocument>>> {
     if !set_small_approved(&app.db, id, true).await? {
         return Err(ApiError::not_found("This document has no smaller copy."));
     }
@@ -277,7 +287,10 @@ pub async fn approve_small(State(app): State<AppState>, Path(id): Path<i64>) -> 
 }
 
 /// Throws the smaller copy away.
-pub async fn discard_small(State(app): State<AppState>, Path(id): Path<i64>) -> ApiResult<Json<Vec<ExtraDocument>>> {
+pub async fn discard_small(
+    State(app): State<AppState>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<Vec<ExtraDocument>>> {
     sqlx::query("UPDATE extra_documents SET small_pdf = NULL, small_approved = 0 WHERE id = ?")
         .bind(id)
         .execute(&app.db)
