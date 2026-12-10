@@ -78,7 +78,7 @@ export function WorkerPage() {
           <h2>Documents of this run</h2>
           <div className="doc-links">
             {documents.map((d) => (
-              <a key={d.id} className="button" href={pdfUrl(d.id)} target="_blank" rel="noreferrer">
+              <a key={d.id} className="button" href={pdfUrl(d.id, d.createdAt)} target="_blank" rel="noreferrer">
                 <FileText size={14} /> {DOCUMENT_LABEL[d.kind]} v{d.version}
               </a>
             ))}

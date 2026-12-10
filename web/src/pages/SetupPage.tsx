@@ -1108,10 +1108,10 @@ function SampleDocuments({ view, jobId }: { view: SetupView; jobId: number }) {
             <>
               <div className="sample-pages">
                 {Array.from({ length: doc.pages }, (_, i) => (
-                  <img key={i} src={pageUrl(doc.id, i + 1)} alt={`${DOCUMENT_LABEL[tab]}, page ${i + 1}`} />
+                  <img key={i} src={pageUrl(doc.id, i + 1, doc.createdAt)} alt={`${DOCUMENT_LABEL[tab]}, page ${i + 1}`} />
                 ))}
               </div>
-              <a className="button quiet sample-open" href={pdfUrl(doc.id)} target="_blank" rel="noreferrer">
+              <a className="button quiet sample-open" href={pdfUrl(doc.id, doc.createdAt)} target="_blank" rel="noreferrer">
                 <ExternalLink size={13} /> PDF
               </a>
               {working.has(tab) && (

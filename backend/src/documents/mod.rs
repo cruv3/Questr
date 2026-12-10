@@ -187,6 +187,21 @@ pub fn length_advice(kind: DocumentKind, rendered: &Rendered) -> Option<String> 
     None
 }
 
+/// A short letter, to check that the templates accept an image.
+pub fn sample_letter() -> serde_json::Value {
+    serde_json::json!({
+        "language": "de",
+        "sender_name": "Alex Example",
+        "sender_contact": { "email": "alex@example.com", "phone": null, "address": "Berlin", "links": [] },
+        "recipient": { "company": "Example GmbH", "contact": null, "address": [] },
+        "date_line": "Berlin, 8. Dezember 2026",
+        "subject": "Bewerbung",
+        "salutation": "Sehr geehrte Damen und Herren,",
+        "paragraphs": ["Text."],
+        "closing": "Mit freundlichen Grüßen"
+    })
+}
+
 /// Parses an agent's document data, with an error message the agent can act on.
 pub fn parse(kind: DocumentKind, data: &serde_json::Value) -> Result<serde_json::Value, String> {
     // Round-trip through the typed struct: rejects unknown fields and fills
@@ -281,15 +296,33 @@ mod tests {
     #[test]
     fn renders_a_cover_letter() {
         let data = parse(DocumentKind::CoverLetter, &letter()).unwrap();
-        let out = render(DocumentKind::CoverLetter, &data).unwrap();
+        let out = render(DocumentKind::CoverLetter, &data, None).unwrap();
         assert!(out.pdf.starts_with(b"%PDF"));
         assert_eq!(out.pages, 1);
+    }
+
+    /// A 2×1 transparent PNG.
+    const TINY_PNG: &[u8] = &[
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00,
+        0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0xf4, 0x22, 0x7f, 0x8a, 0x00,
+        0x00, 0x00, 0x0b, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x60, 0x80, 0x02, 0x00, 0x00, 0x09, 0x00,
+        0x01, 0xfb, 0x52, 0xb8, 0xa9, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ];
+
+    #[test]
+    fn renders_a_signature() {
+        let letter = parse(DocumentKind::CoverLetter, &sample_letter()).unwrap();
+        let out = render(DocumentKind::CoverLetter, &letter, Some(TINY_PNG)).unwrap();
+        assert_eq!(out.pages, 1);
+        let cv = parse(DocumentKind::Cv, &cv()).unwrap();
+        let out = render(DocumentKind::Cv, &cv, Some(TINY_PNG)).unwrap();
+        assert!(out.pdf.starts_with(b"%PDF"));
     }
 
     #[test]
     fn renders_a_cv() {
         let data = parse(DocumentKind::Cv, &cv()).unwrap();
-        let out = render(DocumentKind::Cv, &data).unwrap();
+        let out = render(DocumentKind::Cv, &data, None).unwrap();
         assert!(out.pdf.starts_with(b"%PDF"));
         assert!(out.pages >= 1);
     }

@@ -541,13 +541,13 @@ function Documents({ documents }: { documents: DocumentInfo[] }) {
             ))}
           </select>
         )}
-        <a className="button quiet" href={pdfUrl(doc.id)} target="_blank" rel="noreferrer">
+        <a className="button quiet" href={pdfUrl(doc.id, doc.createdAt)} target="_blank" rel="noreferrer">
           <ExternalLink size={14} /> Open
         </a>
       </div>
       <div className="doc-pages">
         {Array.from({ length: doc.pages }, (_, i) => (
-          <img key={`${doc.id}-${i}`} src={pageUrl(doc.id, i + 1)} alt={`${DOCUMENT_LABEL[doc.kind]}, page ${i + 1}`} />
+          <img key={`${doc.id}-${i}`} src={pageUrl(doc.id, i + 1, doc.createdAt)} alt={`${DOCUMENT_LABEL[doc.kind]}, page ${i + 1}`} />
         ))}
       </div>
     </section>

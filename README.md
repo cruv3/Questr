@@ -120,6 +120,10 @@ references, degree certificates and transcripts as PDFs. Questr adds them
 to every application whose form or email can take them, also when the
 posting calls them optional.
 
+Under **Signature**, sign once with your mouse, a pen or your finger.
+Questr puts it above your name in cover letters and next to place and date
+on German CVs.
+
 ## Every day
 
 | Page | What it is for |

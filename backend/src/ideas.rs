@@ -374,7 +374,7 @@ async fn changed_since(db: &SqlitePool, at: i64) -> anyhow::Result<bool> {
 pub fn prompt() -> String {
     let (y, m, d) = crate::db::today();
     format!(
-        "Review the user's profile, search and signals, and save your ideas with save_review.\n\nWrite titles, reasons, questions and grades in {ui}, the language of Questr's interface. Text that goes into the profile (the replace of an edit) is in the language of that field.\n\nToday is {y}-{m:02}-{d:02}.",
+        "Review the user's profile, search, signals and the applications Questr sent, and save your ideas with save_review.\n\nWrite titles, reasons, questions and grades in {ui}, the language of Questr's interface. Text that goes into the profile (the replace of an edit) is in the language of that field.\n\nToday is {y}-{m:02}-{d:02}.",
         ui = crate::setup::UI_LANGUAGE
     )
 }
@@ -445,6 +445,11 @@ pub fn tools() -> Vec<Value> {
             "inputSchema": schema_of::<CheckTermsArgs>(),
         }),
         json!({
+            "name": "get_applications",
+            "description": "What Questr really sent: the newest applications with the cover letter and CV each one used, how it went (submitted or why not) and the employer's replies (confirmation, rejection, interview). Also whether the user has a signature, and their extra documents with sizes.",
+            "inputSchema": empty_schema(),
+        }),
+        json!({
             "name": "get_ideas",
             "description": "Ideas from earlier reviews: the open ones (with ids), and the ones the user applied, discussed or dismissed. Do not suggest a dismissed idea again.",
             "inputSchema": empty_schema(),
@@ -466,6 +471,10 @@ pub async fn call(app: &AppState, task_id: i64, name: &str, args: Value) -> anyh
         }
         "get_search_plan" => Ok(tool_text(
             serde_json::to_string_pretty(&load_plan(db).await?)?,
+            false,
+        )),
+        "get_applications" => Ok(tool_text(
+            serde_json::to_string_pretty(&applications(db).await?)?,
             false,
         )),
         "get_signals" => Ok(tool_text(
@@ -568,6 +577,74 @@ async fn signals(db: &SqlitePool) -> anyhow::Result<Value> {
         "worstScored": worst.into_iter().map(|(t, c, score, summary)| json!({
             "job": job(t, c), "score": score, "summary": summary,
         })).collect::<Vec<_>>(),
+    }))
+}
+
+/// An applied job: id, title, company, score.
+type AppliedJob = (i64, Option<String>, Option<String>, Option<i64>);
+
+/// The newest applications with the documents they used and how they went,
+/// for a review of what employers really see.
+async fn applications(db: &SqlitePool) -> anyhow::Result<Value> {
+    let jobs: Vec<AppliedJob> = sqlx::query_as(
+        "SELECT j.id, j.title, j.company, j.score FROM jobs j
+         WHERE EXISTS (SELECT 1 FROM applications a WHERE a.job_id = j.id)
+         ORDER BY (SELECT MAX(created_at) FROM applications a WHERE a.job_id = j.id) DESC LIMIT 6",
+    )
+    .fetch_all(db)
+    .await?;
+    let mut list = Vec::new();
+    for (job_id, title, company, score) in jobs {
+        let outcomes: Vec<(String, String)> =
+            sqlx::query_as("SELECT outcome, details FROM applications WHERE job_id = ? ORDER BY id")
+                .bind(job_id)
+                .fetch_all(db)
+                .await?;
+        let document = |kind: &'static str| {
+            sqlx::query_scalar::<_, String>(
+                "SELECT data FROM documents WHERE job_id = ? AND kind = ? ORDER BY version DESC LIMIT 1",
+            )
+            .bind(job_id)
+            .bind(kind)
+            .fetch_optional(db)
+        };
+        let parse = |d: Option<String>| d.and_then(|d| serde_json::from_str::<Value>(&d).ok());
+        let letter = parse(document("cover_letter").await?);
+        let cv = parse(document("cv").await?);
+        let replies: Vec<(String, String)> =
+            sqlx::query_as("SELECT kind, summary FROM emails WHERE job_id = ? ORDER BY received_at")
+                .bind(job_id)
+                .fetch_all(db)
+                .await?;
+        list.push(json!({
+            "job": format!("{} at {}", title.unwrap_or_else(|| "?".into()), company.unwrap_or_else(|| "?".into())),
+            "score": score,
+            "attempts": outcomes.into_iter().map(|(outcome, details)| json!({ "outcome": outcome, "details": details })).collect::<Vec<_>>(),
+            "replies": replies.into_iter().map(|(kind, summary)| json!({ "kind": kind, "summary": summary })).collect::<Vec<_>>(),
+            "coverLetter": letter,
+            "cv": cv,
+        }));
+    }
+    let totals: Vec<(String, i64)> =
+        sqlx::query_as("SELECT kind, COUNT(*) FROM emails WHERE job_id IS NOT NULL GROUP BY kind")
+            .fetch_all(db)
+            .await?;
+    let submitted: i64 = sqlx::query_scalar(
+        "SELECT COUNT(DISTINCT job_id) FROM applications WHERE outcome IN ('submitted', 'maybe_submitted')",
+    )
+    .fetch_one(db)
+    .await?;
+    let extras: Vec<(String, i64)> =
+        sqlx::query_as("SELECT label, length(pdf) FROM extra_documents ORDER BY id")
+            .fetch_all(db)
+            .await?;
+    let signature = crate::signature::load(db).await?.is_some();
+    Ok(json!({
+        "submitted": submitted,
+        "repliesByKind": totals.into_iter().collect::<std::collections::BTreeMap<_, _>>(),
+        "hasSignature": signature,
+        "extraDocuments": extras.into_iter().map(|(label, size)| json!({ "label": label, "sizeKb": (size + 1023) / 1024 })).collect::<Vec<_>>(),
+        "applications": list,
     }))
 }
 

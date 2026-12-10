@@ -2,7 +2,7 @@
 //
 // German CVs ("tabellarischer Lebenslauf"): a label column on the left and
 // the content on the right, newest first, the same grid in every section,
-// and place and date at the end.
+// and place, date and signature at the end when the user has a signature.
 //
 // English CVs and résumés: one column, the dates right-aligned on the title
 // line, nothing in tables or text boxes, so applicant tracking systems read
@@ -168,16 +168,25 @@
 
 #for s in d.sections.filter(s => not is-projects(s)) { other-section(s) }
 
-// ---------------------------------------------------------------- German: place and date
+// ---------------------------------------------------------------- German: place, date, signature
 
-// Ort und Datum, as German CVs end. No name line: without a handwritten
-// signature it only repeats the letterhead.
-#if din {
+// "Ort, Datum" and the signature, as German CVs end, but only with the
+// user's handwritten signature: a date line on its own only adds noise.
+#if din and input.signature {
   let months = ("Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember")
   let today = datetime.today()
   let city = if c.address != none { c.address.split(",").first().trim() } else { none }
   let date = [#today.day(). #months.at(today.month() - 1) #today.year()]
-  block(above: 1.6em, breakable: false, text(fill: soft)[
-    #if city != none and city != "" [#city, #date] else [#date]
-  ])
+  // Side by side, so the block costs about two lines: a full one-page CV
+  // stays on one page.
+  block(above: 1.2em, breakable: false, grid(
+    columns: (auto, auto),
+    column-gutter: 8mm,
+    align: bottom,
+    text(fill: soft)[#if city != none and city != "" [#city, #date] else [#date]],
+    context {
+      let natural = measure(image("/signature.png", height: 11mm)).width
+      if natural > 50mm { image("/signature.png", width: 50mm) } else { image("/signature.png", height: 11mm) }
+    },
+  ))
 }

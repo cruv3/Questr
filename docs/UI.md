@@ -326,7 +326,8 @@ profile good.
 
 - **Profile:** CV, experience, skills, job preferences, rules, writing style,
   extra documents (references, certificates, transcripts as PDFs, added to
-  every application that can take them), saved answers. "Improve with the Assistant" opens the improvement wizard.
+  every application that can take them), signature (drawn once with mouse,
+  pen or finger; it goes on cover letters and German CVs), saved answers. "Improve with the Assistant" opens the improvement wizard.
 - **Settings** save by themselves shortly after each change (no Save
   button; the header says "Saving…", "Saved" or "Not saved" with the
   reason). Automation (Applying: On click or Prepare; Questr never

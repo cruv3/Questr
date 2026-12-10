@@ -11,6 +11,9 @@
 // separated by one blank line, the same blank lines between paragraphs and
 // room for a signature.
 //
+// The user's handwritten signature, if they drew one in Questr, sits in the
+// blank lines above the typed name (`input.signature`, /signature.png).
+//
 // Every vertical distance is a whole number of lines, so the page keeps one
 // rhythm.
 
@@ -110,4 +113,15 @@
 #lines(1)
 #d.closing
 #lines(3)
+// The signature fills the three blank lines, a little larger than them so
+// it looks handwritten, never wider than a third of the line.
+#if input.signature {
+  let h = 3 * line-height + 6pt
+  context {
+    let natural = measure(image("/signature.png", height: h)).width
+    let sig = if natural > 62mm { image("/signature.png", width: 62mm) } else { image("/signature.png", height: h) }
+    let real = measure(sig).height
+    place(left, dy: -real - 0.15 * line-height, sig)
+  }
+}
 #d.sender_name

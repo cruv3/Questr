@@ -405,8 +405,7 @@ async fn save_general_cv(app: &AppState, chat_id: i64, args: Value) -> anyhow::R
         Ok(data) => data,
         Err(message) => return Ok(tool_text(message, true)),
     };
-    let render_data = data.clone();
-    let rendered = match tokio::task::spawn_blocking(move || documents::render(kind, &render_data)).await? {
+    let rendered = match crate::signature::render(&app.db, kind, &data).await? {
         Ok(r) => r,
         Err(message) => return Ok(tool_text(message, true)),
     };

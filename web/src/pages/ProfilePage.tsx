@@ -1,10 +1,11 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ExternalLink, FileText, MessageSquare, Sparkles, Upload } from 'lucide-react';
+import { ExternalLink, FileText, MessageSquare, PenLine, Sparkles, Upload } from 'lucide-react';
 import { Link } from 'react-router';
 import { api } from '../api/client';
 import type { Profile } from '../api/generated/Profile';
 import { PageHeader } from '../components/Page';
+import { SignaturePad, type SignaturePadHandle } from '../components/SignaturePad';
 import { timeAgo } from '../lib/format';
 
 export function ProfilePage() {
@@ -27,9 +28,100 @@ export function ProfilePage() {
       />
       {profile.isError && <p className="error">{profile.error.message}</p>}
       {profile.data && <ProfileForm initial={profile.data} />}
+      <Signature />
       <ExtraDocuments />
       <SavedAnswers />
     </>
+  );
+}
+
+/** The handwritten signature under cover letters and German CVs. */
+function Signature() {
+  const queryClient = useQueryClient();
+  const signature = useQuery({ queryKey: ['profile', 'signature'], queryFn: api.signature });
+  const pad = useRef<SignaturePadHandle | null>(null);
+  const [signing, setSigning] = useState(false);
+  const [hasInk, setHasInk] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const done = (view: Awaited<ReturnType<typeof api.signature>>, removed: boolean) => {
+    queryClient.setQueryData(['profile', 'signature'], view);
+    setSigning(false);
+    setHasInk(false);
+    const n = view.updatedDocuments;
+    const parts = [
+      removed ? 'Signature removed.' : 'Signature saved.',
+      n > 0 ? `${n} document${n === 1 ? '' : 's'} not sent yet ${n === 1 ? 'was' : 'were'} updated.` : '',
+      view.skippedDocuments > 0
+        ? `${view.skippedDocuments} full CV${view.skippedDocuments === 1 ? '' : 's'} stayed as ${view.skippedDocuments === 1 ? 'it was' : 'they were'}: the signature would have added a page. ${view.skippedDocuments === 1 ? 'It gets' : 'They get'} it when written again.`
+        : '',
+    ];
+    setNote(parts.filter(Boolean).join(' '));
+  };
+  const save = useMutation({
+    mutationFn: async () => {
+      const png = await pad.current?.exportPng();
+      if (!png) throw new Error('Sign in the field first.');
+      return api.saveSignature(png);
+    },
+    onSuccess: (view) => done(view, false),
+  });
+  const remove = useMutation({ mutationFn: api.deleteSignature, onSuccess: (view) => done(view, true) });
+  const url = signature.data?.url;
+
+  return (
+    <section className="card">
+      <h2>Signature</h2>
+      <p className="muted">
+        Sign once; Questr puts your signature above your name in every cover letter and next to place and date at the
+        end of German CVs. Documents not sent yet are updated right away.
+      </p>
+      {signing ? (
+        <>
+          <div className="signature-field">
+            <SignaturePad padRef={pad} onChange={setHasInk} />
+            <span className="signature-line" aria-hidden />
+          </div>
+          <p className="muted small">Sign with the mouse, a pen or your finger, as you would on paper.</p>
+          <div className="request-actions">
+            <button className="primary" disabled={!hasInk || save.isPending} onClick={() => save.mutate()}>
+              {save.isPending ? 'Saving…' : 'Save signature'}
+            </button>
+            <button className="quiet" disabled={!hasInk} onClick={() => pad.current?.clear()}>
+              Clear
+            </button>
+            <button className="quiet" onClick={() => setSigning(false)}>
+              Cancel
+            </button>
+          </div>
+        </>
+      ) : url ? (
+        <>
+          <div className="signature-preview">
+            <img src={url} alt="Your signature" />
+          </div>
+          <div className="request-actions">
+            <button onClick={() => { setNote(null); setSigning(true); }}>
+              <PenLine size={14} /> Sign again
+            </button>
+            <button
+              className="quiet danger"
+              disabled={remove.isPending}
+              onClick={() => window.confirm('Remove your signature from new documents?') && remove.mutate()}
+            >
+              Remove
+            </button>
+          </div>
+        </>
+      ) : (
+        <div className="request-actions">
+          <button className="primary" onClick={() => { setNote(null); setSigning(true); }}>
+            <PenLine size={14} /> Sign now
+          </button>
+        </div>
+      )}
+      {note && <p className="muted small">{note}</p>}
+      {(save.error || remove.error) && <p className="error">{(save.error ?? remove.error)?.message}</p>}
+    </section>
   );
 }
 

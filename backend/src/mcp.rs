@@ -456,28 +456,51 @@ async fn save_document(
         Ok(data) => data,
         Err(message) => return Ok(tool_text(message, true)),
     };
-    let render_data = data.clone();
-    let rendered = tokio::task::spawn_blocking(move || documents::render(kind, &render_data)).await?;
-    let rendered = match rendered {
+    let rendered = match crate::signature::render(&app.db, kind, &data).await? {
         Ok(r) => r,
         Err(message) => return Ok(tool_text(message, true)),
     };
-    let version: i64 = sqlx::query_scalar(
-        "INSERT INTO documents (job_id, step_id, kind, version, data, pdf, pages, created_at)
-         VALUES (?, ?, ?, (SELECT COALESCE(MAX(version), 0) + 1 FROM documents WHERE job_id = ? AND kind = ?), ?, ?, ?, ?)
-         RETURNING version",
+    // Saving again in the same step (to fix the length, say) replaces the
+    // step's version instead of adding one: the job keeps one version per
+    // writing step, not a pile of near-identical drafts.
+    let mine: Option<(i64, i64)> = sqlx::query_as(
+        "SELECT id, version FROM documents WHERE step_id = ? AND kind = ? ORDER BY version DESC LIMIT 1",
     )
-    .bind(ctx.job_id)
     .bind(ctx.step_id)
     .bind(kind.as_str())
-    .bind(ctx.job_id)
-    .bind(kind.as_str())
-    .bind(data.to_string())
-    .bind(&rendered.pdf)
-    .bind(rendered.pages as i64)
-    .bind(now())
-    .fetch_one(&app.db)
+    .fetch_optional(&app.db)
     .await?;
+    let version: i64 = match mine {
+        Some((id, version)) => {
+            sqlx::query("UPDATE documents SET data = ?, pdf = ?, pages = ?, created_at = ? WHERE id = ?")
+                .bind(data.to_string())
+                .bind(&rendered.pdf)
+                .bind(rendered.pages as i64)
+                .bind(now())
+                .bind(id)
+                .execute(&app.db)
+                .await?;
+            version
+        }
+        None => {
+            sqlx::query_scalar(
+                "INSERT INTO documents (job_id, step_id, kind, version, data, pdf, pages, created_at)
+                 VALUES (?, ?, ?, (SELECT COALESCE(MAX(version), 0) + 1 FROM documents WHERE job_id = ? AND kind = ?), ?, ?, ?, ?)
+                 RETURNING version",
+            )
+            .bind(ctx.job_id)
+            .bind(ctx.step_id)
+            .bind(kind.as_str())
+            .bind(ctx.job_id)
+            .bind(kind.as_str())
+            .bind(data.to_string())
+            .bind(&rendered.pdf)
+            .bind(rendered.pages as i64)
+            .bind(now())
+            .fetch_one(&app.db)
+            .await?
+        }
+    };
     app.events.job_changed(ctx.job_id);
 
     let pages = rendered.pages;

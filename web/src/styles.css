@@ -1018,6 +1018,14 @@ button.learn { width: 100%; display: inline-flex; justify-content: center; align
 .saved-answer { padding-bottom: 10px; border-bottom: 1px solid var(--border); }
 .saved-answer:last-child { border-bottom: 0; padding-bottom: 0; }
 .saved-answer-row { display: flex; gap: 8px; align-items: center; }
+
+/* ---- Signature ---- */
+/* Paper white in every theme: the ink is dark blue, as on the PDF. */
+.signature-field { position: relative; max-width: 640px; margin-top: 10px; border: 1px solid var(--border); border-radius: 10px; background: #fff; overflow: hidden; }
+.signature-pad { display: block; touch-action: none; cursor: crosshair; }
+.signature-line { position: absolute; left: 6%; right: 6%; bottom: 26%; border-bottom: 1px dashed #b8bec8; pointer-events: none; }
+.signature-preview { display: inline-block; margin-top: 10px; padding: 12px 18px; border: 1px solid var(--border); border-radius: 10px; background: #fff; }
+.signature-preview img { display: block; height: 56px; max-width: 280px; object-fit: contain; }
 .saved-answer-row span { flex: 1; }
 .failed-list { display: flex; flex-direction: column; gap: 10px; }
 .failed-list h2 { margin: 6px 0 2px; }

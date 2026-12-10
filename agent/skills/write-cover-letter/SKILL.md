@@ -6,8 +6,14 @@ description: Write a one-page cover letter for a job from the user's profile and
 # Write a cover letter
 
 A reader decides in the first two sentences whether to read on. Polished
-but generic letters are everywhere now; what gets read is a letter that
-could only have been sent to this company, by this person.
+but generic letters are everywhere now, and recruiters spot AI-written
+ones by their sameness; what gets read is a letter that could only have
+been sent to this company, by this person.
+
+Write like a senior recruiter who knows what this hiring manager wants:
+which doubts they have about a candidate like the user, and which proof
+puts those doubts to rest. The CV shows what the user did; the letter
+shows who they are, why this job, and why they will be good at it.
 
 ## 1. Gather
 
@@ -37,6 +43,16 @@ could only have been sent to this company, by this person.
 
 ## 2. Plan before you write
 
+- Who the user is, in one sentence a recruiter remembers: level, field,
+  strongest proof ("Master in Medieninformatik mit 1,3, fast vier Jahre
+  Softwareentwicklung bei Siemens neben dem Studium, baut in seiner freien
+  Zeit KI-Agenten"). The letter must make this clear in its first
+  paragraph.
+- Their doubt: what would make the hiring manager hesitate about the user
+  for this job (a career starter: independence, learning speed, whether
+  they stay; someone self-employed: why they want employment now; a career
+  changer: the missing years)? Pick the proof that answers it, without
+  naming the doubt.
 - Their need: the two or three requirements that matter most for this job,
   in the posting's own words.
 - Your proof: for each, the strongest matching story from the profile, as
@@ -51,9 +67,12 @@ could only have been sent to this company, by this person.
 In the language of the posting. Three or four short paragraphs, at most
 about 300 words.
 
-1. **Opening (two or three sentences):** start with the hook: their need
-   and your proof, or the company detail and why it matters to the user.
-   The subject already says that this is an application.
+1. **Opening (two or three sentences):** who the user is and the hook:
+   their strongest proof for this job, or the company detail and why it
+   matters to the user. Never open by restating the posting ("Für Ihre
+   Anwendungen suchen Sie …", "Sie suchen jemanden, der …", "For your
+   team you are looking for …"): the reader wrote the posting. The
+   subject already says that this is an application.
 2. **Proof (one or two paragraphs):** the stories from the plan, at most
    one story per paragraph, each tied to a requirement. Tell what the CV
    cannot: the context, the decision, the result. Do not list the CV
@@ -63,7 +82,20 @@ about 300 words.
    that must not fit any other company; it is not a place for more
    projects. Skip praise that would fit any company.
 4. **Close (one or two sentences):** a confident, plain next step. Start
-   date or availability only if the profile states it.
+   date or availability only if the profile states it, and salary only if
+   the posting asks for it.
+
+Vary the structure between letters: lead with the story that fits this
+job best (the thesis for an AI role, the release tool for a .NET role, a
+customer project for a consultancy), not always the same one. If the CV
+raises an obvious question (self-employed now and applying for a job, a
+gap, a change of field) and the profile gives the reason, answer it in one
+positive sentence; never invent a reason.
+
+Show some personality: one sentence on what the user enjoys in this kind
+of work, anchored in something they did (a project built in their free
+time says more about drive than any adjective). A good grade is worth
+naming for a career starter.
 
 Voice:
 
@@ -97,6 +129,13 @@ Never use these (or their equivalents in other languages):
   about the opportunity", "passionate", "team player", "aligns perfectly
   with", "I believe I would be a great fit", "Despite my limited
   experience".
+- Phrases that mark a letter as machine-written, because every such letter
+  uses them: "Diese Verbindung aus … und …", "verbindet für mich …",
+  "passt zu meiner Erfahrung", "passt zu meinem Interesse an",
+  "an dieser Verbindung möchte ich mitarbeiten", "praxisnah",
+  "konkreter Nutzen im Alltag"; "This combination of … and …", "aligns
+  with my experience", "resonates with me". Say the concrete thing
+  instead: what the user wants to do there and why.
 - A slogan with a colon as the opening ("Softwareentwicklung und
   Automatisierung verbinden: …"). Start with a full sentence about their
   need or the user's result.
@@ -110,22 +149,28 @@ Go through the letter sentence by sentence:
 1. **The 50-company test:** could this letter go to 50 other companies with
    only the name changed? Then the opening or the company paragraph is too
    generic; rewrite it.
-2. **Facts:** every number, tool and result belongs to the job or project
+2. **The recruiter test:** after the first paragraph, does the reader
+   know who the user is and why they should keep reading? After the
+   letter, would they remember one concrete thing about the user? If not,
+   sharpen the opening and the proof.
+3. **Facts:** every number, tool and result belongs to the job or project
    it is attributed to in the profile. Never combine results from two
    employers in one sentence. Nothing is longer, bigger or more senior than
    the profile says.
-3. **Tense:** present tense only for a job without an end date; past tense
+4. **Tense:** present tense only for a job without an end date; past tense
    for everything else.
-4. **Framing:** search the letter for "Werkstudent", "Praktikum",
+5. **Framing:** search the letter for "Werkstudent", "Praktikum",
    "Stunden pro Woche", "Teilzeit" ("working student", "intern", "hours a
    week", "part-time"). Remove each one unless the sentence needs it to
    make sense; say "bei Siemens" instead of "als Werkstudent bei Siemens".
    The user's writing style in the profile comes first: if it asks to
-   name the job type or hours, name them once, briefly.
-5. **Form:** in German "Sie" throughout; the recipient has a street and
+   name the job type or hours, name them once, briefly, as context and not
+   as a limit: "neben dem Studium bei Siemens", not "als Werkstudent mit
+   20 Stunden pro Woche".
+6. **Form:** in German "Sie" throughout; the recipient has a street and
    "PLZ Ort" if one exists anywhere you looked; the salutation matches the
    contact person.
-6. **Sound:** read each sentence as if aloud. Rewrite anything stiff,
+7. **Sound:** read each sentence as if aloud. Rewrite anything stiff,
    anything with business jargon, and anything from the list above.
 
 ## 5. Form and save
@@ -158,7 +203,8 @@ text. Follow the conventions of the letter's language exactly:
     after a named salutation).
 - Other languages: their usual business-letter forms.
 - Never put line breaks, the sender's name or a signature into the
-  paragraphs or the closing; Questr adds the name below the closing.
+  paragraphs or the closing; Questr adds the name below the closing, with
+  the user's handwritten signature when they have one.
 
 Call `save_cover_letter`. If Questr replies that the PDF has more than one
 page, shorten the letter and save it again. Then end with one line: the

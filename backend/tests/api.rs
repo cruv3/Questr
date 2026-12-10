@@ -392,13 +392,14 @@ async fn mcp_document_step_renders_a_pdf() {
     });
     let (is_error, text) = tool(&app, "tok-letter", "save_cover_letter", letter.clone()).await;
     assert!(!is_error && text.contains("version 1"), "{text}");
+    // Saving again in the same step replaces the step's version.
     let (_, text) = tool(&app, "tok-letter", "save_cover_letter", letter).await;
-    assert!(text.contains("version 2"), "{text}");
+    assert!(text.contains("version 1"), "{text}");
 
     let (_, job) = call(&app, "GET", &format!("/api/jobs/{job_id}"), None).await;
     let docs = job["documents"].as_array().unwrap();
-    assert_eq!(docs.len(), 2);
-    assert_eq!(docs[0]["version"], 2);
+    assert_eq!(docs.len(), 1);
+    assert_eq!(docs[0]["version"], 1);
     assert_eq!(docs[0]["pages"], 1);
 
     let req = Request::builder()
@@ -1309,4 +1310,46 @@ async fn search_terms_are_checked_against_the_sources() {
     assert!(info.examples.iter().all(|e| e.url != "https://jobs.example/a2"));
     assert_eq!(checks[0].found, 2);
     assert_eq!(terms::cached(db, "informatiker").await.unwrap().unwrap().new, 2);
+}
+
+#[tokio::test]
+async fn signature_round_trip() {
+    let (app, _state) = app().await;
+    let (_, view) = call(&app, "GET", "/api/profile/signature", None).await;
+    assert!(view["url"].is_null(), "{view}");
+
+    let put = |body: Vec<u8>| {
+        Request::builder()
+            .method("PUT")
+            .uri("/api/profile/signature")
+            .header(header::CONTENT_TYPE, "image/png")
+            .body(Body::from(body))
+            .unwrap()
+    };
+    let res = app.clone().oneshot(put(b"not a png".to_vec())).await.unwrap();
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+
+    // A 2×1 transparent PNG.
+    let png: Vec<u8> = vec![
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00,
+        0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0xf4, 0x22, 0x7f, 0x8a, 0x00,
+        0x00, 0x00, 0x0b, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x60, 0x80, 0x02, 0x00, 0x00, 0x09, 0x00,
+        0x01, 0xfb, 0x52, 0xb8, 0xa9, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ];
+    let res = app.clone().oneshot(put(png.clone())).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let (_, view) = call(&app, "GET", "/api/profile/signature", None).await;
+    let url = view["url"].as_str().unwrap().to_string();
+
+    let res = app
+        .clone()
+        .oneshot(Request::builder().uri(&url).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res.headers()[header::CONTENT_TYPE], "image/png");
+    assert_eq!(res.into_body().collect().await.unwrap().to_bytes().to_vec(), png);
+
+    let (status, view) = call(&app, "DELETE", "/api/profile/signature", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(view["url"].is_null(), "{view}");
 }

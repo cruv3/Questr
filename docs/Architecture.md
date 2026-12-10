@@ -152,7 +152,8 @@ Code: `backend/src/browser/` (Chrome, CDP, live view) and
   `get_application` (mode, job, CV and cover letter written to the step's
   folder as `Lebenslauf_<Name>.pdf` and so on, the user's extra documents
   (references, certificates, transcripts from the `extra_documents` table,
-  named after their labels), the letter as text, saved
+  named after their labels, cut to 32 characters, with a copy compressed
+  by Ghostscript next to any file over 2 MB), the letter as text, saved
   answers, site notes, checkpoint, earlier attempts), `get_site_notes`,
   `add_site_note`, `save_progress`, `ask_user` and `report_result`.
 - **Waiting for the user:** `ask_user` blocks until the user answers in the
@@ -618,9 +619,18 @@ edited in the profile.
   fallbacks). No extra process and no files on disk. Text from the agent is
   data, never Typst markup, so it cannot break the template.
 - The tool replies with the page count. A cover letter must fit on one page
-  and a CV on two; otherwise the agent shortens it and saves again.
+  and a CV on two; otherwise the agent shortens it and saves again. Saving
+  again in the same step replaces that step's version, so a job keeps one
+  version per writing step, not every draft.
 - Every version is kept: the PDF, its source data, the job and the run it
   belongs to.
+- The user's handwritten signature (drawn once on the Profile page, a PNG
+  in the `signature` table) is served to Typst as `/signature.png`: above
+  the name in cover letters, next to place and date at the end of German
+  CVs (which have no place and date line without one). When it changes,
+  the newest documents of jobs not applied to yet, and the newest general
+  CV, are rendered again from their data as new versions, unless that
+  makes them a page longer. Sent documents stay as sent.
 - The UI shows a preview right away: on the job page, in the approval queue
   and in the run history. Older versions of a job's documents are one click
   away.

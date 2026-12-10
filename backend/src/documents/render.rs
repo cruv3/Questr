@@ -54,10 +54,14 @@ fn lowest_text(frame: &typst::layout::Frame, top: f64, cut: f64) -> f64 {
     lowest
 }
 
-/// Renders a document from data already checked by [`super::parse`]. The
-/// error is a short text an agent can act on. Blocking: call it from
-/// `spawn_blocking`.
-pub fn render(kind: DocumentKind, data: &serde_json::Value) -> Result<Rendered, String> {
+/// Renders a document from data already checked by [`super::parse`], with
+/// the user's signature (a PNG) if there is one. The error is a short text
+/// an agent can act on. Blocking: call it from `spawn_blocking`.
+pub fn render(
+    kind: DocumentKind,
+    data: &serde_json::Value,
+    signature: Option<&[u8]>,
+) -> Result<Rendered, String> {
     let template = match kind {
         DocumentKind::CoverLetter => COVER_LETTER,
         DocumentKind::Cv => CV,
@@ -66,8 +70,13 @@ pub fn render(kind: DocumentKind, data: &serde_json::Value) -> Result<Rendered, 
     let input = serde_json::json!({
         "data": data,
         "labels": super::cv_labels(language),
+        "signature": signature.is_some(),
     });
-    let world = DocWorld::new(template, serde_json::to_vec(&input).map_err(|e| e.to_string())?);
+    let world = DocWorld::new(
+        template,
+        serde_json::to_vec(&input).map_err(|e| e.to_string())?,
+        signature.map(|b| Bytes::new(b.to_vec())),
+    );
 
     let result = typst::compile::<PagedDocument>(&world);
     let document = result.output.map_err(|errors| {
@@ -95,15 +104,19 @@ struct DocWorld {
     main: Source,
     data_id: FileId,
     data: Bytes,
+    signature_id: FileId,
+    signature: Option<Bytes>,
 }
 
 impl DocWorld {
-    fn new(template: &str, data: Vec<u8>) -> Self {
+    fn new(template: &str, data: Vec<u8>, signature: Option<Bytes>) -> Self {
         let main_id = project_file("/main.typ");
         Self {
             main: Source::new(main_id, template.to_string()),
             data_id: project_file("/data.json"),
             data: Bytes::new(data),
+            signature_id: project_file("/signature.png"),
+            signature,
         }
     }
 }
@@ -139,6 +152,10 @@ impl World for DocWorld {
     fn file(&self, id: FileId) -> FileResult<Bytes> {
         if id == self.data_id {
             Ok(self.data.clone())
+        } else if id == self.signature_id
+            && let Some(signature) = &self.signature
+        {
+            Ok(signature.clone())
         } else {
             Err(FileError::AccessDenied)
         }

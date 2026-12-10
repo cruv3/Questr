@@ -22,6 +22,7 @@ import type { RunCard } from './generated/RunCard';
 import type { RunView } from './generated/RunView';
 import type { Settings } from './generated/Settings';
 import type { SearchPlan } from './generated/SearchPlan';
+import type { SignatureView } from './generated/SignatureView';
 import type { SettingsView } from './generated/SettingsView';
 import type { DocumentFeedback } from './generated/DocumentFeedback';
 import type { ConnectMail } from './generated/ConnectMail';
@@ -53,11 +54,12 @@ export class ApiError extends Error {
 }
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const form = body instanceof FormData;
+  // Form data and files (a Blob carries its own content type) go as they are.
+  const raw = body instanceof FormData || body instanceof Blob;
   const res = await fetch(`/api${path}`, {
     method,
-    headers: body === undefined || form ? undefined : { 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : form ? body : JSON.stringify(body),
+    headers: body === undefined || raw ? undefined : { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
   });
   const data = await res.json().catch(() => null);
   if (!res.ok) {
@@ -95,6 +97,9 @@ export const api = {
     return request<ExtraDocument[]>('POST', '/profile/extras', form);
   },
   deleteExtraDocument: (id: number) => request<ExtraDocument[]>('DELETE', `/profile/extras/${id}`),
+  signature: () => request<SignatureView>('GET', '/profile/signature'),
+  saveSignature: (png: Blob) => request<SignatureView>('PUT', '/profile/signature', png),
+  deleteSignature: () => request<SignatureView>('DELETE', '/profile/signature'),
 
   activity: () => request<Activity>('GET', '/activity'),
   jobs: () => request<JobSummary[]>('GET', '/jobs'),
@@ -191,6 +196,9 @@ export const api = {
   documentFeedback: (feedback: DocumentFeedback) => request<Ok>('POST', '/setup/feedback', feedback),
 };
 
-export const pdfUrl = (documentId: number) => `/api/documents/${documentId}/pdf`;
+// `at` (the document's createdAt) busts the browser's cache: a writing step
+// that saves again replaces its version.
+export const pdfUrl = (documentId: number, at?: number) => `/api/documents/${documentId}/pdf${at ? `?v=${at}` : ''}`;
 /** One page as an image, counted from 1. */
-export const pageUrl = (documentId: number, page: number) => `/api/documents/${documentId}/pages/${page}`;
+export const pageUrl = (documentId: number, page: number, at?: number) =>
+  `/api/documents/${documentId}/pages/${page}${at ? `?v=${at}` : ''}`;

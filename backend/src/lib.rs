@@ -22,6 +22,7 @@ pub mod pipeline;
 pub mod profile;
 pub mod settings;
 pub mod setup;
+pub mod signature;
 pub mod sources;
 pub mod system;
 
@@ -139,6 +140,14 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/profile/extras/{id}", axum::routing::delete(extras::delete))
         .route("/profile/extras/{id}/pdf", get(extras::pdf))
+        .route(
+            "/profile/signature",
+            get(signature::get)
+                .put(signature::put)
+                .delete(signature::delete)
+                .layer(DefaultBodyLimit::max(signature::MAX_BYTES + 64 * 1024)),
+        )
+        .route("/profile/signature/png", get(signature::png))
         .route("/events", get(events::stream))
         .route("/activity", get(jobs::activity))
         .route("/activity/stop", post(jobs::stop_all))

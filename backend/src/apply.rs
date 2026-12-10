@@ -795,7 +795,9 @@ async fn get_application(app: &AppState, step_id: i64, job_id: i64) -> anyhow::R
     let mut extras = Vec::new();
     let mut used: Vec<String> = Vec::new();
     for (i, extra) in crate::extras::load_all(&app.db).await?.into_iter().enumerate() {
-        let mut base = file_name_part(&extra.label);
+        // Forms reject long names (one refused 55 characters): keep whole
+        // words up to 32.
+        let mut base = shorten_name(&file_name_part(&extra.label), 32);
         if base.is_empty() {
             base = format!("Document_{}", i + 1);
         }
@@ -805,11 +807,21 @@ async fn get_application(app: &AppState, step_id: i64, job_id: i64) -> anyhow::R
         used.push(base.clone());
         let path = dir.join(format!("{base}.pdf"));
         std::fs::write(&path, &extra.pdf)?;
-        extras.push(json!({
+        let mut entry = json!({
             "label": extra.label,
             "path": path.display().to_string(),
             "sizeKb": extra.pdf.len().div_ceil(1024),
-        }));
+        });
+        // Many forms take at most 2 MB a file, and scans are often larger:
+        // offer a smaller copy next to the original.
+        if extra.pdf.len() > SMALL_PDF_BYTES {
+            let small = dir.join(format!("{base}_small.pdf"));
+            if let Some(size) = compress_pdf(&path, &small).await {
+                entry["smallPath"] = json!(small.display().to_string());
+                entry["smallSizeKb"] = json!(size.div_ceil(1024));
+            }
+        }
+        extras.push(entry);
     }
     let extras_advice = if extras.is_empty() {
         "The user has no extra documents (references, certificates, transcripts). If the form requires one, ask_user with kind question: the user can upload it on the Profile page; then call get_application again."
@@ -892,6 +904,51 @@ fn cover_letter_text(data: &str) -> Option<String> {
 
 /// "Anna-Lena Müller" → "Anna-Lena_Mueller": safe in file names and
 /// readable for recruiters.
+/// Files above this size get a compressed copy for forms with a limit.
+const SMALL_PDF_BYTES: usize = 2 * 1000 * 1000;
+
+/// Writes a smaller copy of a PDF with Ghostscript (images at 150 dpi, still
+/// sharp to read) and returns its size, or `None` when Ghostscript is
+/// missing or the copy is not smaller.
+async fn compress_pdf(from: &std::path::Path, to: &std::path::Path) -> Option<usize> {
+    let output = tokio::process::Command::new("gs")
+        .args([
+            "-sDEVICE=pdfwrite",
+            "-dCompatibilityLevel=1.6",
+            "-dPDFSETTINGS=/ebook",
+            "-dNOPAUSE",
+            "-dQUIET",
+            "-dBATCH",
+            "-dSAFER",
+        ])
+        .arg(format!("-sOutputFile={}", to.display()))
+        .arg(from)
+        .output()
+        .await
+        .ok()?;
+    let original = std::fs::metadata(from).ok()?.len() as usize;
+    let size = std::fs::metadata(to).ok()?.len() as usize;
+    if output.status.success() && size > 0 && size < original {
+        Some(size)
+    } else {
+        let _ = std::fs::remove_file(to);
+        None
+    }
+}
+
+/// Cuts a file name part to at most `max` characters, at an underscore
+/// where possible.
+fn shorten_name(name: &str, max: usize) -> String {
+    if name.len() <= max {
+        return name.to_string();
+    }
+    let cut = &name[..max];
+    match cut.rfind('_') {
+        Some(i) if i >= max / 2 => cut[..i].to_string(),
+        _ => cut.trim_end_matches(['_', '-']).to_string(),
+    }
+}
+
 pub(crate) fn file_name_part(name: &str) -> String {
     let mut out = String::new();
     for c in name.trim().chars() {
@@ -1168,6 +1225,9 @@ mod tests {
     fn file_names_are_safe() {
         assert_eq!(file_name_part("Anna-Lena Müller"), "Anna-Lena_Mueller");
         assert_eq!(file_name_part("  Jo  Doe "), "Jo_Doe");
+        let long = file_name_part("Leistungsübersicht Master Medieninformatik (TH Köln)");
+        assert_eq!(shorten_name(&long, 32), "Leistungsuebersicht_Master");
+        assert_eq!(shorten_name("Short", 32), "Short");
     }
 
     #[test]
