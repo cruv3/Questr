@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { Link } from 'react-router';
 import { api } from '../api/client';
+import { TermChange } from '../components/TermChange';
 import type { Idea } from '../api/generated/Idea';
 import type { IdeasView } from '../api/generated/IdeasView';
 import { EmptyState, PageHeader } from '../components/Page';
@@ -186,7 +187,7 @@ function Step({
   });
   const busy = apply.isPending || dismiss.isPending || send.isPending;
   const error = apply.error ?? dismiss.error ?? send.error;
-  const applyLabel = idea.action?.type === 'addSearchTerms' ? 'Add to search' : 'Apply';
+  const applyLabel = idea.action?.type !== 'addSearchTerms' ? 'Apply' : idea.action.remove.length > 0 ? 'Change search' : 'Add to search';
 
   return (
     <article className={`card improve-card priority-${idea.priority}`}>
@@ -215,15 +216,7 @@ function Step({
           <div className="idea-after">{idea.action.replace}</div>
         </div>
       )}
-      {idea.action?.type === 'addSearchTerms' && (
-        <div className="idea-terms">
-          {idea.action.terms.map((t) => (
-            <span key={t} className="pill idea-term">
-              + {t}
-            </span>
-          ))}
-        </div>
-      )}
+      <TermChange idea={idea} />
 
       {idea.question && (
         <div className="idea-question">

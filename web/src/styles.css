@@ -1250,3 +1250,11 @@ h3.subhead { margin: 18px 0 8px; font-size: 11px; font-weight: 600; letter-spaci
 .job-alerts { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; background: var(--surface-2); border-radius: var(--radius); }
 .job-alerts p { margin: 0; }
 .request-remember { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
+.idea-term.removed { background: color-mix(in srgb, var(--error) 10%, transparent); color: var(--error); }
+.term-evidence { display: flex; flex-direction: column; gap: 10px; }
+.term-finds { display: flex; flex-direction: column; gap: 4px; }
+.term-numbers { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; font-size: 13px; }
+.term-new { color: var(--ok); font-weight: 600; }
+.term-examples { margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.term-examples li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
+.term-examples a { display: inline-flex; align-items: center; gap: 4px; }

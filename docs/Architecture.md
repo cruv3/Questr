@@ -444,10 +444,22 @@ earlier ideas, and saves a review with `save_review`: a summary, a grade
 per area, and at most eight new ideas (twelve open at most).
 
 - An idea may carry one action: an edit of a profile field (`find` must
-  occur exactly once, so the change is exact) or search terms to add.
+  occur exactly once, so the change is exact) or search terms to add,
+  with terms to take out (`remove`) when the plan's six are full.
   Questr checks it when the agent saves it and again on Apply, and keeps
   what it changed so Undo restores it while nothing else changed the same
   field.
+- **Search terms are measured, not guessed** (`sources/terms.rs`). The
+  tool `check_search_terms` runs up to eight terms against the enabled
+  recipe sources right now, in the plan's places, with the same pages,
+  remote filter and exclusions as a scan (a feed source is read once and
+  filtered per term). Per term it returns `found` (one per address;
+  `more` when a last page was full), `new` (not known to Questr: same
+  check as a scan), `onlyThis` (no other term of the call found it) and
+  five examples. Nothing becomes a job. Results are kept a day under the
+  `term_checks` settings key. `save_review` refuses an idea that adds a
+  term not checked in that day, and stores the checks of its terms in
+  `ideas.evidence`, so the card shows the numbers and examples.
 - Ideas that need facts from the user carry a question; answering opens
   an Assistant chat with the idea as context, and the Assistant makes the
   change the usual way.

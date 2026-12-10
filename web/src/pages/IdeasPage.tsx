@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { Link, useNavigate } from 'react-router';
 import { api } from '../api/client';
+import { TermChange } from '../components/TermChange';
 import type { AreaGrade } from '../api/generated/AreaGrade';
 import type { Idea } from '../api/generated/Idea';
 import type { IdeaArea } from '../api/generated/IdeaArea';
@@ -194,7 +195,7 @@ function IdeaRow({ idea, expanded, onToggle }: { idea: Idea; expanded: boolean; 
   });
   const busy = apply.isPending || dismiss.isPending || discuss.isPending;
   const error = apply.error ?? dismiss.error ?? discuss.error;
-  const applyLabel = idea.action?.type === 'addSearchTerms' ? 'Add to search' : 'Apply';
+  const applyLabel = idea.action?.type !== 'addSearchTerms' ? 'Apply' : idea.action.remove.length > 0 ? 'Change search' : 'Add to search';
 
   return (
     <article className={`idea-row priority-${idea.priority} ${expanded ? 'expanded' : ''}`}>
@@ -225,15 +226,7 @@ function IdeaRow({ idea, expanded, onToggle }: { idea: Idea; expanded: boolean; 
               <div className="idea-after">{idea.action.replace}</div>
             </div>
           )}
-          {idea.action?.type === 'addSearchTerms' && (
-            <div className="idea-terms">
-              {idea.action.terms.map((t) => (
-                <span key={t} className="pill idea-term">
-                  + {t}
-                </span>
-              ))}
-            </div>
-          )}
+          <TermChange idea={idea} />
 
           {idea.question && (
             <div className="idea-question">

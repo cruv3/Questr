@@ -299,8 +299,11 @@ what would make applications stronger.
   area: CV, what you look for, search, writing style.
 - **Idea cards,** most important first: what to do, why (with the
   evidence), and either a change Questr can make (shown as before and
-  after, or as search terms to add) or a question for the user.
-  - **Apply** / **Add to search** makes the change; it can be undone under
+  after, or as search terms to add and take out) or a question for the
+  user. A search-term idea shows what each term finds right now on the
+  sources: postings, how many are new, how many only this term finds, and
+  a few example postings with links.
+  - **Apply** / **Add to search** / **Change search** makes the change; it can be undone under
     "Recently".
   - **Send answer** (for a question) or **Discuss** opens the Assistant
     with the idea as context; it puts the answer into the profile.
@@ -324,7 +327,9 @@ profile good.
 - **Profile:** CV, experience, skills, job preferences, rules, writing style,
   extra documents (references, certificates, transcripts as PDFs, added to
   every application that can take them), saved answers. "Improve with the Assistant" opens the improvement wizard.
-- **Settings:** Automation (Applying: On click or Prepare; Questr never
+- **Settings** save by themselves shortly after each change (no Save
+  button; the header says "Saving…", "Saved" or "Not saved" with the
+  reason). Automation (Applying: On click or Prepare; Questr never
   applies by itself; replies to employers always wait for the user), a link to the setup, workers and browser slots (with the
   recommended values), schedules and backups.
 

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, Check, Palette, Sparkles } from 'lucide-react';
 import { Link } from 'react-router';
@@ -32,9 +32,11 @@ export function SettingsPage() {
   const query = useQuery({ queryKey: ['settings'], queryFn: api.settings });
   if (query.isPending) return <PageHeader title="Settings" description="Loading…" />;
   if (query.isError) return <p className="error">{query.error.message}</p>;
-  // A new key after saving starts the form again from the saved settings.
-  return <SettingsForm key={JSON.stringify(query.data.settings)} view={query.data} />;
+  return <SettingsForm view={query.data} />;
 }
+
+/** Wait after the last change before saving, so typing a number saves once. */
+const SAVE_DELAY_MS = 600;
 
 function SettingsForm({ view }: { view: SettingsView }) {
   const queryClient = useQueryClient();
@@ -44,7 +46,27 @@ function SettingsForm({ view }: { view: SettingsView }) {
     onSuccess: (saved) => queryClient.setQueryData(['settings'], saved),
   });
 
+  // Every change saves itself shortly after; leaving the page saves at once.
   const dirty = JSON.stringify(draft) !== JSON.stringify(view.settings);
+  const { mutate } = save;
+  const pending = useRef<Settings | null>(null);
+  useEffect(() => {
+    pending.current = dirty ? draft : null;
+    if (!dirty) return;
+    const timer = setTimeout(() => mutate(draft), SAVE_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [draft, dirty, mutate]);
+  useEffect(
+    () => () => {
+      if (pending.current)
+        api
+          .saveSettings(pending.current)
+          .then((saved) => queryClient.setQueryData(['settings'], saved))
+          .catch(() => {});
+    },
+    [queryClient],
+  );
+
   const set = (patch: Partial<Settings>) => setDraft({ ...draft, ...patch });
   const setResource = (key: keyof ResourceOverrides, value: number | null) =>
     set({ resources: { ...draft.resources, [key]: value } });
@@ -53,16 +75,11 @@ function SettingsForm({ view }: { view: SettingsView }) {
     <>
       <PageHeader
         title="Settings"
-        description="Changes apply to the next run. No restart needed."
+        description="Changes save by themselves and apply to the next run. No restart needed."
         actions={
-          <>
-            <button className="quiet" disabled={!dirty} onClick={() => setDraft(view.settings)}>
-              Discard
-            </button>
-            <button className="primary" disabled={!dirty || save.isPending} onClick={() => save.mutate(draft)}>
-              Save
-            </button>
-          </>
+          <span className="muted small" aria-live="polite">
+            {save.isPending ? 'Saving…' : save.isError ? 'Not saved' : dirty ? '' : save.isSuccess ? 'Saved' : ''}
+          </span>
         }
       />
       {save.isError && <p className="error">{save.error.message}</p>}

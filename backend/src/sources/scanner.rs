@@ -37,7 +37,7 @@ const MAX_TASKS: usize = 2;
 /// New listings one scan of one source takes, at most.
 const MAX_NEW_PER_SCAN: i64 = 150;
 /// Pause between two requests to the same site.
-const REQUEST_GAP: Duration = Duration::from_millis(800);
+pub(super) const REQUEST_GAP: Duration = Duration::from_millis(800);
 /// A failed triage is tried again after this long.
 const TRIAGE_RETRY: i64 = 30 * 60;
 
@@ -564,7 +564,7 @@ impl Scanner {
 
 /// A feed has no search term: it is read once per place, and only once in
 /// all when its address has no place either.
-fn feed_searches(plan: &SearchPlan, recipe: &Recipe) -> Vec<recipe::Search> {
+pub(super) fn feed_searches(plan: &SearchPlan, recipe: &Recipe) -> Vec<recipe::Search> {
     let mut searches: Vec<recipe::Search> = Vec::new();
     for mut search in plan.searches() {
         search.query.clear();

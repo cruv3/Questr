@@ -27,6 +27,7 @@ use crate::events::Event;
 use crate::mcp::{empty_schema, parse_args, schema_of, tool_text};
 use crate::profile::{self, Profile};
 use crate::sources::tasks::{self, TaskKind, TaskView};
+use crate::sources::terms::{self, TermCheck};
 use crate::sources::{load_plan, save_plan};
 
 /// Where the latest review's grades are kept in the `settings` table.
@@ -124,10 +125,14 @@ pub enum IdeaAction {
         /// The new text for that passage.
         replace: String,
     },
-    /// Add search terms to the search plan.
+    /// Add search terms to the search plan, and take weak ones out to make
+    /// room.
     AddSearchTerms {
         /// Job titles as postings write them ("DevOps Engineer").
         terms: Vec<String>,
+        /// Terms of the plan to take out, copied exactly.
+        #[serde(default)]
+        remove: Vec<String>,
     },
 }
 
@@ -142,6 +147,8 @@ enum Undo {
     },
     AddSearchTerms {
         terms: Vec<String>,
+        #[serde(default)]
+        removed: Vec<String>,
     },
 }
 
@@ -157,6 +164,9 @@ pub struct Idea {
     pub reason: String,
     pub question: Option<String>,
     pub action: Option<IdeaAction>,
+    /// For a change of search terms: what each term finds now, with
+    /// examples.
+    pub evidence: Vec<TermCheck>,
     /// open, applied, discussed, dismissed or resolved.
     pub status: String,
     pub can_undo: bool,
@@ -215,12 +225,26 @@ type Row = (
     Option<String>,
     i64,
     Option<i64>,
+    Option<String>,
 );
 
-const SELECT: &str = "SELECT id, area, priority, title, reason, question, action, status, undo, created_at, resolved_at FROM ideas";
+const SELECT: &str = "SELECT id, area, priority, title, reason, question, action, status, undo, created_at, resolved_at, evidence FROM ideas";
 
 fn idea(r: Row) -> Idea {
-    let (id, area, priority, title, reason, question, action, status, undo, created_at, resolved_at) = r;
+    let (
+        id,
+        area,
+        priority,
+        title,
+        reason,
+        question,
+        action,
+        status,
+        undo,
+        created_at,
+        resolved_at,
+        evidence,
+    ) = r;
     Idea {
         id,
         area: IdeaArea::parse(&area),
@@ -229,6 +253,9 @@ fn idea(r: Row) -> Idea {
         reason,
         question,
         action: action.and_then(|a| serde_json::from_str(&a).ok()),
+        evidence: evidence
+            .and_then(|e| serde_json::from_str(&e).ok())
+            .unwrap_or_default(),
         can_undo: status == "applied" && undo.is_some(),
         status,
         created_at,
@@ -375,6 +402,13 @@ struct NewIdea {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct CheckTermsArgs {
+    /// Search terms as postings write them.
+    terms: Vec<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct SaveReviewArgs {
     /// One or two sentences for the top of the page: where the user stands
     /// and the one thing that would help most.
@@ -404,6 +438,11 @@ pub fn tools() -> Vec<Value> {
             "name": "get_signals",
             "description": "What the user did: jobs they rated (with reasons), jobs they applied to or dismissed, the best and worst scored jobs, and how many jobs Questr found.",
             "inputSchema": empty_schema(),
+        }),
+        json!({
+            "name": "check_search_terms",
+            "description": format!("Search the user's sources now with each term, in the plan's places and with its exclusions, and count what it finds: postings, how many Questr does not know yet (new), how many no other term of this call found (onlyThis), and a few examples. Pass the current terms and your candidates together (at most {}); it takes a few seconds per term. Questr attaches these results to ideas that change the terms.", terms::MAX_CHECK),
+            "inputSchema": schema_of::<CheckTermsArgs>(),
         }),
         json!({
             "name": "get_ideas",
@@ -455,6 +494,19 @@ pub async fn call(app: &AppState, task_id: i64, name: &str, args: Value) -> anyh
                 })
                 .collect();
             Ok(tool_text(serde_json::to_string_pretty(&list)?, false))
+        }
+        "check_search_terms" => {
+            let a: CheckTermsArgs = match parse_args(args) {
+                Ok(a) => a,
+                Err(e) => return Ok(e),
+            };
+            if a.terms.is_empty() || a.terms.len() > terms::MAX_CHECK {
+                return Ok(tool_text(format!("Pass 1 to {} terms.", terms::MAX_CHECK), true));
+            }
+            match terms::check(db, &a.terms).await {
+                Ok(checks) => Ok(tool_text(serde_json::to_string_pretty(&checks)?, false)),
+                Err(e) => Ok(tool_text(format!("{e:#}"), true)),
+            }
         }
         "save_review" => save_review(app, task_id, args).await,
         _ => Ok(tool_text(format!("Unknown tool: {name}"), true)),
@@ -544,7 +596,15 @@ fn check_action(action: &IdeaAction, p: &Profile, terms: &[String]) -> Option<St
                 )),
             }
         }
-        IdeaAction::AddSearchTerms { terms: new } => {
+        IdeaAction::AddSearchTerms { terms: new, remove } => {
+            if let Some(gone) = remove
+                .iter()
+                .find(|r| !terms.iter().any(|o| o.eq_ignore_ascii_case(r.trim())))
+            {
+                return Some(format!(
+                    "the plan has no term \"{gone}\" to remove; copy it exactly."
+                ));
+            }
             let fresh: Vec<&String> = new
                 .iter()
                 .filter(|t| !t.trim().is_empty())
@@ -552,9 +612,9 @@ fn check_action(action: &IdeaAction, p: &Profile, terms: &[String]) -> Option<St
                 .collect();
             if fresh.is_empty() {
                 Some("the plan has these terms already.".into())
-            } else if terms.len() + fresh.len() > MAX_TERMS {
+            } else if terms.len() - remove.len() + fresh.len() > MAX_TERMS {
                 Some(format!(
-                    "the search plan holds at most {MAX_TERMS} terms and has {}; suggest replacing a term in the reason instead, without an action.",
+                    "the search plan holds at most {MAX_TERMS} terms and has {}; remove weaker ones in the same action (remove).",
                     terms.len()
                 ))
             } else {
@@ -574,7 +634,30 @@ async fn save_review(app: &AppState, task_id: i64, args: Value) -> anyhow::Resul
     let plan = load_plan(db).await?;
 
     let mut problems = Vec::new();
+    let mut evidence: Vec<Vec<TermCheck>> = Vec::new();
     for (i, idea) in a.ideas.iter().enumerate() {
+        let mut checks = Vec::new();
+        if let Some(IdeaAction::AddSearchTerms { terms: new, remove }) = &idea.action {
+            let mut unchecked = Vec::new();
+            for t in new.iter().filter(|t| !t.trim().is_empty()) {
+                match terms::cached(db, t).await? {
+                    Some(c) => checks.push(c),
+                    None => unchecked.push(t.as_str()),
+                }
+            }
+            for t in remove {
+                checks.extend(terms::cached(db, t).await?);
+            }
+            if !unchecked.is_empty() {
+                problems.push(format!(
+                    "idea {} (\"{}\"): check {} with check_search_terms first.",
+                    i + 1,
+                    idea.title,
+                    unchecked.join(", ")
+                ));
+            }
+        }
+        evidence.push(checks);
         if !(1..=3).contains(&idea.priority) {
             problems.push(format!(
                 "idea {} (\"{}\"): priority is 1, 2 or 3.",
@@ -621,10 +704,10 @@ async fn save_review(app: &AppState, task_id: i64, args: Value) -> anyhow::Resul
             .execute(db)
             .await?;
     }
-    for idea in &a.ideas {
+    for (idea, checks) in a.ideas.iter().zip(&evidence) {
         sqlx::query(
-            "INSERT INTO ideas (task_id, area, priority, title, reason, question, action, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO ideas (task_id, area, priority, title, reason, question, action, evidence, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(task_id)
         .bind(idea.area.as_str())
@@ -633,6 +716,7 @@ async fn save_review(app: &AppState, task_id: i64, args: Value) -> anyhow::Resul
         .bind(idea.reason.trim())
         .bind(idea.question.as_deref().map(str::trim).filter(|q| !q.is_empty()))
         .bind(idea.action.as_ref().map(serde_json::to_string).transpose()?)
+        .bind((!checks.is_empty()).then(|| serde_json::to_string(checks)).transpose()?)
         .bind(t)
         .execute(db)
         .await?;
@@ -750,7 +834,15 @@ pub async fn apply(State(app): State<AppState>, Path(id): Path<i64>) -> ApiResul
                 after,
             }
         }
-        IdeaAction::AddSearchTerms { terms } => {
+        IdeaAction::AddSearchTerms { terms, remove } => {
+            let mut removed = Vec::new();
+            plan.terms.retain(|t| {
+                let out = remove.iter().any(|r| r.trim().eq_ignore_ascii_case(t));
+                if out {
+                    removed.push(t.clone());
+                }
+                !out
+            });
             let mut added = Vec::new();
             for t in terms.iter().map(|t| t.trim()).filter(|t| !t.is_empty()) {
                 if !plan.terms.iter().any(|o| o.eq_ignore_ascii_case(t)) {
@@ -760,7 +852,10 @@ pub async fn apply(State(app): State<AppState>, Path(id): Path<i64>) -> ApiResul
             }
             save_plan(db, &plan).await?;
             app.events.send(Event::SourcesChanged);
-            Undo::AddSearchTerms { terms: added }
+            Undo::AddSearchTerms {
+                terms: added,
+                removed,
+            }
         }
     };
     close(db, id, "applied", Some(&undo)).await?;
@@ -790,9 +885,19 @@ pub async fn undo(State(app): State<AppState>, Path(id): Path<i64>) -> ApiResult
             profile::save(db, &p).await?;
             app.events.send(Event::ProfileChanged);
         }
-        Undo::AddSearchTerms { terms } => {
+        Undo::AddSearchTerms { terms, removed } => {
             let mut plan = load_plan(db).await?;
             plan.terms.retain(|t| !terms.contains(t));
+            for t in removed {
+                if !plan.terms.iter().any(|o| o.eq_ignore_ascii_case(&t)) {
+                    plan.terms.push(t);
+                }
+            }
+            if plan.terms.len() > MAX_TERMS {
+                return Err(ApiError::bad_request(
+                    "The search terms have changed since, so this cannot be undone here. Change them under Job search.",
+                ));
+            }
             save_plan(db, &plan).await?;
             app.events.send(Event::SourcesChanged);
         }
@@ -856,10 +961,25 @@ pub async fn discuss(
             "\nThe change Questr proposed for the {}: replace \"{find}\" with \"{replace}\".",
             field.label()
         ),
-        Some(IdeaAction::AddSearchTerms { terms }) => {
+        Some(IdeaAction::AddSearchTerms { terms, remove }) => {
+            let out = if remove.is_empty() {
+                String::new()
+            } else {
+                format!(" and take out {}", remove.join(", "))
+            };
+            let numbers: Vec<String> = idea
+                .evidence
+                .iter()
+                .map(|c| format!("{}: {} postings, {} new", c.term, c.found, c.new))
+                .collect();
             format!(
-                "\nThe change Questr proposed: add the search terms {}.",
-                terms.join(", ")
+                "\nThe change Questr proposed: add the search terms {}{out}.{}",
+                terms.join(", "),
+                if numbers.is_empty() {
+                    String::new()
+                } else {
+                    format!(" What they find now: {}.", numbers.join("; "))
+                }
             )
         }
         None => String::new(),
@@ -949,6 +1069,7 @@ mod tests {
         let five: Vec<String> = (0..5).map(|i| format!("Term {i}")).collect();
         let add = |t: &[&str]| IdeaAction::AddSearchTerms {
             terms: t.iter().map(|s| s.to_string()).collect(),
+            remove: Vec::new(),
         };
         assert!(check_action(&add(&["DevOps Engineer"]), &p, &five).is_none());
         assert!(
@@ -960,6 +1081,16 @@ mod tests {
             check_action(&add(&["term 0"]), &p, &five)
                 .unwrap()
                 .contains("already")
+        );
+        let swap = |t: &[&str], r: &[&str]| IdeaAction::AddSearchTerms {
+            terms: t.iter().map(|s| s.to_string()).collect(),
+            remove: r.iter().map(|s| s.to_string()).collect(),
+        };
+        assert!(check_action(&swap(&["A", "B"], &["Term 1"]), &p, &five).is_none());
+        assert!(
+            check_action(&swap(&["A"], &["Nope"]), &p, &five)
+                .unwrap()
+                .contains("no term")
         );
     }
 }

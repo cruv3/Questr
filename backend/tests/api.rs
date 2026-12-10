@@ -1236,3 +1236,73 @@ async fn replies_need_an_open_mail_and_a_mailbox() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn search_terms_are_checked_against_the_sources() {
+    use axum::extract::Query;
+    use axum::routing::get;
+    use questr::sources::{SearchPlan, save_plan, terms};
+    use std::collections::HashMap;
+
+    // A job site with a search: each term finds its own postings.
+    let site = Router::new().route(
+        "/jobs",
+        get(|Query(q): Query<HashMap<String, String>>| async move {
+            let item = |id: &str, title: &str| json!({ "url": format!("https://jobs.example/{id}"), "title": title, "company": "Acme" });
+            let items = match q.get("q").map(String::as_str) {
+                Some("Informatiker") => vec![
+                    item("a1", "Informatiker"),
+                    item("a2", "Informatiker Backend"),
+                    item("a3", "Informatiker Embedded"),
+                    item("a4", "Praktikum Informatiker"),
+                ],
+                Some("Software Developer") => vec![item("a1", "Informatiker"), item("b1", "Software Developer")],
+                _ => vec![],
+            };
+            axum::Json(json!({ "items": items }))
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(listener, site).await.unwrap() });
+
+    let (_, state) = app().await;
+    let db = &state.db;
+    let recipe = json!({
+        "url": format!("http://127.0.0.1:{port}/jobs?q={{query}}&where={{location}}"),
+        "items": "items",
+        "fields": { "url": "{url}", "title": "{title}", "company": "{company}" },
+    });
+    sqlx::query(
+        "INSERT INTO sources (name, url, kind, recipe, status, created_at, updated_at)
+         VALUES ('Fake', 'https://jobs.example', 'recipe', ?, 'active', 0, 0)",
+    )
+    .bind(recipe.to_string())
+    .execute(db)
+    .await
+    .unwrap();
+    let mut plan = SearchPlan {
+        terms: vec!["Software Developer".into()],
+        exclude: vec!["Praktikum".into()],
+        ..Default::default()
+    };
+    plan.validate().unwrap();
+    save_plan(db, &plan).await.unwrap();
+    // Questr knows one posting already.
+    sqlx::query("INSERT INTO jobs (url, status, created_at, updated_at) VALUES ('https://jobs.example/a2', 'scored', 0, 0)")
+        .execute(db)
+        .await
+        .unwrap();
+
+    let checks = terms::check(db, &["Software Developer".into(), "Informatiker".into()])
+        .await
+        .unwrap();
+    let info = &checks[1];
+    assert_eq!(info.term, "Informatiker");
+    assert_eq!(info.found, 3, "the excluded posting is not counted");
+    assert_eq!(info.new, 2);
+    assert_eq!(info.only_this, 2, "a1 is found by the other term as well");
+    assert!(info.examples.iter().all(|e| e.url != "https://jobs.example/a2"));
+    assert_eq!(checks[0].found, 2);
+    assert_eq!(terms::cached(db, "informatiker").await.unwrap().unwrap().new, 2);
+}

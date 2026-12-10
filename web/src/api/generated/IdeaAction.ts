@@ -17,4 +17,8 @@ replace: string, } | { "type": "addSearchTerms",
 /**
  * Job titles as postings write them ("DevOps Engineer").
  */
-terms: Array<string>, };
+terms: Array<string>, 
+/**
+ * Terms of the plan to take out, copied exactly.
+ */
+remove: Array<string>, };

@@ -19,6 +19,7 @@ pub mod presets;
 pub mod recipe;
 pub mod scanner;
 pub mod tasks;
+pub mod terms;
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -434,38 +435,14 @@ pub async fn record_listing(
     if excluded(plan, listing) {
         return Ok(Recorded::Excluded);
     }
-    let known: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM jobs WHERE url = ?)")
-        .bind(&listing.url)
-        .fetch_one(db)
-        .await?;
-    if known {
+    if is_known(db, source_id, listing).await? {
         return Ok(Recorded::Known);
-    }
-    if let Some(id) = &listing.external_id {
-        let known: bool =
-            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM jobs WHERE source_id = ? AND external_id = ?)")
-                .bind(source_id)
-                .bind(id)
-                .fetch_one(db)
-                .await?;
-        if known {
-            return Ok(Recorded::Known);
-        }
     }
     let key = dedup_key(
         listing.company.as_deref(),
         &listing.title,
         listing.location.as_deref(),
     );
-    if let Some(key) = &key {
-        let known: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM jobs WHERE dedup_key = ?)")
-            .bind(key)
-            .fetch_one(db)
-            .await?;
-        if known {
-            return Ok(Recorded::Known);
-        }
-    }
     // Triage and the job list see whether remote work is possible.
     let location = match (&listing.location, listing.remote) {
         (Some(place), Some(true)) => Some(format!("{place} (remote possible)")),
@@ -494,7 +471,43 @@ pub async fn record_listing(
     Ok(id.map_or(Recorded::Known, Recorded::New))
 }
 
-fn excluded(plan: &SearchPlan, listing: &Listing) -> bool {
+/// Whether Questr has this listing already: the same address, the same id
+/// on the same source, or the same job (company, title, place) elsewhere.
+pub async fn is_known(db: &SqlitePool, source_id: i64, listing: &Listing) -> anyhow::Result<bool> {
+    let known: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM jobs WHERE url = ?)")
+        .bind(&listing.url)
+        .fetch_one(db)
+        .await?;
+    if known {
+        return Ok(true);
+    }
+    if let Some(id) = &listing.external_id {
+        let known: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM jobs WHERE source_id = ? AND external_id = ?)")
+                .bind(source_id)
+                .bind(id)
+                .fetch_one(db)
+                .await?;
+        if known {
+            return Ok(true);
+        }
+    }
+    let Some(key) = dedup_key(
+        listing.company.as_deref(),
+        &listing.title,
+        listing.location.as_deref(),
+    ) else {
+        return Ok(false);
+    };
+    Ok(
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM jobs WHERE dedup_key = ?)")
+            .bind(key)
+            .fetch_one(db)
+            .await?,
+    )
+}
+
+pub fn excluded(plan: &SearchPlan, listing: &Listing) -> bool {
     let text = format!(
         "{} {}",
         listing.title.to_lowercase(),

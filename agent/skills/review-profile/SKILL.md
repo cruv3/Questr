@@ -55,6 +55,22 @@ profile now fulfils; do not repeat an open one in other words.
 - Places and exclusions agree with the preferences.
 - The signals agree: if the user liked jobs no term covers, or most found
   jobs score low, the terms are off.
+- Measure, do not guess. Call `check_search_terms` with the current terms
+  and up to a few candidates together (at most eight per call; call it
+  twice if needed). Good candidates: the same role in the other language
+  ("Softwareentwickler" next to "Software Developer"), the common generic
+  title of the field ("Informatiker", "Anwendungsentwickler"), and the
+  related roles from step 3. For each term you get `found` (postings now,
+  `more`: at least that many), `new` (not known to Questr yet),
+  `onlyThis` (no other checked term found them) and examples.
+- A term is weak when it finds few postings, almost nothing new, or
+  nothing the other terms miss. A candidate is good when it finds many new
+  postings that only it finds, and its examples fit the profile: read the
+  example titles; a term that brings mostly sales, senior or unrelated
+  jobs is not good, however many it finds.
+- Say the numbers in the reason ("Informatiker finds 122 postings around
+  Amberg, 110 of them new; WPF Entwickler finds 1"). Questr shows the
+  counts and the examples under the idea by itself.
 
 **Writing style (`writing`)**: how letters should sound, what to stress,
 and what never to say. Present, specific, consistent with the CV.
@@ -103,8 +119,11 @@ Each idea:
     occur once; `replace`: the improved passage, in that field's language
     and format. Leave `find` empty to append. Keep every fact; only
     reorder, sharpen, or add what the profile states elsewhere.
-  - `addSearchTerms`: titles as postings write them; the plan holds at
-    most six terms.
+  - `addSearchTerms`: `terms`, titles as postings write them, each checked
+    with `check_search_terms` first (Questr refuses unchecked ones); and
+    `remove`, terms of the plan to take out, copied exactly. The plan
+    holds at most six terms, so when it is full, swap: remove the weakest
+    term the new one covers or outdoes.
   An idea with a question has no action: the user answers in a chat with
   the Assistant, which makes the change.
 
