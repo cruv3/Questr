@@ -105,11 +105,13 @@ minutes, most of it rating a few jobs.
    both.
 5. **Done.** Click **Finish and start Questr**.
 
-Questr does not apply by itself until you say so: under **Settings →
-Automation**, **Applying** is *Off* (only when you click Apply), *After
-approval* (Questr writes the documents for good matches and you approve
-each on **Needs you**) or *Automatic* (Questr applies by itself, with an
-optional limit per day). Mail to employers never goes out by itself: on
+Questr searches for new jobs and scores them on its own, but it never
+applies by itself: an application often needs you (a login, a captcha, a
+question), so it starts only when you click. Click **Apply** on a job, or
+**Apply to all** on **Jobs → Matches**. Under **Settings → Automation**,
+**Applying** is *On click* (the default) or *Prepare* (Questr writes
+cover letter and CV for good matches ahead, and you approve each one on
+**Needs you**). Mail to employers never goes out by itself: on
 **Needs you**, click **Let Questr reply** and say what to answer, or answer
 it yourself.
 

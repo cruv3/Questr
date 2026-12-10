@@ -1108,7 +1108,7 @@ async fn queued_kinds(state: &AppState, job_id: i64) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn good_matches_wait_for_approval_or_are_applied_to() {
+async fn good_matches_wait_for_approval_and_are_never_applied_to_alone() {
     use questr::automation::after_run;
     use questr::settings::{self, ApprovalMode};
     let (app, state) = app().await;
@@ -1136,16 +1136,24 @@ async fn good_matches_wait_for_approval_or_are_applied_to() {
     let (status, _) = call(&app, "POST", &format!("/api/jobs/{job}/decline"), None).await;
     assert_eq!(status, StatusCode::OK);
 
-    // Automatic with a limit of one a day: the second waits for approval.
+    // "Automatic" from an older version is read as after approval: Questr
+    // writes the documents but never applies by itself.
     s.approvals.applications = ApprovalMode::Automatic;
-    s.approvals.apply_per_day = 1;
     settings::save(db, &s).await.unwrap();
-    let (first, run) = scored_job(&app, &state, 4, 90).await;
-    assert!(after_run(db, run, first).await.unwrap());
-    assert_eq!(queued_kinds(&state, first).await, ["apply", "cover_letter", "cv"]);
-    let (second, run) = scored_job(&app, &state, 5, 90).await;
-    assert!(after_run(db, run, second).await.unwrap());
-    assert_eq!(queued_kinds(&state, second).await, ["cover_letter", "cv"]);
+    assert_eq!(
+        settings::load(db).await.unwrap().approvals.applications,
+        ApprovalMode::Ask
+    );
+    let (job, run) = scored_job(&app, &state, 4, 90).await;
+    assert!(after_run(db, run, job).await.unwrap());
+    assert_eq!(queued_kinds(&state, job).await, ["cover_letter", "cv"]);
+
+    // And the settings page refuses it.
+    let (_, body) = call(&app, "GET", "/api/settings", None).await;
+    let mut settings = body["settings"].clone();
+    settings["approvals"]["applications"] = json!("automatic");
+    let (status, _) = call(&app, "PUT", "/api/settings", Some(settings)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]
@@ -1196,13 +1204,10 @@ async fn stopped_scoring_and_open_matches_are_picked_up() {
     let (match_, _) = scored_job(&app, &state, 11, 90).await;
     assert_eq!(decide_matches(db).await.unwrap(), 0, "applying is off");
     let mut s = settings::load(db).await.unwrap();
-    s.approvals.applications = ApprovalMode::Automatic;
+    s.approvals.applications = ApprovalMode::Ask;
     settings::save(db, &s).await.unwrap();
     assert_eq!(decide_matches(db).await.unwrap(), 1);
-    assert_eq!(
-        queued_kinds(&state, match_).await,
-        ["apply", "cover_letter", "cv"]
-    );
+    assert_eq!(queued_kinds(&state, match_).await, ["cover_letter", "cv"]);
 
     // "Apply to all" skips jobs that already have work queued.
     let (other, _) = scored_job(&app, &state, 12, 75).await;

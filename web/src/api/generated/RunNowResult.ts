@@ -10,9 +10,9 @@ searches: number,
  */
 scoring: number, 
 /**
- * Matches the "Applying" setting queued work for.
+ * Matches whose cover letter and CV started (Applying: Prepare).
  */
-applying: number, 
+preparing: number, 
 /**
  * Why the search did not start, if it did not.
  */

@@ -183,7 +183,8 @@ function StatusCard() {
 }
 
 /** The whole loop in one click: search every source, finish stopped
- * scoring, and let the "Applying" setting handle open matches. */
+ * scoring, and let the "Applying" setting handle open matches. It never
+ * applies: that takes a click on Apply or Apply to all. */
 const WORK_LABEL: Record<string, string> = {
   scoring: 'scoring',
   writing: 'writing documents for',
@@ -204,7 +205,7 @@ function RunNow() {
       const parts = [
         r.searches > 0 && `searching ${r.searches} source${r.searches === 1 ? '' : 's'}`,
         r.scoring > 0 && `scoring ${r.scoring}`,
-        r.applying > 0 && `applying to ${r.applying}`,
+        r.preparing > 0 && `preparing ${r.preparing} application${r.preparing === 1 ? '' : 's'}`,
       ].filter(Boolean);
       setNote(parts.length > 0 ? `Started: ${parts.join(', ')}.` : (r.note ?? 'Nothing to do right now.'));
       queryClient.invalidateQueries();

@@ -523,19 +523,25 @@ Each kind of action has its own setting: **Automatic**, **Ask me** or
 | Write cover letter and CV                     | When you apply |
 | Gmail draft (only an approved application by email is sent) | Automatic |
 | Submit an application                         | Ask me    |
-| Apply to good matches (Settings → Automation) | Never     |
+| Apply to good matches (Settings → Automation) | Never (only on a click; Prepare writes documents ahead) |
 
-**Applying to good matches** (`automation.rs`). When a run that only
-scored a job ends with at least the minimum score, the setting
-`approvals.applications` decides:
+**Applying to good matches** (`automation.rs`). Questr never applies by
+itself. An application often needs the user (a login, a captcha, a
+question the profile cannot answer), and in the background it would wait
+on Needs you for hours. So the loop only searches and scores; an
+application starts only on a click (Apply on a job, Apply to all on
+Matches, Apply on Needs you). When a run that only scored a job ends with
+at least the minimum score, the setting `approvals.applications` decides:
 
-- **Never** (Off): nothing; the user clicks Apply on the job.
-- **Ask** (After approval): a run writes cover letter and CV, and the job
-  gets `approval = 'waiting'`. Needs you lists it under "Ready to apply"
-  with Apply, Fill in only and Not this one (`declined`).
-- **Automatic**: one run writes the documents and applies (submit mode,
-  `runs.auto = 1`). `approvals.applyPerDay` caps these in 24 hours (0 = no
-  limit); above the cap the job waits for approval instead.
+- **Never** (On click, the default): nothing; the job is listed under
+  Matches.
+- **Ask** (Prepare): a run writes cover letter and CV, and the job gets
+  `approval = 'waiting'`. Needs you lists it under "Ready to apply" with
+  Apply, Fill in only and Not this one (`declined`).
+
+Older versions had **Automatic**, which applied by itself. A stored
+`automatic` is read as `ask`, and saving it is refused. The `runs.auto`
+column and `approval = 'auto'` stay only on old rows.
 
 **The loop and catching up.** Search → triage → score → the setting
 above is one chain: triage queues a score run for each kept job (`found`),
@@ -545,12 +551,13 @@ and `after_run` decides when it ends. Two things can break the chain, and
 - `requeue_unscored`: kept jobs whose last run was cancelled (by "Stop
   everything" or a Stop click) get a new score run. Resume calls it; failed
   runs are left alone (they wait on Needs you with Retry).
-- `decide_matches`: matches scored while applying was off (`approval IS
-  NULL`) go through the same decision as a fresh score.
+- `decide_matches`: matches scored while Applying was On click
+  (`approval IS NULL`) go through the same decision as a fresh score.
 
 **Run now** (`POST /api/activity/run-now`, the button in the sidebar's
 status card) does all of it at once: resume, search every source (and
-check the inbox for job alerts), `requeue_unscored`, `decide_matches`.
+check the inbox for job alerts), `requeue_unscored`, `decide_matches`. It
+never applies.
 The Jobs page also has bulk actions: `POST /api/jobs/score` (`unscored`:
 the kept jobs without a score; `all`: those and every open scored job,
 after a profile change; waiting approvals are reset) and `POST

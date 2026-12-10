@@ -34,12 +34,12 @@ pub struct Approvals {
     /// Reply drafts and drafts of applications by email.
     pub mail_drafts: ApprovalMode,
     pub submit_applications: ApprovalMode,
-    /// Applying to jobs that scored at least the minimum score: never
-    /// (only when the user clicks Apply), after the user's approval, or
-    /// automatically.
+    /// Jobs that scored at least the minimum score: never (the user clicks
+    /// Apply or Apply to all) or ask (cover letter and CV are written ahead
+    /// and the job waits on Needs you). Questr never applies by itself: an
+    /// application often needs the user, so it starts only on a click.
+    /// A stored "automatic" (older versions) is read as ask.
     pub applications: ApprovalMode,
-    /// Automatic applications in 24 hours, at most; 0 = no limit.
-    pub apply_per_day: u32,
 }
 
 impl Default for Approvals {
@@ -50,7 +50,6 @@ impl Default for Approvals {
             mail_drafts: ApprovalMode::Automatic,
             submit_applications: ApprovalMode::Ask,
             applications: ApprovalMode::Never,
-            apply_per_day: 0,
         }
     }
 }
@@ -193,7 +192,7 @@ pub async fn load(db: &SqlitePool) -> anyhow::Result<Settings> {
         .bind(KEY)
         .fetch_optional(db)
         .await?;
-    Ok(match value {
+    let mut settings = match value {
         // Unknown or missing fields fall back to defaults, so old rows keep working.
         // `mailDrafts` was `gmailDrafts` while mail went through Gmail.
         Some(json) => serde_json::from_str(&json.replace("\"gmailDrafts\"", "\"mailDrafts\""))
@@ -202,7 +201,12 @@ pub async fn load(db: &SqlitePool) -> anyhow::Result<Settings> {
                 Settings::default()
             }),
         None => Settings::default(),
-    })
+    };
+    // Applying on its own is gone: it only starts on a click.
+    if settings.approvals.applications == ApprovalMode::Automatic {
+        settings.approvals.applications = ApprovalMode::Ask;
+    }
+    Ok(settings)
 }
 
 pub async fn save(db: &SqlitePool, settings: &Settings) -> anyhow::Result<()> {
@@ -229,7 +233,11 @@ fn validate(s: &Settings) -> ApiResult<()> {
     range("Waiting tab minutes", Some(s.waiting_tab_minutes), 5, 24 * 60)?;
     range("Search interval", Some(s.search.interval_hours), 0, 7 * 24)?;
     range("Minimum score", Some(s.search.min_score), 0, 100)?;
-    range("Applications per day", Some(s.approvals.apply_per_day), 0, 500)?;
+    if s.approvals.applications == ApprovalMode::Automatic {
+        return Err(ApiError::bad_request(
+            "Questr does not apply by itself. Choose Off or After approval.",
+        ));
+    }
     if s.mail.interval_minutes != 0 {
         range("Inbox check interval", Some(s.mail.interval_minutes), 15, 24 * 60)?;
     }

@@ -7,12 +7,10 @@ export type Approvals = { scoreJobs: ApprovalMode, writeDocuments: ApprovalMode,
  */
 mailDrafts: ApprovalMode, submitApplications: ApprovalMode, 
 /**
- * Applying to jobs that scored at least the minimum score: never
- * (only when the user clicks Apply), after the user's approval, or
- * automatically.
+ * Jobs that scored at least the minimum score: never (the user clicks
+ * Apply or Apply to all) or ask (cover letter and CV are written ahead
+ * and the job waits on Needs you). Questr never applies by itself: an
+ * application often needs the user, so it starts only on a click.
+ * A stored "automatic" (older versions) is read as ask.
  */
-applications: ApprovalMode, 
-/**
- * Automatic applications in 24 hours, at most; 0 = no limit.
- */
-applyPerDay: number, };
+applications: ApprovalMode, };

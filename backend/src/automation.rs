@@ -1,10 +1,10 @@
-//! Applying on its own. After a job is scored at least the minimum score,
-//! the setting "Applying" decides what happens:
-//! - never: nothing; the user clicks Apply on the job;
+//! What happens after a job is scored at least the minimum score. Searching
+//! and scoring run on their own; applying never does, because an
+//! application often needs the user (a login, a captcha, a question) and
+//! would hang in the background. The setting "Applying" decides:
+//! - never: nothing; the user clicks Apply on the job or Apply to all;
 //! - ask: Questr writes cover letter and CV, and the job waits on the
-//!   Needs you page for the user's approval;
-//! - automatic: Questr writes the documents and applies, up to the daily
-//!   limit; above it, the job waits for approval instead.
+//!   Needs you page for the user's approval.
 //!
 //! Mail is never sent on its own: replies wait for the user (see
 //! `mail::reply`).
@@ -16,7 +16,6 @@ use sqlx::SqlitePool;
 
 use crate::AppState;
 use crate::apply::{self, ApplyMode};
-use crate::db::now;
 use crate::error::{ApiError, ApiResult};
 use crate::jobs::{self, JobSummary};
 use crate::settings::{self, ApprovalMode};
@@ -56,11 +55,6 @@ pub async fn decide(db: &SqlitePool, job_id: i64) -> anyhow::Result<bool> {
     }
     if has_active_run(db, job_id).await? {
         return Ok(false);
-    }
-    if mode == ApprovalMode::Automatic && under_limit(db, s.approvals.apply_per_day).await? {
-        apply::queue(db, job_id, ApplyMode::Submit, true).await?;
-        set_approval(db, job_id, "auto").await?;
-        return Ok(true);
     }
     let missing = apply::missing_documents(db, job_id).await?;
     if !missing.is_empty() {
@@ -189,7 +183,7 @@ pub async fn apply_matches(State(app): State<AppState>) -> ApiResult<Json<BulkRe
     .fetch_all(&app.db)
     .await?;
     for &id in &ids {
-        apply::queue(&app.db, id, ApplyMode::Submit, false).await?;
+        apply::queue(&app.db, id, ApplyMode::Submit).await?;
         set_approval(&app.db, id, "approved").await?;
     }
     app.pipeline.wake();
@@ -206,14 +200,14 @@ pub struct RunNowResult {
     pub searches: u32,
     /// Jobs whose scoring started again.
     pub scoring: u32,
-    /// Matches the "Applying" setting queued work for.
-    pub applying: u32,
+    /// Matches whose cover letter and CV started (Applying: Prepare).
+    pub preparing: u32,
     /// Why the search did not start, if it did not.
     pub note: Option<String>,
 }
 
 /// "Run now": resume, search every source, finish stopped scoring and let
-/// the "Applying" setting decide about open matches.
+/// the "Applying" setting decide about open matches. It never applies.
 pub async fn run_now(State(app): State<AppState>) -> ApiResult<Json<RunNowResult>> {
     settings::set_paused(&app.db, false).await?;
     let (searches, note) = match crate::sources::trigger_scan(&app, None).await {
@@ -221,7 +215,7 @@ pub async fn run_now(State(app): State<AppState>) -> ApiResult<Json<RunNowResult
         Err(e) => (0, Some(e)),
     };
     let scoring = requeue_unscored(&app.db).await? as u32;
-    let applying = decide_matches(&app.db).await? as u32;
+    let preparing = decide_matches(&app.db).await? as u32;
     app.pipeline.wake();
     app.scanner.wake();
     app.events.send(crate::events::Event::SourcesChanged);
@@ -229,21 +223,9 @@ pub async fn run_now(State(app): State<AppState>) -> ApiResult<Json<RunNowResult
     Ok(Json(RunNowResult {
         searches,
         scoring,
-        applying,
+        preparing,
         note,
     }))
-}
-
-/// Fewer automatic applications than the limit in the last 24 hours.
-async fn under_limit(db: &SqlitePool, per_day: u32) -> anyhow::Result<bool> {
-    if per_day == 0 {
-        return Ok(true);
-    }
-    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM runs WHERE auto = 1 AND created_at >= ?")
-        .bind(now() - 24 * 60 * 60)
-        .fetch_one(db)
-        .await?;
-    Ok(count < i64::from(per_day))
 }
 
 async fn set_approval(db: &SqlitePool, job_id: i64, approval: &str) -> anyhow::Result<()> {

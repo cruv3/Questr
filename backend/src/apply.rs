@@ -175,7 +175,7 @@ pub async fn start(
     if active {
         return Err(ApiError::bad_request("This job already has a pipeline running."));
     }
-    let run_id = queue(&app.db, job_id, req.mode, false).await?;
+    let run_id = queue(&app.db, job_id, req.mode).await?;
     sqlx::query("UPDATE jobs SET approval = 'approved' WHERE id = ? AND approval = 'waiting'")
         .bind(job_id)
         .execute(&app.db)
@@ -189,9 +189,8 @@ pub async fn start(
 }
 
 /// Queues an application, with cover letter and CV first if the job has
-/// none yet. `auto`: Questr started it by itself (counts for the daily
-/// limit).
-pub async fn queue(db: &SqlitePool, job_id: i64, mode: ApplyMode, auto: bool) -> anyhow::Result<i64> {
+/// none yet. Only ever on the user's click: Questr does not apply by itself.
+pub async fn queue(db: &SqlitePool, job_id: i64, mode: ApplyMode) -> anyhow::Result<i64> {
     let approvals = settings::load(db).await?.approvals;
     let mode = if approvals.submit_applications == ApprovalMode::Never {
         ApplyMode::FillOnly
@@ -201,9 +200,8 @@ pub async fn queue(db: &SqlitePool, job_id: i64, mode: ApplyMode, auto: bool) ->
     let mut kinds = vec![StepKind::Apply];
     kinds.extend(missing_documents(db, job_id).await?);
     let run_id = jobs::create_run_with(db, job_id, &kinds, None).await?;
-    sqlx::query("UPDATE runs SET apply_mode = ?, auto = ? WHERE id = ?")
+    sqlx::query("UPDATE runs SET apply_mode = ? WHERE id = ?")
         .bind(mode.as_str())
-        .bind(auto)
         .bind(run_id)
         .execute(db)
         .await?;

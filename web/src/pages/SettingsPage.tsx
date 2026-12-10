@@ -11,17 +11,14 @@ import { PageHeader } from '../components/Page';
 import { formatBytes } from '../lib/format';
 import { THEMES, setTheme, useTheme } from '../lib/theme';
 
+// Questr never applies by itself: an application often needs you, so it
+// starts only when you click Apply, Apply to all or Approve.
 const APPLY_MODES: { mode: ApprovalMode; label: string; hint: string }[] = [
-  { mode: 'never', label: 'Off', hint: 'Questr applies only when you click Apply on a job.' },
+  { mode: 'never', label: 'On click', hint: 'Questr applies when you click Apply on a job or Apply to all on Matches.' },
   {
     mode: 'ask',
-    label: 'After approval',
-    hint: 'Questr writes cover letter and CV for good matches; you approve each application on Needs you.',
-  },
-  {
-    mode: 'automatic',
-    label: 'Automatic',
-    hint: 'Questr writes the documents and applies to good matches by itself.',
+    label: 'Prepare',
+    hint: 'Questr also writes cover letter and CV for good matches ahead; you approve each one on Needs you.',
   },
 ];
 
@@ -75,8 +72,8 @@ function SettingsForm({ view }: { view: SettingsView }) {
       <section className="card">
         <h2>Automation</h2>
         <p className="muted">
-          What Questr does by itself with jobs that score at least {draft.search.minScore} (Job search → Match from
-          score).
+          Questr searches and scores new jobs by itself. It applies only when you click: an application often needs
+          you. Matches are jobs that score at least {draft.search.minScore} (Job search → Match from score).
         </p>
         <div className="approval-list">
           <div className="approval-row">
@@ -98,27 +95,6 @@ function SettingsForm({ view }: { view: SettingsView }) {
               ))}
             </div>
           </div>
-          {draft.approvals.applications === 'automatic' && (
-            <div className="approval-row">
-              <div>
-                <strong>Applications per day, at most</strong>
-                <p className="muted small">
-                  Empty or 0: no limit. Above the limit, jobs wait for your approval on Needs you.
-                </p>
-              </div>
-              <input
-                type="number"
-                min={0}
-                max={500}
-                style={{ width: 110 }}
-                placeholder="No limit"
-                value={draft.approvals.applyPerDay || ''}
-                onChange={(e) =>
-                  set({ approvals: { ...draft.approvals, applyPerDay: e.target.value === '' ? 0 : Number(e.target.value) } })
-                }
-              />
-            </div>
-          )}
           <div className="approval-row">
             <div>
               <strong>Replies to employers</strong>

@@ -112,8 +112,7 @@ agent needs and until when it waits:
   view, submits it there or not, and clicks **Done**.
 - Every request has **Cancel application**: nothing is submitted.
 
-Then **Ready to apply** (Settings → Automation → After approval, or
-Automatic above the daily limit): good matches with cover letter and CV
+Then **Ready to apply** (Settings → Automation → Applying: Prepare): good matches with cover letter and CV
 written, each with its score and summary, **Apply**, **Fill in only**,
 **Check the documents** (opens the job) and **Not this one**.
 
@@ -325,9 +324,8 @@ profile good.
 - **Profile:** CV, experience, skills, job preferences, rules, writing style,
   extra documents (references, certificates, transcripts as PDFs, added to
   every application that can take them), saved answers. "Improve with the Assistant" opens the improvement wizard.
-- **Settings:** Automation (Applying: Off, After approval or Automatic,
-  with an optional limit per day; replies to employers always wait for
-  the user), a link to the setup, workers and browser slots (with the
+- **Settings:** Automation (Applying: On click or Prepare; Questr never
+  applies by itself; replies to employers always wait for the user), a link to the setup, workers and browser slots (with the
   recommended values), schedules and backups.
 
 ## Logs
