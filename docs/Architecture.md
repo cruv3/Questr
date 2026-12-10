@@ -685,6 +685,17 @@ search plan ──► scan each source ──► new listings ──► triage �
   recipe; 8 checks per task. A site that needs a browser or a login is
   reported with `report_blocked`, and the source shows why. This idea comes
   from AutoJob's source trials.
+- **Sites that refuse plain requests:** `recipe::Fetcher` reads result
+  pages over HTTP. When an HTML page answers 401, 403, 429 or 503, or is a
+  bot check that a normal browser passes by itself (Anubis, Cloudflare's
+  "Just a moment", DataDome), it loads the page in a background tab of
+  Questr's Chrome instead (`Browser::load_html`, up to 45 s) and reads the
+  links from there; further pages of that host in the same run go to Chrome
+  directly. Questr does not solve captchas or disguise itself. A check that
+  stays in Chrome ends the scan and sets `sources.check_url`; the source
+  then shows on **Needs you** with **Solve in the browser** (the address in
+  a new tab) and **Search again**. The user's pass is kept in the browser
+  profile; the next good scan clears `check_url`.
 - **Places change:** a recipe is stored with the plan's places it was
   learned for (`sources.learned_places`). When the user or the Assistant
   saves a plan with other places (city or radius), every learned recipe

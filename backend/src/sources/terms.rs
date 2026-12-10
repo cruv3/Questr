@@ -8,6 +8,7 @@
 //! before clicking Apply. Nothing is stored as a job here.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
@@ -16,6 +17,7 @@ use ts_rs::TS;
 use super::recipe::{self, Listing, Recipe};
 use super::scanner::{REQUEST_GAP, feed_searches};
 use super::{SOURCE_SELECT, SearchPlan, SourceRow, excluded, is_known, load_plan, matches_terms};
+use crate::browser::Browser;
 use crate::db::now;
 
 /// Terms one check takes at most: each costs a few requests per source.
@@ -62,7 +64,11 @@ type Found = (String, Vec<(Listing, i64)>, bool);
 
 /// Runs every term of `terms` against the enabled recipe sources, in the
 /// places of the search plan. Also keeps the results for [`cached`].
-pub async fn check(db: &SqlitePool, terms: &[String]) -> anyhow::Result<Vec<TermCheck>> {
+pub async fn check(
+    db: &SqlitePool,
+    browser: &Arc<Browser>,
+    terms: &[String],
+) -> anyhow::Result<Vec<TermCheck>> {
     let plan = load_plan(db).await?;
     let sources: Vec<SourceRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "{SOURCE_SELECT} WHERE kind = 'recipe' AND enabled = 1 AND status = 'active' ORDER BY id"
@@ -76,7 +82,7 @@ pub async fn check(db: &SqlitePool, terms: &[String]) -> anyhow::Result<Vec<Term
     if recipes.is_empty() {
         anyhow::bail!("No active source Questr reads by itself (a recipe source); terms cannot be checked.");
     }
-    let client = recipe::client();
+    let client = recipe::Fetcher::new(Some(browser.clone()));
     let mut feeds: HashMap<i64, Vec<Listing>> = HashMap::new();
     let mut requests = 0u32;
 
@@ -213,7 +219,7 @@ async fn pause(requests: &mut u32) {
 /// Every search of a one-term plan, as a scan reads it (same pages, same
 /// remote filter). Returns the postings and whether a last page was full.
 async fn read_searches(
-    client: &reqwest::Client,
+    client: &recipe::Fetcher,
     recipe: &Recipe,
     plan: &SearchPlan,
     requests: &mut u32,
@@ -254,7 +260,7 @@ async fn read_searches(
 
 /// All postings of a feed (a source without search), once per check.
 async fn read_feed(
-    client: &reqwest::Client,
+    client: &recipe::Fetcher,
     recipe: &Recipe,
     plan: &SearchPlan,
     requests: &mut u32,

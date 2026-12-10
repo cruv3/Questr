@@ -239,6 +239,18 @@ impl Scanner {
         self.events.send(Event::SourcesChanged);
 
         let result = self.read_source(source.id, &recipe, plan).await;
+        // A check only a person can pass: the source shows it on Needs you
+        // until a search gets through again.
+        let check_url = match &result {
+            Ok((_, _, check)) => check.clone(),
+            Err(_) => None,
+        };
+        sqlx::query("UPDATE sources SET check_url = ? WHERE id = ?")
+            .bind(&check_url)
+            .bind(source.id)
+            .execute(&self.db)
+            .await?;
+        let result = result.map(|(counts, errors, _)| (counts, errors));
         let (status, error, counts) = match result {
             Ok((counts, errors)) if errors.is_empty() => ("done", None, counts),
             Ok((counts, errors)) => {
@@ -271,8 +283,8 @@ impl Scanner {
         source_id: i64,
         recipe: &Recipe,
         plan: &SearchPlan,
-    ) -> anyhow::Result<(Counts, Vec<String>)> {
-        let client = recipe::client();
+    ) -> anyhow::Result<(Counts, Vec<String>, Option<String>)> {
+        let client = recipe::Fetcher::new(Some(self.browser.clone()));
         let searches = if recipe.is_feed() {
             feed_searches(plan, recipe)
         } else {
@@ -285,6 +297,7 @@ impl Scanner {
         // only when no search of the scan found anything at all.
         let mut empty = Vec::new();
         let mut any_listings = false;
+        let mut check = None;
         'searches: for (i, search) in searches.iter().enumerate() {
             let mut worked = false;
             for page in 0..recipe.pages() {
@@ -299,6 +312,12 @@ impl Scanner {
                     Err(e) if e.maybe_empty => {
                         empty.push(e.message);
                         break;
+                    }
+                    // Every other search would meet the same check.
+                    Err(e) if e.needs_person.is_some() => {
+                        errors.push(e.message);
+                        check = e.needs_person;
+                        break 'searches;
                     }
                     Err(e) => {
                         errors.push(e.message);
@@ -346,7 +365,7 @@ impl Scanner {
         } else {
             errors.extend(empty);
         }
-        Ok((counts, errors))
+        Ok((counts, errors, check))
     }
 
     /// Queues a triage task when new listings wait and none runs.

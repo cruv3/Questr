@@ -36,9 +36,17 @@ it finds listings.
 2. **An HTML page** whose listings are plain links in the HTML (server
    rendered). Then the recipe is the results address plus a regular
    expression that matches every listing link and nothing else.
-3. Neither works (only with JavaScript, behind a login, a bot check that
-   blocks curl): call `report_blocked` with what you found, and end. Do not
-   try to get around bot checks or logins.
+   A site that refuses curl with an "Access Denied" (HTTP 403) or a bot
+   check that a normal browser passes by itself (Anubis, Cloudflare's
+   "Just a moment") can still have an HTML recipe: Questr reads such pages
+   in its own browser. Work out the result address and the listing links
+   from what you can see (the home page, links in sitemaps, a web search
+   for the site's job addresses) and save the recipe; Questr's answer lists
+   the links it saw on the page, so you can fix `linkPattern` from there.
+3. Neither works (only with JavaScript and no API, behind a login, a
+   captcha a person must solve): call `report_blocked` with what you found,
+   and end. Do not try to get around bot checks or logins with curl
+   tricks.
 
 ## 3. Save the recipe
 

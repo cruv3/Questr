@@ -23,6 +23,7 @@ import { useLiveEvents } from '../api/events';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { formatBytes, formatDuration, nowSeconds } from '../lib/format';
 import { useLogsSeen } from '../lib/logsSeen';
+import { siteChecks } from '../lib/siteChecks';
 import { Logo } from './Logo';
 
 type NavEntry = { to: string; label: string; icon: LucideIcon; attention?: boolean; problem?: boolean };
@@ -68,6 +69,7 @@ export function AppLayout() {
   const failed = useQuery({ queryKey: ['run', 'failed'], queryFn: api.failedRuns });
   const mail = useQuery({ queryKey: ['mail', 'open'], queryFn: api.openEmails });
   const approvals = useQuery({ queryKey: ['approvals'], queryFn: api.approvals });
+  const sources = useQuery({ queryKey: ['sources'], queryFn: api.sources });
   const status = useQuery({ queryKey: ['status'], queryFn: api.status, refetchInterval: 5000 });
   const logsSeen = useLogsSeen();
   const newProblem = (status.data?.lastProblemAt ?? 0) > logsSeen;
@@ -76,7 +78,8 @@ export function AppLayout() {
     (requests.data?.length ?? 0) +
     (failed.data?.length ?? 0) +
     (mail.data?.length ?? 0) +
-    (approvals.data?.length ?? 0);
+    (approvals.data?.length ?? 0) +
+    siteChecks(sources.data?.sources).length;
   const openIdeas = ideas.data?.ideas.filter((i) => i.status === 'open').length ?? 0;
   const running = activity.data?.running.length ?? 0;
   const setupOpen = !!setup.data && !setup.data.finished;

@@ -6,8 +6,8 @@
 //! Every recipe is checked by running it: it counts only when it finds
 //! listings.
 
-use std::collections::BTreeMap;
-use std::sync::LazyLock;
+use std::collections::{BTreeMap, HashSet};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use regex::Regex;
@@ -15,12 +15,16 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::browser::{self, Browser};
+
 /// Result pages read per search, at most.
 pub const MAX_PAGES: u32 = 5;
 const DEFAULT_PAGES: u32 = 2;
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 /// Pauses before trying a failed request again.
 const RETRY_DELAYS: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(5)];
+/// How long a page may take in Questr's browser, bot check included.
+const BROWSER_WAIT: Duration = Duration::from_secs(45);
 pub(crate) const USER_AGENT: &str =
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
 
@@ -227,6 +231,9 @@ pub struct FetchError {
     /// HTML page without a single listing link) rather than a broken
     /// recipe. Many sites answer so when nothing matches one term.
     pub maybe_empty: bool,
+    /// The page shows a check that a person has to pass in Questr's
+    /// browser: this address.
+    pub needs_person: Option<String>,
 }
 
 impl std::fmt::Display for FetchError {
@@ -240,16 +247,127 @@ impl From<String> for FetchError {
         FetchError {
             message,
             maybe_empty: false,
+            needs_person: None,
         }
     }
 }
 
+/// Reads result pages: over plain HTTP, and through Questr's browser for a
+/// site that refuses plain requests (an "Access Denied", a bot check such as
+/// Anubis or Cloudflare's "Just a moment" that a normal browser passes).
+pub struct Fetcher {
+    client: reqwest::Client,
+    browser: Option<Arc<Browser>>,
+    /// Hosts that refused plain requests in this run: their next pages go
+    /// through the browser straight away.
+    blocked: Mutex<HashSet<String>>,
+}
+
+impl Fetcher {
+    /// `browser`: None reads over plain HTTP only.
+    pub fn new(browser: Option<Arc<Browser>>) -> Self {
+        Self {
+            client: client(),
+            browser,
+            blocked: Mutex::new(HashSet::new()),
+        }
+    }
+
+    /// Whether a page of this host was read through the browser.
+    pub fn used_browser(&self) -> bool {
+        !self.blocked.lock().unwrap().is_empty()
+    }
+}
+
+/// The answer refuses the request rather than answering it.
+fn refused(status: reqwest::StatusCode, text: &str) -> bool {
+    use reqwest::StatusCode;
+    matches!(
+        status,
+        StatusCode::FORBIDDEN
+            | StatusCode::UNAUTHORIZED
+            | StatusCode::TOO_MANY_REQUESTS
+            | StatusCode::SERVICE_UNAVAILABLE
+    ) && text.len() < 200_000
+        || browser::looks_like_check(text)
+}
+
 /// Fetches one result page and reads its listings.
 pub async fn fetch_page(
-    client: &reqwest::Client,
+    fetcher: &Fetcher,
     recipe: &Recipe,
     address: &str,
 ) -> Result<Vec<Listing>, FetchError> {
+    let host = reqwest::Url::parse(address)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_string))
+        .unwrap_or_default();
+    let known_blocked = fetcher.blocked.lock().unwrap().contains(&host);
+    let (status, final_url, text) = if known_blocked {
+        (
+            reqwest::StatusCode::OK,
+            reqwest::Url::parse(address).map_err(|e| format!("{address}: {e}"))?,
+            String::new(),
+        )
+    } else {
+        fetch_http(&fetcher.client, recipe, address).await?
+    };
+    let via_browser = known_blocked || (recipe.format == Format::Html && refused(status, &text));
+    let (status, final_url, text) = match (&fetcher.browser, via_browser) {
+        (Some(browser), true) => {
+            let (href, html) = browser
+                .load_html(address, BROWSER_WAIT)
+                .await
+                .map_err(|e| FetchError {
+                    message: format!("{e:#}"),
+                    maybe_empty: false,
+                    needs_person: e.downcast_ref::<browser::CheckRemains>().map(|c| c.url.clone()),
+                })?;
+            fetcher.blocked.lock().unwrap().insert(host);
+            let url = reqwest::Url::parse(&href).unwrap_or(final_url);
+            (reqwest::StatusCode::OK, url, html)
+        }
+        _ => (status, final_url, text),
+    };
+    let how = if via_browser && fetcher.browser.is_some() {
+        " (read in Questr's browser: the site refuses plain requests)"
+    } else {
+        ""
+    };
+    if !status.is_success() {
+        return Err(FetchError {
+            message: format!(
+                "{address}: HTTP {status}. Start of the answer: {}",
+                snippet(&text, 300)
+            ),
+            maybe_empty: status == reqwest::StatusCode::NOT_FOUND,
+            needs_person: None,
+        });
+    }
+    match recipe.format {
+        Format::Json => {
+            let value: Value = serde_json::from_str(&text).map_err(|e| {
+                format!(
+                    "{address}: the answer is not JSON ({e}). Start: {}",
+                    snippet(&text, 300)
+                )
+            })?;
+            Ok(parse_json(recipe, &value)?)
+        }
+        Format::Html => parse_html(recipe, &final_url, &text).map_err(|message| FetchError {
+            message: format!("{address}{how}: {message}"),
+            maybe_empty: true,
+            needs_person: None,
+        }),
+    }
+}
+
+/// One GET over plain HTTP, tried again after a server error.
+async fn fetch_http(
+    client: &reqwest::Client,
+    recipe: &Recipe,
+    address: &str,
+) -> Result<(reqwest::StatusCode, reqwest::Url, String), FetchError> {
     let mut request = client.get(address);
     for (key, value) in &recipe.headers {
         request = request.header(key, value);
@@ -292,31 +410,7 @@ pub async fn fetch_page(
     if body.len() > MAX_BYTES {
         return Err(format!("{address}: the answer is larger than 8 MB").into());
     }
-    let text = String::from_utf8_lossy(&body);
-    if !status.is_success() {
-        return Err(FetchError {
-            message: format!(
-                "{address}: HTTP {status}. Start of the answer: {}",
-                snippet(&text, 300)
-            ),
-            maybe_empty: status == reqwest::StatusCode::NOT_FOUND,
-        });
-    }
-    match recipe.format {
-        Format::Json => {
-            let value: Value = serde_json::from_str(&text).map_err(|e| {
-                format!(
-                    "{address}: the answer is not JSON ({e}). Start: {}",
-                    snippet(&text, 300)
-                )
-            })?;
-            Ok(parse_json(recipe, &value)?)
-        }
-        Format::Html => parse_html(recipe, &final_url, &text).map_err(|message| FetchError {
-            message: format!("{address}: {message}"),
-            maybe_empty: true,
-        }),
-    }
+    Ok((status, final_url, String::from_utf8_lossy(&body).into_owned()))
 }
 
 /// Reads the listings of a JSON answer.
@@ -747,7 +841,7 @@ mod live {
                 },
                 0,
             );
-            listings = fetch_page(&client(), recipe, &address).await.unwrap();
+            listings = fetch_page(&Fetcher::new(None), recipe, &address).await.unwrap();
             println!("{address}: {} listings", listings.len());
             for l in listings.iter().take(3) {
                 println!("  {l:?}");
@@ -788,6 +882,50 @@ mod live {
                 if recipe.fields.remote.is_some() {
                     assert!(listings.iter().any(|l| l.remote == Some(true)), "{}", preset.name);
                 }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod browser_live {
+    use super::*;
+
+    /// Sites that refuse plain requests, read through Chrome.
+    /// `CHROME_BIN=chromium QUESTR_DATA_DIR=/tmp/x cargo test -- --ignored refusing_sites --nocapture`
+    #[tokio::test]
+    #[ignore = "needs Chrome and the network"]
+    async fn refusing_sites_are_read_in_the_browser() {
+        let config = crate::config::Config::from_env().unwrap();
+        let fetcher = Fetcher::new(Some(Browser::new(&config)));
+        let stepstone: Recipe = serde_json::from_str(
+            r#"{"url":"https://www.stepstone.de/jobs/{query}/in-{location}?radius={radius}&sort=2&action=sort_publish&page={page}","format":"html","linkPattern":"^https://www\\.stepstone\\.de/stellenangebote--.+--\\d+-inline\\.html","firstPage":1}"#,
+        )
+        .unwrap();
+        let heise: Recipe = serde_json::from_str(
+            r#"{"url":"https://jobs.heise.de/search?q={query}&loc={location}&r={radius}","format":"html","linkPattern":"^https://jobs\\.heise\\.de/.+"}"#,
+        )
+        .unwrap();
+        let search = Search {
+            query: "Softwareentwickler".into(),
+            location: "Regensburg".into(),
+            radius_km: 50,
+            remote: false,
+        };
+        for recipe in [&stepstone, &heise] {
+            let address = recipe.address(&search, 0);
+            match fetch_page(&fetcher, recipe, &address).await {
+                Ok(l) => {
+                    println!(
+                        "{address}: {} listings, browser: {}",
+                        l.len(),
+                        fetcher.used_browser()
+                    );
+                    for x in l.iter().take(5) {
+                        println!("  {} {}", x.title, x.url);
+                    }
+                }
+                Err(e) => println!("{address}: ERROR {e}"),
             }
         }
     }

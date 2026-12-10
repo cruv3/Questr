@@ -217,6 +217,31 @@ impl Browser {
         Ok(res["targetId"].as_str().unwrap_or("").to_string())
     }
 
+    /// Loads a page in a background tab, the way a person's browser would,
+    /// and returns its final address and HTML. Waits up to `wait` for a
+    /// check in front of the page (one a normal browser passes by itself,
+    /// such as Anubis or Cloudflare's "Just a moment") to go away.
+    pub async fn load_html(self: &Arc<Self>, url: &str, wait: Duration) -> anyhow::Result<(String, String)> {
+        let _lease = self.lease();
+        let cdp = self.ensure().await?;
+        let created = cdp
+            .call(
+                "Target.createTarget",
+                json!({ "url": "about:blank", "background": true }),
+                None,
+            )
+            .await?;
+        let target = created["targetId"].as_str().unwrap_or("").to_string();
+        let result = read_page(&cdp, &target, url, wait).await;
+        if let Err(err) = cdp
+            .call("Target.closeTarget", json!({ "targetId": target }), None)
+            .await
+        {
+            tracing::debug!("cannot close tab {target}: {err:#}");
+        }
+        result
+    }
+
     async fn start_chrome(&self) -> anyhow::Result<(Child, String)> {
         std::fs::create_dir_all(&self.profile_dir)
             .with_context(|| format!("cannot create {}", self.profile_dir.display()))?;
@@ -280,6 +305,98 @@ impl Browser {
         });
         Ok((child, ws_url))
     }
+}
+
+async fn read_page(cdp: &Cdp, target: &str, url: &str, wait: Duration) -> anyhow::Result<(String, String)> {
+    let attached = cdp
+        .call(
+            "Target.attachToTarget",
+            json!({ "targetId": target, "flatten": true }),
+            None,
+        )
+        .await?;
+    let session = attached["sessionId"]
+        .as_str()
+        .context("no session for the tab")?
+        .to_string();
+    cdp.call("Page.navigate", json!({ "url": url }), Some(&session))
+        .await?;
+    let deadline = Instant::now() + wait;
+    let mut settled = false;
+    loop {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        // Fails while the page navigates (a check passing reloads it).
+        let state = cdp
+            .call(
+                "Runtime.evaluate",
+                json!({
+                    "expression": "JSON.stringify([document.readyState, location.href, document.documentElement.outerHTML])",
+                    "returnByValue": true,
+                }),
+                Some(&session),
+            )
+            .await
+            .ok()
+            .and_then(|r| r["result"]["value"].as_str().map(str::to_string))
+            .and_then(|s| serde_json::from_str::<(String, String, String)>(&s).ok());
+        let timed_out = Instant::now() > deadline;
+        match state {
+            Some((ready, href, html)) if ready == "complete" && !looks_like_check(&html) => {
+                // One more second for scripts that fill in the list.
+                if settled || timed_out {
+                    return Ok((href, html));
+                }
+                settled = true;
+            }
+            Some((_, href, html)) if timed_out => {
+                if looks_like_check(&html) {
+                    return Err(CheckRemains { url: url.to_string() }.into());
+                }
+                return Ok((href, html));
+            }
+            _ if timed_out => bail!("{url}: the page did not load in Questr's browser"),
+            _ => settled = false,
+        }
+    }
+}
+
+/// A check in front of a page that did not go away in Questr's browser: a
+/// person has to pass it (usually a captcha).
+#[derive(Debug)]
+pub struct CheckRemains {
+    pub url: String,
+}
+
+impl std::fmt::Display for CheckRemains {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}: the site shows a check (a captcha or \"are you human\") that a person has to pass in Questr's browser",
+            self.url
+        )
+    }
+}
+
+impl std::error::Error for CheckRemains {}
+
+/// The page is a bot check in front of the real one, not the page itself.
+pub fn looks_like_check(html: &str) -> bool {
+    let head: String = html.chars().take(20_000).collect::<String>().to_lowercase();
+    [
+        // Anubis
+        "anubis_challenge",
+        "making sure you&#39;re not a bot",
+        "making sure you're not a bot",
+        // Cloudflare
+        "<title>just a moment...</title>",
+        "<title>attention required! | cloudflare</title>",
+        "_cf_chl_opt",
+        // DataDome, PerimeterX
+        "captcha-delivery.com",
+        "px-captcha",
+    ]
+    .iter()
+    .any(|marker| head.contains(marker))
 }
 
 /// A desktop user agent for the installed Chrome version.

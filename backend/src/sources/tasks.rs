@@ -647,13 +647,27 @@ async fn save_recipe(app: &AppState, ctx: &TaskContext, args: Value) -> anyhow::
             ..searches[0].clone()
         });
     }
-    let client = recipe::client();
+    let client = recipe::Fetcher::new(Some(app.browser.clone()));
     let mut found: Vec<Listing> = Vec::new();
     let mut report = String::new();
     for search in &searches {
         let address = a.recipe.address(search, 0);
         let label = if search.remote { "remote search" } else { "search" };
         match recipe::fetch_page(&client, &a.recipe, &address).await {
+            Err(e) if e.needs_person.is_some() => {
+                sqlx::query("UPDATE sources SET check_url = ? WHERE id = ?")
+                    .bind(&e.needs_person)
+                    .bind(ctx.source_id)
+                    .execute(&app.db)
+                    .await?;
+                app.events.send(Event::SourcesChanged);
+                return Ok(tool_text(
+                    format!(
+                        "Check {checks} of {MAX_CHECKS} failed ({label}): {e}\nNothing was saved. Questr asks the user to pass the check in its browser. Call report_blocked saying the site shows a check the user has to pass once, then end; the user learns the site again afterwards."
+                    ),
+                    true,
+                ));
+            }
             Err(e) => {
                 return Ok(tool_text(
                     format!("Check {checks} of {MAX_CHECKS} failed ({label}): {e}\nNothing was saved."),
@@ -693,7 +707,7 @@ async fn save_recipe(app: &AppState, ctx: &TaskContext, args: Value) -> anyhow::
     .filter(|(_, none)| *none)
     .map(|(name, _)| name)
     .collect();
-    sqlx::query("UPDATE sources SET recipe = ?, name = ?, learned_places = ?, updated_at = ? WHERE id = ?")
+    sqlx::query("UPDATE sources SET recipe = ?, name = ?, learned_places = ?, check_url = NULL, updated_at = ? WHERE id = ?")
         .bind(serde_json::to_string(&a.recipe)?)
         .bind(a.name.trim())
         .bind(serde_json::to_string(&plan.places)?)
@@ -711,9 +725,14 @@ async fn save_recipe(app: &AppState, ctx: &TaskContext, args: Value) -> anyhow::
             missing.join(" or ")
         )
     };
+    let open_one = if client.used_browser() {
+        "The site refuses plain requests, so Questr read it in its browser and will do so on every search; curl may not see the listings."
+    } else {
+        "Open one listing link with curl to make sure it shows the posting."
+    };
     Ok(tool_text(
         format!(
-            "Saved. Check {checks} of {MAX_CHECKS} passed.{report}{hint}\nOpen one listing link with curl to make sure it shows the posting. If the listings fit the search, end with a one-line summary. If not, fix the recipe and save again."
+            "Saved. Check {checks} of {MAX_CHECKS} passed.{report}{hint}\n{open_one} If the listings fit the search, end with a one-line summary. If not, fix the recipe and save again."
         ),
         false,
     ))

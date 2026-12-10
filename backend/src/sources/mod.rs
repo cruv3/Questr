@@ -233,6 +233,9 @@ pub struct SourceView {
     pub kind: SourceKind,
     pub status: SourceStatus,
     pub status_detail: Option<String>,
+    /// A page of the site that shows a check (a captcha) only the user can
+    /// pass in Questr's browser.
+    pub check_url: Option<String>,
     pub enabled: bool,
     /// What the recipe's author noted about the site.
     pub notes: Option<String>,
@@ -281,6 +284,7 @@ pub struct SourceRow {
     pub recipe: Option<String>,
     pub status: String,
     pub status_detail: Option<String>,
+    pub check_url: Option<String>,
     pub enabled: bool,
     pub interval_hours: Option<i64>,
     pub next_scan_at: Option<i64>,
@@ -295,7 +299,8 @@ impl SourceRow {
     }
 }
 
-pub const SOURCE_SELECT: &str = "SELECT id, name, url, kind, recipe, status, status_detail, enabled,
+pub const SOURCE_SELECT: &str =
+    "SELECT id, name, url, kind, recipe, status, status_detail, check_url, enabled,
     interval_hours, next_scan_at FROM sources";
 
 pub async fn source(db: &SqlitePool, id: i64) -> anyhow::Result<Option<SourceRow>> {
@@ -381,6 +386,7 @@ pub async fn source_views(db: &SqlitePool) -> anyhow::Result<Vec<SourceView>> {
             } else {
                 row.status_detail.clone()
             },
+            check_url: row.check_url.clone(),
             enabled: row.enabled,
             notes: recipe.as_ref().map(|r| r.notes.clone()).filter(|n| !n.is_empty()),
             method: recipe
@@ -847,7 +853,7 @@ pub async fn update(
             ));
         }
         sqlx::query(
-            "UPDATE sources SET kind = 'browser', status = 'active', status_detail = NULL,
+            "UPDATE sources SET kind = 'browser', status = 'active', status_detail = NULL, check_url = NULL,
                  interval_hours = COALESCE(interval_hours, 24), next_scan_at = ?, updated_at = ? WHERE id = ?",
         )
         .bind(now())

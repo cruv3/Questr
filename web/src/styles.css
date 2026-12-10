@@ -1022,6 +1022,8 @@ button.learn { width: 100%; display: inline-flex; justify-content: center; align
 .failed-list { display: flex; flex-direction: column; gap: 10px; }
 .failed-list h2 { margin: 6px 0 2px; }
 .request-card.failed { border-left-color: var(--error); }
+.site-check { display: flex; align-items: center; gap: 10px; margin: 8px 0; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--warn) 10%, transparent); border-left: 3px solid var(--warn); }
+.site-check p { margin: 0; flex: 1; }
 
 /* ---- Mail ---- */
 .email-cards h2 { margin: 6px 0 8px; }

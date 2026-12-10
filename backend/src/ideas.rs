@@ -503,7 +503,7 @@ pub async fn call(app: &AppState, task_id: i64, name: &str, args: Value) -> anyh
             if a.terms.is_empty() || a.terms.len() > terms::MAX_CHECK {
                 return Ok(tool_text(format!("Pass 1 to {} terms.", terms::MAX_CHECK), true));
             }
-            match terms::check(db, &a.terms).await {
+            match terms::check(db, &app.browser, &a.terms).await {
                 Ok(checks) => Ok(tool_text(serde_json::to_string_pretty(&checks)?, false)),
                 Err(e) => Ok(tool_text(format!("{e:#}"), true)),
             }

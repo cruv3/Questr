@@ -4,7 +4,12 @@ import type { SourceKind } from "./SourceKind";
 import type { SourceStatus } from "./SourceStatus";
 import type { TaskView } from "./TaskView";
 
-export type SourceView = { id: number, name: string, url: string, kind: SourceKind, status: SourceStatus, statusDetail: string | null, enabled: boolean, 
+export type SourceView = { id: number, name: string, url: string, kind: SourceKind, status: SourceStatus, statusDetail: string | null, 
+/**
+ * A page of the site that shows a check (a captcha) only the user can
+ * pass in Questr's browser.
+ */
+checkUrl: string | null, enabled: boolean, 
 /**
  * What the recipe's author noted about the site.
  */

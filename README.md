@@ -124,7 +124,7 @@ posting calls them optional.
 
 | Page | What it is for |
 |---|---|
-| **Needs you** | Look here first: questions from a running application (a fact, a login, a captcha), jobs ready to apply (when Applying is *After approval*), replies from companies (let Questr answer them with your instruction), failed runs with **Retry**. |
+| **Needs you** | Look here first: questions from a running application (a fact, a login, a captcha), jobs ready to apply (when Applying is *After approval*), replies from companies (let Questr answer them with your instruction), job sites that stopped at a captcha (**Solve in the browser**, then **Search again**), failed runs with **Retry**. |
 | **Jobs** | Every job Questr found, best matches first. Open one to see why it scored as it did, write the documents, or apply. **Apply with Questr** fills in and submits the form; **Fill in only** leaves the submit to you. Mark jobs you applied to by hand as **Applied**. |
 | **Activity** | What the agents do right now, with a live log, and what they did in the last 24 hours. |
 | **Assistant** | A chat for anything else: "make my CV shorter", "add Python to my skills", "write a reply to this mail". |

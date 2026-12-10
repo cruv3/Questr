@@ -1,21 +1,26 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { BellOff, CircleX, EyeOff, PenLine, RotateCcw, Send, ThumbsDown } from 'lucide-react';
+import { BellOff, CircleX, EyeOff, Globe, PenLine, RotateCcw, Send, ShieldAlert, ThumbsDown } from 'lucide-react';
 import type { ApplyMode } from '../api/generated/ApplyMode';
 import type { JobSummary } from '../api/generated/JobSummary';
 import { Link } from 'react-router';
 import { api } from '../api/client';
 import type { RunCard } from '../api/generated/RunCard';
+import type { SourceView } from '../api/generated/SourceView';
 import { EmailCard } from '../components/EmailCard';
 import { EmptyState, PageHeader } from '../components/Page';
 import { RequestCard } from '../components/RequestCard';
 import { timeAgo } from '../lib/format';
 import { STEP_LABEL, jobTitle } from '../lib/labels';
+import { siteChecks } from '../lib/siteChecks';
+import { useOpenInBrowser } from '../lib/useOpenInBrowser';
 
 export function NeedsYouPage() {
   const requests = useQuery({ queryKey: ['requests'], queryFn: api.requests });
   const failed = useQuery({ queryKey: ['run', 'failed'], queryFn: api.failedRuns });
   const mail = useQuery({ queryKey: ['mail', 'open'], queryFn: api.openEmails });
   const approvals = useQuery({ queryKey: ['approvals'], queryFn: api.approvals });
+  const sources = useQuery({ queryKey: ['sources'], queryFn: api.sources });
+  const checks = siteChecks(sources.data?.sources);
   const ready = approvals.data ?? [];
   const open = requests.data ?? [];
   const runs = failed.data ?? [];
@@ -25,12 +30,12 @@ export function NeedsYouPage() {
     <>
       <PageHeader
         title="Needs you"
-        description="What waits for you: logins, captchas, questions and forms to check while Questr applies, jobs ready to apply to, mail from employers, and work that failed."
+        description="What waits for you: logins, captchas, questions and forms to check while Questr applies, job sites behind a check, jobs ready to apply to, mail from employers, and work that failed."
       />
       {(requests.error ?? failed.error ?? mail.error) && (
         <p className="error">{(requests.error ?? failed.error ?? mail.error)?.message}</p>
       )}
-      {open.length === 0 && runs.length === 0 && emails.length === 0 && ready.length === 0 ? (
+      {open.length === 0 && runs.length === 0 && emails.length === 0 && ready.length === 0 && checks.length === 0 ? (
         <EmptyState icon={BellOff} title="Nothing waits for you">
           When an agent fills in an application and needs a login, a captcha solved or a fact that is not in your
           profile, it asks here and waits. Mail from employers that needs an answer and failed work show up here too.
@@ -41,6 +46,13 @@ export function NeedsYouPage() {
             <div className="request-list">
               {open.map((r) => (
                 <RequestCard key={r.id} request={r} />
+              ))}
+            </div>
+          )}
+          {checks.length > 0 && (
+            <div className="request-list">
+              {checks.map((s) => (
+                <SiteCheckCard key={s.id} source={s} />
               ))}
             </div>
           )}
@@ -78,6 +90,36 @@ export function NeedsYouPage() {
         </>
       )}
     </>
+  );
+}
+
+/** A job site whose search stopped at a captcha: solve it in the browser, then search again. */
+function SiteCheckCard({ source: s }: { source: SourceView }) {
+  const openInBrowser = useOpenInBrowser();
+  const learned = !!s.method;
+  const again = useMutation({ mutationFn: () => (learned ? api.scanNow(s.id) : api.learnSource(s.id)) });
+  return (
+    <div className="request-card">
+      <div className="request-head">
+        <ShieldAlert size={16} />
+        <strong>{s.name} shows a check</strong>
+      </div>
+      <p>
+        The site asks for a captcha or an "are you human" check that Questr's browser cannot pass by itself. Solve it
+        once in the browser; the site then usually lets Questr search for a while.
+      </p>
+      <div className="request-actions">
+        <button className="primary" disabled={openInBrowser.isPending} onClick={() => openInBrowser.mutate(s.checkUrl!)}>
+          <Globe size={14} /> Solve in the browser
+        </button>
+        <button disabled={again.isPending || again.isSuccess} onClick={() => again.mutate()}>
+          <RotateCcw size={14} /> {again.isSuccess ? 'Started' : learned ? 'Search again' : 'Learn again'}
+        </button>
+      </div>
+      {(openInBrowser.error ?? again.error) && (
+        <p className="error small">{(openInBrowser.error ?? again.error)?.message}</p>
+      )}
+    </div>
   );
 }
 

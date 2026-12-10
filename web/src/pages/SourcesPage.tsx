@@ -15,7 +15,7 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
-import { Link, useNavigate } from 'react-router';
+import { Link } from 'react-router';
 import { api } from '../api/client';
 import type { MailView } from '../api/generated/MailView';
 import type { Place } from '../api/generated/Place';
@@ -28,6 +28,7 @@ import { PageHeader } from '../components/Page';
 import { TaskLog } from '../components/TaskLog';
 import { nowSeconds, timeAgo } from '../lib/format';
 import { useNow } from '../lib/useNow';
+import { useOpenInBrowser } from '../lib/useOpenInBrowser';
 
 export function SourcesPage() {
   const query = useQuery({ queryKey: ['sources'], queryFn: api.sources });
@@ -370,13 +371,8 @@ function SourceCard({ source: s, hasTerms }: { source: SourceView; hasTerms: boo
   const useBrowser = useMutation({ mutationFn: () => api.updateSource(s.id, { useBrowser: true }) });
   const scan = useMutation({ mutationFn: () => api.scanNow(s.id) });
   const remove = useMutation({ mutationFn: () => api.deleteSource(s.id) });
-  const navigate = useNavigate();
-  // Open the site in Questr's browser, then show that tab on the Browser page.
-  const login = useMutation({
-    mutationFn: () => api.openTab(s.url),
-    onSuccess: ({ targetId }) => navigate(`/browser?tab=${encodeURIComponent(targetId)}`),
-  });
-  const error = toggle.error ?? learn.error ?? useBrowser.error ?? scan.error ?? remove.error ?? login.error;
+  const openInBrowser = useOpenInBrowser();
+  const error = toggle.error ?? learn.error ?? useBrowser.error ?? scan.error ?? remove.error ?? openInBrowser.error;
   const scan_ = s.lastScan;
   const isWeb = s.kind === 'web_search';
   const isEmail = s.kind === 'email';
@@ -449,8 +445,8 @@ function SourceCard({ source: s, hasTerms }: { source: SourceView; hasTerms: boo
           {s.kind === 'browser' && s.statusDetail && (
             <button
               className="quiet"
-              disabled={login.isPending}
-              onClick={() => login.mutate()}
+              disabled={openInBrowser.isPending}
+              onClick={() => openInBrowser.mutate(s.url)}
               title="Open this site in Questr's browser to log in"
             >
               <Globe size={14} /> Log in
@@ -467,6 +463,17 @@ function SourceCard({ source: s, hasTerms }: { source: SourceView; hasTerms: boo
       </div>
 
       {s.statusDetail && <p className={s.status === 'failed' ? 'error small' : 'muted small'}>{s.statusDetail}</p>}
+      {s.checkUrl && (
+        <div className="site-check">
+          <p className="small">
+            The site shows a check (a captcha or "are you human") that Questr's browser cannot pass by itself. Solve it
+            once in the browser, then {s.method ? 'search' : 'learn the site'} again.
+          </p>
+          <button className="quiet" disabled={openInBrowser.isPending} onClick={() => openInBrowser.mutate(s.checkUrl!)}>
+            <Globe size={14} /> Solve in the browser
+          </button>
+        </div>
+      )}
       {s.notes && <p className="muted small">{s.notes}</p>}
       {isEmail && s.enabled && (
         <p className="muted small">

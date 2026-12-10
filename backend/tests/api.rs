@@ -1294,9 +1294,13 @@ async fn search_terms_are_checked_against_the_sources() {
         .await
         .unwrap();
 
-    let checks = terms::check(db, &["Software Developer".into(), "Informatiker".into()])
-        .await
-        .unwrap();
+    let checks = terms::check(
+        db,
+        &state.browser,
+        &["Software Developer".into(), "Informatiker".into()],
+    )
+    .await
+    .unwrap();
     let info = &checks[1];
     assert_eq!(info.term, "Informatiker");
     assert_eq!(info.found, 3, "the excluded posting is not counted");
