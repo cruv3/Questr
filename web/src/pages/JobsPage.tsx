@@ -155,6 +155,14 @@ export function JobsPage() {
                           <span className={`pill response-${job.response}`}>{RESPONSE_LABEL[job.response] ?? job.response}</span>
                         ) : job.status === 'applied' ? (
                           <span className="pill run-done">Applied</span>
+                        ) : job.status === 'triaging' ? (
+                          <span className="pill run-running" title="A quick look sorts out jobs that clearly do not fit">
+                            Sorting
+                          </span>
+                        ) : job.status === 'new' ? (
+                          <span className="pill" title="A quick look sorts out jobs that clearly do not fit; scoring comes after it">
+                            Waiting to be sorted
+                          </span>
                         ) : (
                           // A finished run needs no word: the score shows it. Only work in
                           // progress and failures are worth a glance.
@@ -186,6 +194,9 @@ export function JobsPage() {
 }
 
 const busy = (j: JobSummary) => j.lastRunStatus === 'queued' || j.lastRunStatus === 'running';
+/** New listings get a quick look first that sorts out clear misfits; only
+ * after it can a job be scored. */
+const sorting = (j: JobSummary) => j.status === 'new' || j.status === 'triaging';
 
 /** Work on every job of a tab at once: score the unscored ones, score
  * again after a profile change, apply to all matches. */
@@ -203,6 +214,11 @@ function BulkActions({ tab, jobs }: { tab: Tab; jobs: JobSummary[] }) {
   const apply = useMutation({ mutationFn: api.applyMatches, onSuccess: done('queued to apply') });
   const idle = jobs.filter((j) => !busy(j) && (tab !== 'unscored' || j.status === 'found'));
   const error = score.error ?? apply.error;
+  const waiting = tab === 'unscored' ? jobs.filter(sorting).length : 0;
+  const hint =
+    waiting > 0
+      ? `${waiting} new listing${waiting === 1 ? ' is' : 's are'} sorted first: Questr drops the ones that clearly do not fit, then scores the rest.`
+      : null;
 
   let buttons: ReactNode = null;
   if (tab === 'unscored') {
@@ -241,7 +257,9 @@ function BulkActions({ tab, jobs }: { tab: Tab; jobs: JobSummary[] }) {
   return (
     <>
       {buttons}
-      {(error || note) && <p className={`bulk-note ${error ? 'error' : 'muted'} small`}>{error?.message ?? note}</p>}
+      {(error || note || hint) && (
+        <p className={`bulk-note ${error ? 'error' : 'muted'} small`}>{error?.message ?? note ?? hint}</p>
+      )}
     </>
   );
 }
@@ -563,5 +581,6 @@ function Runs({ detail }: { detail: JobDetail }) {
 /** Whether the status column has something to say for this job. */
 function hasStatus(job: JobSummary): boolean {
   if (job.status === 'skipped' || job.status === 'dismissed' || job.status === 'applied') return true;
+  if (sorting(job)) return true;
   return !!job.lastRunStatus && job.lastRunStatus !== 'done';
 }
