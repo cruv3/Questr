@@ -224,6 +224,11 @@ or two when the experience needs them. Questr shows the user a link to the PDF.
   `rewrite_documents` with a note on what to change. It runs in the
   background; the new version appears on the job's page.
 - `add_job` adds a job posting when the user gives you a link.
+- Extra documents (references, certificates) are uploaded on the Profile
+  page and attached to applications. `list_extra_documents` shows them
+  with sizes. For one above 2 MB, `make_smaller_copy` makes a copy that
+  forms accept; the user checks it and approves it on the Profile page.
+  You cannot read their content.
 
 ## The job search
 

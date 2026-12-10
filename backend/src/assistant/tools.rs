@@ -94,6 +94,13 @@ pub struct SetJobRulesArgs {
     rules: Vec<crate::setup::JobRule>,
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ExtraDocumentArgs {
+    /// The extra document's id, from list_extra_documents.
+    document_id: i64,
+}
+
 pub fn tools() -> Vec<Value> {
     vec![
         json!({
@@ -130,6 +137,16 @@ pub fn tools() -> Vec<Value> {
             "name": "rewrite_documents",
             "description": "Have Questr write the cover letter and/or CV of a job: the first version when the user wants to apply, or a new version. Update the profile first if the user's wish should hold for all jobs (for example the writing style); use the note for this job only.",
             "inputSchema": schema_of::<RewriteArgs>(),
+        }),
+        json!({
+            "name": "list_extra_documents",
+            "description": "The extra documents the user uploaded on the Profile page (references, certificates, transcripts), which applications attach: id, label, size, whether it is above the 2 MB many forms allow, and its smaller copy if there is one.",
+            "inputSchema": empty_schema(),
+        }),
+        json!({
+            "name": "make_smaller_copy",
+            "description": "Make a smaller copy of an extra document above 2 MB, so forms that take at most 2 MB accept it. Images get a lower resolution; text stays sharp. The user sees a link to the copy in the chat; applications use it only after the user opened it and approved it on the Profile page.",
+            "inputSchema": schema_of::<ExtraDocumentArgs>(),
         }),
         json!({
             "name": "get_search_plan",
@@ -173,6 +190,8 @@ pub async fn call(app: &AppState, chat_id: i64, name: &str, args: Value) -> anyh
         "add_job" => add_job(app, args).await,
         "rewrite_documents" => rewrite_documents(app, args).await,
         "save_general_cv" => save_general_cv(app, chat_id, args).await,
+        "list_extra_documents" => list_extra_documents(app).await,
+        "make_smaller_copy" => make_smaller_copy(app, chat_id, args).await,
         "get_search_plan" => get_search_plan(app).await,
         "search_sources" => search_sources(app, args).await,
         "set_source_enabled" => set_source_enabled(app, args).await,
@@ -442,6 +461,88 @@ async fn save_general_cv(app: &AppState, chat_id: i64, args: Value) -> anyhow::R
             "Saved as version {version} with {pages} page(s). The user sees a link to the PDF in the chat and on the Profile page."
         ),
     };
+    Ok(tool_text(text, false))
+}
+
+fn kb(bytes: i64) -> i64 {
+    (bytes + 1023) / 1024
+}
+
+async fn list_extra_documents(app: &AppState) -> anyhow::Result<Value> {
+    let list: Vec<Value> = crate::extras::list_all(&app.db)
+        .await?
+        .into_iter()
+        .map(|d| {
+            json!({
+                "id": d.id,
+                "label": d.label,
+                "fileName": d.file_name,
+                "sizeKb": kb(d.size),
+                "above2Mb": d.too_large,
+                "smallCopy": d.small.map(|c| json!({ "sizeKb": kb(c.size), "approved": c.approved })),
+            })
+        })
+        .collect();
+    let text = if list.is_empty() {
+        "The user has uploaded no extra documents. They add them on the Profile page.".to_string()
+    } else {
+        serde_json::to_string_pretty(&list)?
+    };
+    Ok(tool_text(text, false))
+}
+
+async fn make_smaller_copy(app: &AppState, chat_id: i64, args: Value) -> anyhow::Result<Value> {
+    let a: ExtraDocumentArgs = match parse_args(args) {
+        Ok(a) => a,
+        Err(e) => return Ok(e),
+    };
+    let Some(doc) = crate::extras::ensure_small(&app.db, a.document_id).await? else {
+        return Ok(tool_text(
+            "There is no extra document with this id; take it from list_extra_documents.",
+            true,
+        ));
+    };
+    if !doc.too_large {
+        return Ok(tool_text(
+            format!(
+                "\"{}\" has {} KB, within the 2 MB limit already; it needs no smaller copy.",
+                doc.label,
+                kb(doc.size)
+            ),
+            false,
+        ));
+    }
+    let Some(small) = doc.small else {
+        return Ok(tool_text(
+            "Questr could not make a smaller copy of this PDF. Ask the user to scan it again at 150 to 200 dpi and upload that on the Profile page.",
+            true,
+        ));
+    };
+    app.assistant
+        .log_link(
+            chat_id,
+            LogKind::Document,
+            &format!("Smaller copy of {} ({} KB)", doc.label, kb(small.size)),
+            &small.url,
+        )
+        .await;
+    app.events.send(crate::events::Event::ProfileChanged);
+    let fits = small.size as usize <= crate::extras::FORM_LIMIT_BYTES;
+    let mut text = format!(
+        "The smaller copy has {} KB (the original {} KB){}. ",
+        kb(small.size),
+        kb(doc.size),
+        if fits {
+            ""
+        } else {
+            ", still above 2 MB: suggest a new scan at 150 to 200 dpi"
+        }
+    );
+    text.push_str(if small.approved {
+        "The user approved it already; applications use it."
+    } else {
+        "The user sees a link in the chat. Ask them to check that it is readable and approve it on the Profile page; applications use it only then."
+    });
     Ok(tool_text(text, false))
 }
 

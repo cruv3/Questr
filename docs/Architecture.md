@@ -498,11 +498,15 @@ How it works today (`backend/src/assistant/`):
   was restarted. A message sent while the agent still works is passed on
   with `turn/steer`. The agent's instructions are in `agent/assistant.md`.
 - Chat tools: `get_profile`, `update_profile`, `list_jobs`, `get_job`,
-  `add_job`, `rewrite_documents` and `save_general_cv`. `rewrite_documents`
+  `add_job`, `rewrite_documents`, `save_general_cv`, `list_extra_documents`
+  and `make_smaller_copy`. `rewrite_documents`
   queues a run with only the cover letter and/or CV step and a note for the
   writer. `save_general_cv` renders a CV for no particular job (same
   template) into `profile_documents`; the chat and the Profile page link to
   the PDF.
+  `make_smaller_copy` makes the Ghostscript copy of an extra document above
+  2 MB (`extras::ensure_small`) and links it in the chat; it stays
+  unapproved until the user approves it on the Profile page.
 - Without a CV, the agent interviews the user and reads the links they give
   (company site, GitHub API, portfolio) with `curl`. It takes over only
   what clearly belongs to the user and asks otherwise. Pages behind a login,
