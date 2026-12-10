@@ -15,7 +15,7 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
-import { Link } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { api } from '../api/client';
 import type { MailView } from '../api/generated/MailView';
 import type { Place } from '../api/generated/Place';
@@ -370,7 +370,13 @@ function SourceCard({ source: s, hasTerms }: { source: SourceView; hasTerms: boo
   const useBrowser = useMutation({ mutationFn: () => api.updateSource(s.id, { useBrowser: true }) });
   const scan = useMutation({ mutationFn: () => api.scanNow(s.id) });
   const remove = useMutation({ mutationFn: () => api.deleteSource(s.id) });
-  const error = toggle.error ?? learn.error ?? useBrowser.error ?? scan.error ?? remove.error;
+  const navigate = useNavigate();
+  // Open the site in Questr's browser, then show that tab on the Browser page.
+  const login = useMutation({
+    mutationFn: () => api.openTab(s.url),
+    onSuccess: ({ targetId }) => navigate(`/browser?tab=${encodeURIComponent(targetId)}`),
+  });
+  const error = toggle.error ?? learn.error ?? useBrowser.error ?? scan.error ?? remove.error ?? login.error;
   const scan_ = s.lastScan;
   const isWeb = s.kind === 'web_search';
   const isEmail = s.kind === 'email';
@@ -441,9 +447,14 @@ function SourceCard({ source: s, hasTerms }: { source: SourceView; hasTerms: boo
             </button>
           )}
           {s.kind === 'browser' && s.statusDetail && (
-            <Link className="button quiet" to="/browser">
+            <button
+              className="quiet"
+              disabled={login.isPending}
+              onClick={() => login.mutate()}
+              title="Open this site in Questr's browser to log in"
+            >
               <Globe size={14} /> Log in
-            </Link>
+            </button>
           )}
           <button
             className="quiet icon danger"
@@ -683,11 +694,14 @@ function EmailSource({ alerts }: { alerts: SourceView | null }) {
       {error && <p className="error small">{error.message}</p>}
       {task && open && <TaskLog task={task} shownError={on && task.status === 'failed' ? task.error : null} />}
       {on && !editing && m.recent.length > 0 && (
-        <div className="email-list">
-          {m.recent.map((e) => (
-            <EmailRow key={e.id} email={e} showJob />
-          ))}
-        </div>
+        <details className="email-recent">
+          <summary className="small">Recent mail ({m.recent.length})</summary>
+          <div className="email-list">
+            {m.recent.map((e) => (
+              <EmailRow key={e.id} email={e} showJob />
+            ))}
+          </div>
+        </details>
       )}
     </article>
   );

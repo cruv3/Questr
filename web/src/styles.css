@@ -1031,6 +1031,9 @@ button.learn { width: 100%; display: inline-flex; justify-content: center; align
 .request-card.email .muted svg { vertical-align: -2px; }
 .email-subject { font-weight: 500; }
 .email-list { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+.email-recent { margin-top: 8px; }
+.email-recent summary { cursor: pointer; color: var(--muted); }
+.email-recent summary:hover { color: var(--text); }
 .email-row { display: flex; gap: 8px; align-items: flex-start; padding: 6px 8px; border-radius: 8px; background: var(--surface-2); }
 .email-row p { margin: 2px 0 0; }
 .email-row .email-icon { margin-top: 3px; flex: none; color: var(--muted); }
