@@ -43,6 +43,24 @@ it finds listings.
    from what you can see (the home page, links in sitemaps, a web search
    for the site's job addresses) and save the recipe; Questr's answer lists
    the links it saw on the page, so you can fix `linkPattern` from there.
+   - **Cards without real links.** Some pages render listing cards whose
+     links are `href="#"` (JavaScript opens them), but each card carries
+     an id (`<li data-id="996837415">`) and the posting has its own page
+     (`/job?id=996837415`). Then use `itemPattern` instead of
+     `linkPattern`: a regular expression that matches once per card, with
+     named groups, and `fields` built from those groups:
+     `"itemPattern": "(?s)<li data-id=\"(?P<id>\\d+)\".*?<h2[^>]*>(?P<title>[^<]+)</h2>"`,
+     `"fields": {"url": "/job?id={id}", "title": "{title}", "id": "{id}"}`.
+     `url` may be relative to the page. Add groups for `company` and
+     `location` when the card shows them. Rust regex syntax: no
+     look-around; `(?s)` lets `.` match line breaks; keep `.*?` short so a
+     match does not run into the next card. Check the pattern on the
+     downloaded HTML (for example with `grep -oP` or Python) before you
+     save it.
+   - A site whose free search works only by a form POST often has
+     category or SEO pages with a plain address
+     (`/<field>/jobs/<term>`): use those, with `{query}` in the address if
+     the term is part of it.
 3. Neither works (only with JavaScript and no API, behind a login, a
    captcha a person must solve): call `report_blocked` with what you found,
    and end. Do not try to get around bot checks or logins with curl

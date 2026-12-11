@@ -1052,6 +1052,7 @@ mod tests {
             items: String::new(),
             fields: Default::default(),
             link_pattern: None,
+            item_pattern: None,
             first_page: 1,
             max_pages: None,
             notes: String::new(),

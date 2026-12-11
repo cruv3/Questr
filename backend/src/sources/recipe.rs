@@ -34,7 +34,8 @@ pub enum Format {
     /// A JSON API: `items` and `fields` say where the listings are.
     #[default]
     Json,
-    /// An HTML page: links that match `linkPattern` are the listings.
+    /// An HTML page: links that match `linkPattern` are the listings, or
+    /// the matches of `itemPattern` when the listings are not plain links.
     Html,
 }
 
@@ -93,6 +94,14 @@ pub struct Recipe {
     /// matches, and no other link on the page.
     #[serde(default)]
     pub link_pattern: Option<String>,
+    /// HTML, instead of `linkPattern`, for pages whose listings are not plain
+    /// links (cards with `href="#"` that JavaScript opens): a regular
+    /// expression that matches once per listing, with named groups such as
+    /// `(?P<id>\d+)` and `(?P<title>[^<]+)`. Each match is one item for
+    /// `fields`: `"url": "https://example.com/job?id={id}"`,
+    /// `"title": "{title}"`. Use `(?s)` to let `.` match line breaks.
+    #[serde(default)]
+    pub item_pattern: Option<String>,
     /// The number {page} has on the first page: 0 or 1.
     #[serde(default = "one")]
     pub first_page: u32,
@@ -165,13 +174,41 @@ impl Recipe {
                     return Err("fields.url and fields.title are required for JSON.".into());
                 }
             }
-            Format::Html => {
-                let Some(pattern) = &self.link_pattern else {
-                    return Err("linkPattern is required for HTML.".into());
-                };
-                Regex::new(pattern)
-                    .map_err(|e| format!("linkPattern is not a valid regular expression: {e}"))?;
-            }
+            Format::Html => match (&self.link_pattern, &self.item_pattern) {
+                (Some(_), Some(_)) => {
+                    return Err("Give linkPattern or itemPattern for HTML, not both.".into());
+                }
+                (None, None) => return Err("linkPattern or itemPattern is required for HTML.".into()),
+                (Some(pattern), None) => {
+                    Regex::new(pattern)
+                        .map_err(|e| format!("linkPattern is not a valid regular expression: {e}"))?;
+                }
+                (None, Some(pattern)) => {
+                    let regex = Regex::new(pattern)
+                        .map_err(|e| format!("itemPattern is not a valid regular expression: {e}"))?;
+                    let groups: Vec<&str> = regex.capture_names().flatten().collect();
+                    if groups.is_empty() {
+                        return Err(
+                            "itemPattern needs named groups, such as (?P<id>\\d+) and (?P<title>[^<]+)."
+                                .into(),
+                        );
+                    }
+                    if self.fields.url.trim().is_empty() || self.fields.title.trim().is_empty() {
+                        return Err("fields.url and fields.title are required with itemPattern.".into());
+                    }
+                    for (name, template) in [("url", &self.fields.url), ("title", &self.fields.title)] {
+                        for c in PLACEHOLDER.captures_iter(template) {
+                            if !groups.contains(&&c[1]) {
+                                return Err(format!(
+                                    "fields.{name} uses {{{}}}, but itemPattern has no group of that name. Its groups: {}",
+                                    &c[1],
+                                    groups.join(", ")
+                                ));
+                            }
+                        }
+                    }
+                }
+            },
         }
         if self.first_page > 1 {
             return Err("firstPage must be 0 or 1.".into());
@@ -436,7 +473,20 @@ pub fn parse_json(recipe: &Recipe, value: &Value) -> Result<Vec<Listing>, String
             keys_of(items)
         ));
     };
-    let f = &recipe.fields;
+    let listings = listings_from(&recipe.fields, items, None);
+    if listings.is_empty() && !items.is_empty() {
+        return Err(format!(
+            "The answer has {} items, but none has both a link (fields.url must give an absolute http(s) link) and a title. Keys of the first item: {}",
+            items.len(),
+            keys_of(&items[0])
+        ));
+    }
+    Ok(listings)
+}
+
+/// Builds listings from items with `fields`. `base`: links may be relative
+/// to this page (HTML); without it they must be absolute.
+fn listings_from(f: &Fields, items: &[Value], base: Option<&reqwest::Url>) -> Vec<Listing> {
     let opt = |template: &Option<String>, item: &Value| {
         template
             .as_deref()
@@ -446,6 +496,10 @@ pub fn parse_json(recipe: &Recipe, value: &Value) -> Result<Vec<Listing>, String
     let mut listings = Vec::new();
     for item in items {
         let url = render_complete(&f.url, item).unwrap_or_default();
+        let url = match base {
+            Some(base) if !url.is_empty() => base.join(&url).map(|u| u.to_string()).unwrap_or_default(),
+            _ => url,
+        };
         // Some APIs give HTML entities in plain fields ("Go &amp; Kubernetes").
         let title = decode_entities(&render(&f.title, item));
         if !url.starts_with("http") || title.trim().is_empty() {
@@ -471,14 +525,7 @@ pub fn parse_json(recipe: &Recipe, value: &Value) -> Result<Vec<Listing>, String
             remote: opt(&f.remote, item).and_then(|v| truthy(&v)),
         });
     }
-    if listings.is_empty() && !items.is_empty() {
-        return Err(format!(
-            "The answer has {} items, but none has both a link (fields.url must give an absolute http(s) link) and a title. Keys of the first item: {}",
-            items.len(),
-            keys_of(&items[0])
-        ));
-    }
-    Ok(listings)
+    listings
 }
 
 static ANCHOR: LazyLock<Regex> =
@@ -487,6 +534,9 @@ static ANCHOR: LazyLock<Regex> =
 /// Reads the listings of an HTML page: links that match the pattern, with
 /// their text as the title.
 pub fn parse_html(recipe: &Recipe, base: &reqwest::Url, html: &str) -> Result<Vec<Listing>, String> {
+    if let Some(pattern) = &recipe.item_pattern {
+        return parse_html_items(recipe, pattern, base, html);
+    }
     let pattern = Regex::new(recipe.link_pattern.as_deref().unwrap_or("")).map_err(|e| e.to_string())?;
     let mut seen = std::collections::HashSet::new();
     let mut listings: Vec<Listing> = Vec::new();
@@ -520,8 +570,53 @@ pub fn parse_html(recipe: &Recipe, base: &reqwest::Url, html: &str) -> Result<Ve
     }
     if listings.is_empty() {
         return Err(format!(
-            "No link on the page matches linkPattern. The page may need JavaScript; look for the API it calls. Some links on the page: {}",
+            "No link on the page matches linkPattern. If the listings are cards without real links (href=\"#\"), use itemPattern instead; if the page needs JavaScript, look for the API it calls. Some links on the page: {}",
             other.join(" ")
+        ));
+    }
+    Ok(listings)
+}
+
+/// Reads the listings of an HTML page with `itemPattern`: each match is one
+/// item, its named groups (as plain text) the values for `fields`.
+fn parse_html_items(
+    recipe: &Recipe,
+    pattern: &str,
+    base: &reqwest::Url,
+    html: &str,
+) -> Result<Vec<Listing>, String> {
+    let regex = Regex::new(pattern).map_err(|e| e.to_string())?;
+    let names: Vec<&str> = regex.capture_names().flatten().collect();
+    let items: Vec<Value> = regex
+        .captures_iter(html)
+        .map(|cap| {
+            let item: serde_json::Map<String, Value> = names
+                .iter()
+                .filter_map(|name| {
+                    let text = html_text(cap.name(name)?.as_str());
+                    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                    Some((name.to_string(), Value::String(text)))
+                })
+                .collect();
+            Value::Object(item)
+        })
+        .collect();
+    let mut seen = HashSet::new();
+    let listings: Vec<Listing> = listings_from(&recipe.fields, &items, Some(base))
+        .into_iter()
+        .filter(|l| l.url.starts_with("http") && seen.insert(l.url.clone()))
+        .collect();
+    if items.is_empty() {
+        return Err(format!(
+            "itemPattern matches nothing on the page ({} KB). The page may need JavaScript; look for the API it calls.",
+            html.len() / 1024
+        ));
+    }
+    if listings.is_empty() {
+        return Err(format!(
+            "itemPattern matches {} times, but no match gives both a link and a title. The first match: {}",
+            items.len(),
+            items[0]
         ));
     }
     Ok(listings)
@@ -809,6 +904,50 @@ mod tests {
         assert_eq!(listings[0].url, "https://jobs.example.com/job/17?ref=list");
         let err = parse_html(&recipe, &base, r#"<a href="/x">X</a>"#).unwrap_err();
         assert!(err.contains("https://jobs.example.com/x"), "{err}");
+    }
+
+    #[test]
+    fn html_items_are_read() {
+        let recipe = Recipe {
+            url: "https://jobs.example.com/it/jobs/{query}".into(),
+            format: Format::Html,
+            item_pattern: Some(
+                r#"(?s)<li data-id="(?P<id>\d+)".*?<h2[^>]*>(?:<span[^>]*>[^<]*</span>)?(?P<title>[^<]+)</h2>\s*<span[^>]*>(?P<company>[^<]*)</span>"#
+                    .into(),
+            ),
+            fields: Fields {
+                url: "/job?id={id}".into(),
+                title: "{title}".into(),
+                company: Some("{company}".into()),
+                id: Some("{id}".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        recipe.validate().unwrap();
+        let base = reqwest::Url::parse("https://jobs.example.com/it/jobs/rust").unwrap();
+        let html = r##"<ul><li data-id="996837415" class="x"><img alt="Logo"/>
+            <h2 class="t"><span class="badge">TOP</span>Senior Rust &amp; Go Engineer (m/w/d)</h2>
+            <span class="c">ACME GmbH</span><a href="#"></a></li>
+            <li data-id="17"><h2>Data Engineer</h2><span>Beta AG</span></li></ul>"##;
+        let listings = parse_html(&recipe, &base, html).unwrap();
+        assert_eq!(listings.len(), 2);
+        assert_eq!(listings[0].url, "https://jobs.example.com/job?id=996837415");
+        assert_eq!(listings[0].title, "Senior Rust & Go Engineer (m/w/d)");
+        assert_eq!(listings[0].company.as_deref(), Some("ACME GmbH"));
+        assert_eq!(listings[0].external_id.as_deref(), Some("996837415"));
+        assert!(
+            parse_html(&recipe, &base, "<p>nothing</p>")
+                .unwrap_err()
+                .contains("matches nothing")
+        );
+
+        let mut wrong = recipe.clone();
+        wrong.fields.url = "/job?id={jobId}".into();
+        assert!(wrong.validate().unwrap_err().contains("jobId"));
+        let mut both = recipe.clone();
+        both.link_pattern = Some("/job".into());
+        assert!(both.validate().is_err());
     }
 
     #[test]
