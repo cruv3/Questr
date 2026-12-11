@@ -51,7 +51,12 @@ it finds listings.
      named groups, and `fields` built from those groups:
      `"itemPattern": "(?s)<li data-id=\"(?P<id>\\d+)\".*?<h2[^>]*>(?P<title>[^<]+)</h2>"`,
      `"fields": {"url": "/job?id={id}", "title": "{title}", "id": "{id}"}`.
-     `url` may be relative to the page. Add groups for `company` and
+     `url` may be relative to the page and must be the posting's own
+     page: not the search page with the card selected
+     (`/search?selected={id}`), which often needs JavaScript or shows a
+     bot check. Find that address in the card's attributes, the page's
+     scripts, a sitemap or a web search for one posting, and open one
+     with curl to make sure it shows the posting. Add groups for `company` and
      `location` when the card shows them. Rust regex syntax: no
      look-around; `(?s)` lets `.` match line breaks; keep `.*?` short so a
      match does not run into the next card. Check the pattern on the

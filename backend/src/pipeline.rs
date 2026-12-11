@@ -329,14 +329,24 @@ impl Pipeline {
             job_id,
         };
 
-        // A posting on a site that shows it only to logged-in users (a job
-        // from a job alert mail, without its text) is read in Questr's
-        // Chrome, where the user is logged in.
-        let login_read = kind == StepKind::Score && needs_login_to_read(&self.db, job_id).await?;
-        if login_read {
-            turn.prompt.push_str(
+        // A posting Questr has no text of is read in Questr's Chrome when
+        // plain requests cannot get it: on a site that shows it only to
+        // logged-in users (a job from a job alert mail), or behind a bot
+        // check (Anubis, Cloudflare) that a normal browser passes.
+        let browser_read = if kind == StepKind::Score {
+            read_in_browser(&self.db, job_id).await?
+        } else {
+            None
+        };
+        let login_read = browser_read.is_some();
+        match browser_read {
+            Some(BrowserRead::Login) => turn.prompt.push_str(
                 "\n\nThis site shows the full posting only to logged-in users, and Questr has no text of it yet: read it in Questr's browser (the playwright tools), where the user is logged in.",
-            );
+            ),
+            Some(BrowserRead::BotCheck) => turn.prompt.push_str(
+                "\n\nThis site answers plain requests (curl) with a bot check, not the posting: read it in Questr's browser (the playwright tools). The check usually passes by itself after a few seconds; wait for the posting to appear.",
+            ),
+            None => {}
         }
 
         // Browser steps: one form at a time, Chrome running, and the tabs
@@ -535,16 +545,41 @@ impl Sink for StepSink<'_> {
 const LOGIN_SITES: &[&str] = &["linkedin.com", "xing.com"];
 
 /// Whether a job's posting is on a login site and Questr has no text of it.
-async fn needs_login_to_read(db: &SqlitePool, job_id: i64) -> anyhow::Result<bool> {
+/// Why a posting has to be read in Questr's browser.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BrowserRead {
+    /// The site shows the posting only to logged-in users.
+    Login,
+    /// The site answers plain requests with a bot check.
+    BotCheck,
+}
+
+/// Whether the score step has to read the posting in Questr's browser:
+/// Questr has no text of it, and plain requests cannot get it.
+async fn read_in_browser(db: &SqlitePool, job_id: i64) -> anyhow::Result<Option<BrowserRead>> {
     let (url, description): (String, Option<String>) =
         sqlx::query_as("SELECT url, description FROM jobs WHERE id = ?")
             .bind(job_id)
             .fetch_one(db)
             .await?;
     if description.is_some_and(|d| d.trim().len() >= 200) {
-        return Ok(false);
+        return Ok(None);
     }
-    Ok(is_login_site(&url))
+    if is_login_site(&url) {
+        return Ok(Some(BrowserRead::Login));
+    }
+    Ok(shows_bot_check(&url).await.then_some(BrowserRead::BotCheck))
+}
+
+/// Whether the page answers a plain request with a bot check or a refusal.
+/// A page that cannot be reached at all is left to the agent.
+async fn shows_bot_check(url: &str) -> bool {
+    let Ok(response) = crate::sources::recipe::client().get(url).send().await else {
+        return false;
+    };
+    let status = response.status();
+    let text = response.text().await.unwrap_or_default();
+    crate::sources::recipe::refused(status, &text)
 }
 
 fn is_login_site(url: &str) -> bool {

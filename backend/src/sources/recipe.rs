@@ -317,7 +317,7 @@ impl Fetcher {
 }
 
 /// The answer refuses the request rather than answering it.
-fn refused(status: reqwest::StatusCode, text: &str) -> bool {
+pub fn refused(status: reqwest::StatusCode, text: &str) -> bool {
     use reqwest::StatusCode;
     matches!(
         status,
