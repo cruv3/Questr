@@ -112,8 +112,9 @@ question), so it starts only when you click. Click **Apply** on a job, or
 **Applying** is *On click* (the default) or *Prepare* (Questr writes
 cover letter and CV for good matches ahead, and you approve each one on
 **Needs you**). Mail to employers never goes out by itself: on
-**Needs you**, click **Let Questr reply** and say what to answer, or answer
-it yourself.
+**Needs you**, click **Suggest a reply** (say what to answer, or leave it
+empty). Questr shows the reply with tips; edit it, ask for changes, or
+click **Send**. Or answer it yourself.
 
 Then, on the **Profile** page under **Extra documents**, upload your job
 references, degree certificates and transcripts as PDFs. Questr adds them

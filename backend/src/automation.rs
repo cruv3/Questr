@@ -119,7 +119,11 @@ pub async fn decide_matches(db: &SqlitePool) -> anyhow::Result<usize> {
 pub enum ScoreWhich {
     /// Jobs that were kept but have no score yet.
     Unscored,
-    /// Those, and every open scored job again (after a profile change).
+    /// Open jobs that scored at least the minimum score, again.
+    Matches,
+    /// Open jobs that scored below the minimum score, again.
+    Below,
+    /// Unscored jobs, and every open scored job again.
     All,
 }
 
@@ -141,30 +145,66 @@ pub async fn score_all(
     State(app): State<AppState>,
     Json(req): Json<ScoreAllRequest>,
 ) -> ApiResult<Json<BulkResult>> {
-    // Applied, dismissed and sorted-out jobs keep their score.
+    // Applied, dismissed, archived and sorted-out jobs keep their score.
+    let min = i64::from(settings::load(&app.db).await?.search.min_score);
+    let (found, low, high) = match req.which {
+        ScoreWhich::Unscored => (true, None, None),
+        ScoreWhich::Matches => (false, Some(min), None),
+        ScoreWhich::Below => (false, None, Some(min)),
+        ScoreWhich::All => (true, Some(i64::MIN), None),
+    };
+    // Scored jobs from `low` (inclusive) up to `high` (exclusive).
+    let rescore = low.is_some() || high.is_some();
     let ids: Vec<i64> = sqlx::query_scalar(
         "SELECT j.id FROM jobs j
          WHERE NOT EXISTS (SELECT 1 FROM runs r WHERE r.job_id = j.id AND r.status IN ('queued', 'running'))
-           AND (j.status = 'found' OR (? AND j.status = 'scored'))
+           AND ((? AND j.status = 'found')
+             OR (? AND j.status = 'scored' AND COALESCE(j.score, 0) >= ? AND COALESCE(j.score, 0) < ?))
          ORDER BY j.id",
     )
-    .bind(req.which == ScoreWhich::All)
+    .bind(found)
+    .bind(rescore)
+    .bind(low.unwrap_or(i64::MIN))
+    .bind(high.unwrap_or(i64::MAX))
     .fetch_all(&app.db)
     .await?;
     for &id in &ids {
         jobs::create_run(&app.db, id).await?;
-    }
-    if req.which == ScoreWhich::All {
-        // A new score is a new decision: jobs waiting for approval are
-        // offered again only if they still match.
-        sqlx::query("UPDATE jobs SET approval = NULL WHERE status = 'scored' AND approval = 'waiting'")
+        if rescore {
+            // A new score is a new decision: a job waiting for approval is
+            // offered again only if it still matches.
+            sqlx::query(
+                "UPDATE jobs SET approval = NULL WHERE id = ? AND status = 'scored' AND approval = 'waiting'",
+            )
+            .bind(id)
             .execute(&app.db)
             .await?;
+        }
     }
     app.pipeline.wake();
     app.events.job_changed(0);
     Ok(Json(BulkResult {
         queued: ids.len() as u32,
+    }))
+}
+
+/// "Archive all" on the Jobs page: every open job below the minimum score
+/// leaves the lists. `queued` counts the archived jobs.
+pub async fn archive_below(State(app): State<AppState>) -> ApiResult<Json<BulkResult>> {
+    let min = settings::load(&app.db).await?.search.min_score;
+    let archived = sqlx::query(
+        "UPDATE jobs SET status = 'archived', applied_at = ?1, updated_at = ?1
+         WHERE status = 'scored' AND score < ?2
+           AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.job_id = jobs.id AND r.status IN ('queued', 'running'))",
+    )
+    .bind(crate::db::now())
+    .bind(i64::from(min))
+    .execute(&app.db)
+    .await?
+    .rows_affected();
+    app.events.job_changed(0);
+    Ok(Json(BulkResult {
+        queued: archived as u32,
     }))
 }
 
@@ -242,7 +282,7 @@ async fn set_approval(db: &SqlitePool, job_id: i64, approval: &str) -> anyhow::R
 pub async fn waiting(db: &SqlitePool) -> anyhow::Result<Vec<JobSummary>> {
     let ids: Vec<i64> = sqlx::query_scalar(
         "SELECT j.id FROM jobs j
-         WHERE j.approval = 'waiting' AND j.status NOT IN ('applied', 'dismissed')
+         WHERE j.approval = 'waiting' AND j.status NOT IN ('applied', 'dismissed', 'archived')
            AND EXISTS (SELECT 1 FROM documents d WHERE d.job_id = j.id AND d.kind = 'cv')
            AND EXISTS (SELECT 1 FROM documents d WHERE d.job_id = j.id AND d.kind = 'cover_letter')
            AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.job_id = j.id AND r.status IN ('queued', 'running'))

@@ -71,8 +71,8 @@ pub async fn access_for_task(db: &SqlitePool, kind: TaskKind) -> anyhow::Result<
             ApprovalMode::Automatic => MailAccess::Drafts,
             _ => MailAccess::Read,
         },
-        // The user said what to answer: the task may send that one reply.
-        TaskKind::Reply if on => MailAccess::Send,
+        // A reply task only suggests: Questr sends it when the user says so.
+        TaskKind::Reply if on => MailAccess::Read,
         _ => MailAccess::Off,
     })
 }
@@ -248,11 +248,17 @@ fn is_active(task: &Option<TaskRow>) -> bool {
 
 /// Queues an inbox check. The window is from the last good check (or a
 /// month back) to now.
-async fn queue(db: &SqlitePool) -> anyhow::Result<i64> {
+/// `manual`: the user asked for it, so it runs even while Questr is paused.
+async fn queue(db: &SqlitePool, manual: bool) -> anyhow::Result<i64> {
     let state = load_state(db).await?;
     let until = now();
     let since = state.checked_through.unwrap_or(until - FIRST_LOOK_BACK);
-    let mut input = json!({ "since": since, "until": until, "first": state.checked_through.is_none() });
+    let mut input = json!({
+        "since": since,
+        "until": until,
+        "first": state.checked_through.is_none(),
+        "manual": manual,
+    });
     if let Some(alerts) = alerts::start_scan(db).await? {
         input["alerts"] = alerts;
     }
@@ -266,7 +272,7 @@ pub async fn queue_now(db: &SqlitePool) -> anyhow::Result<bool> {
     if !is_on(db).await? || is_active(&latest_task(db).await?) {
         return Ok(false);
     }
-    queue(db).await?;
+    queue(db, true).await?;
     Ok(true)
 }
 
@@ -285,7 +291,7 @@ pub async fn queue_if_due(db: &SqlitePool) -> anyhow::Result<bool> {
     if now() - last < i64::from(s.mail.interval_minutes) * 60 {
         return Ok(false);
     }
-    queue(db).await?;
+    queue(db, false).await?;
     Ok(true)
 }
 
@@ -821,13 +827,16 @@ pub struct EmailView {
     /// The reply the user asked Questr for: queued, running, done or
     /// failed.
     pub reply_status: Option<String>,
-    /// Why that reply was not sent.
+    /// Why there is no suggested reply.
     pub reply_error: Option<String>,
+    /// The reply Questr suggests: the user edits it, asks for changes or
+    /// sends it.
+    pub reply_draft: Option<reply::ReplyDraft>,
 }
 
 const EMAIL_SELECT: &str =
     "SELECT e.id, e.job_id, j.title, j.company, e.sender, e.subject, e.received_at, e.kind,
-    e.summary, e.needs_reply, e.draft_id, e.status, e.message_id, t.status, t.error
+    e.summary, e.needs_reply, e.draft_id, e.status, e.message_id, t.status, t.error, e.reply_draft
     FROM emails e LEFT JOIN jobs j ON j.id = e.job_id LEFT JOIN tasks t ON t.id = e.reply_task_id";
 
 #[allow(clippy::type_complexity)]
@@ -845,6 +854,7 @@ type EmailRow = (
     Option<String>,
     String,
     String,
+    Option<String>,
     Option<String>,
     Option<String>,
 );
@@ -899,6 +909,7 @@ async fn emails_where(db: &SqlitePool, filter: &str, bind: Option<i64>) -> anyho
                 message_id,
                 reply_status,
                 reply_error,
+                reply_draft,
             )| {
                 EmailView {
                     id,
@@ -916,6 +927,9 @@ async fn emails_where(db: &SqlitePool, filter: &str, bind: Option<i64>) -> anyho
                     web_url: account.as_ref().and_then(|a| gmail_url(a, &message_id)),
                     reply_status,
                     reply_error,
+                    reply_draft: reply_draft
+                        .and_then(|r| serde_json::from_str::<reply::StoredDraft>(&r).ok())
+                        .map(|d| d.view()),
                 }
             },
         )
@@ -1009,7 +1023,7 @@ pub async fn check(State(app): State<AppState>) -> ApiResult<Json<MailView>> {
     if is_active(&latest_task(&app.db).await?) {
         return Err(ApiError::bad_request("A check is already running."));
     }
-    queue(&app.db).await?;
+    queue(&app.db, true).await?;
     app.scanner.wake();
     app.events.send(Event::SourcesChanged);
     app.events.send(Event::MailChanged);

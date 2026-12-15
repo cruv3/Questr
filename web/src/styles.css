@@ -1279,3 +1279,12 @@ h3.subhead { margin: 18px 0 8px; font-size: 11px; font-weight: 600; letter-spaci
 .document-change a { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .small-copy { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 2px 0 6px 23px; }
 .small-copy .muted { flex: 1; }
+
+/* A reply Questr suggests on a mail card. */
+.reply-draft { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.reply-draft input, .reply-draft textarea { width: 100%; }
+.reply-draft textarea { font: inherit; line-height: 1.5; }
+.reply-signature { margin: 0; white-space: pre-wrap; font-family: inherit; }
+.reply-tips { list-style: none; margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--surface-2); }
+.reply-tips li + li { margin-top: 4px; }
+.reply-tips svg, .reply-draft p svg { vertical-align: -2px; }

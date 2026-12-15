@@ -1,6 +1,7 @@
 //! The scheduler of the job search.
 //!
-//! Every minute, and whenever something changes, it
+//! Every minute, and whenever something changes, it (while Questr is
+//! paused: only for searches and checks the user started by hand)
 //! - scans sources that are due (recipe sources over HTTP, one after the
 //!   other; the web search and browser sources by queueing an agent task),
 //! - queues a triage task when new listings wait,
@@ -122,17 +123,21 @@ impl Scanner {
     }
 
     async fn tick(self: &Arc<Self>) -> anyhow::Result<()> {
-        if settings::paused(&self.db).await? {
-            return Ok(());
-        }
+        // While Questr is paused, only the searches the user started by
+        // hand run; scoring and every scheduled task wait for "Resume".
+        let paused = settings::paused(&self.db).await?;
         let plan = load_plan(&self.db).await?;
         let settings = settings::load(&self.db).await?;
         if !plan.terms.is_empty() {
-            let due = self.due_sources(settings.search.interval_hours).await?;
+            let due = if paused {
+                self.requested_sources().await?
+            } else {
+                self.due_sources(settings.search.interval_hours).await?
+            };
             let (agents, http): (Vec<SourceRow>, Vec<SourceRow>) =
                 due.into_iter().partition(|s| s.kind().is_agent());
             for source in agents {
-                self.queue_agent_search(&source, settings.search.interval_hours)
+                self.queue_agent_search(&source, settings.search.interval_hours, paused)
                     .await?;
             }
             if !http.is_empty() && !self.scanning.swap(true, Ordering::SeqCst) {
@@ -151,6 +156,9 @@ impl Scanner {
                 });
             }
         }
+        if paused {
+            return self.start_tasks(true).await;
+        }
         self.queue_triage().await?;
         if crate::ideas::queue_if_due(&self.db).await? {
             self.events.send(Event::IdeasChanged);
@@ -158,7 +166,17 @@ impl Scanner {
         if crate::mail::queue_if_due(&self.db).await? {
             self.events.send(Event::SourcesChanged);
         }
-        self.start_tasks().await
+        self.start_tasks(false).await
+    }
+
+    /// Sources the user asked to search now ("Search now" sets
+    /// `next_scan_at` to 0).
+    async fn requested_sources(&self) -> anyhow::Result<Vec<SourceRow>> {
+        Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "{SOURCE_SELECT} WHERE enabled = 1 AND status = 'active' AND kind != 'email' AND next_scan_at = 0 ORDER BY id"
+        )))
+        .fetch_all(&self.db)
+        .await?)
     }
 
     async fn due_sources(&self, interval_hours: u32) -> anyhow::Result<Vec<SourceRow>> {
@@ -190,9 +208,26 @@ impl Scanner {
     }
 
     /// Queues the agent task that searches a web search or browser source.
-    async fn queue_agent_search(&self, source: &SourceRow, interval_hours: u32) -> anyhow::Result<()> {
+    /// `manual`: the user started it while Questr is paused, so it runs
+    /// anyway.
+    async fn queue_agent_search(
+        &self,
+        source: &SourceRow,
+        interval_hours: u32,
+        manual: bool,
+    ) -> anyhow::Result<()> {
         self.schedule_next(source, interval_hours).await?;
         if tasks::active_for_source(&self.db, source.id).await? {
+            if manual {
+                // A search that waits for "Resume" runs now.
+                sqlx::query(
+                    "UPDATE tasks SET input = json_set(COALESCE(input, '{}'), '$.manual', json('true'))
+                     WHERE source_id = ? AND status = 'queued'",
+                )
+                .bind(source.id)
+                .execute(&self.db)
+                .await?;
+            }
             return Ok(());
         }
         let scan_id: i64 = sqlx::query_scalar(
@@ -211,7 +246,7 @@ impl Scanner {
             &self.db,
             kind,
             Some(source.id),
-            Some(json!({ "scanId": scan_id })),
+            Some(json!({ "scanId": scan_id, "manual": manual })),
         )
         .await?;
         sqlx::query("UPDATE scans SET task_id = ? WHERE id = ?")
@@ -409,16 +444,19 @@ impl Scanner {
         Ok(())
     }
 
-    async fn start_tasks(self: &Arc<Self>) -> anyhow::Result<()> {
+    /// Starts queued tasks; with `only_manual` (while paused) only those
+    /// the user started by hand.
+    async fn start_tasks(self: &Arc<Self>, only_manual: bool) -> anyhow::Result<()> {
         let free = MAX_TASKS.saturating_sub(self.tasks.lock().unwrap().len());
         if free == 0 {
             return Ok(());
         }
         let queued: Vec<TaskRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "{} WHERE status = 'queued'
+            "{} WHERE status = 'queued' AND (? = 0 OR json_extract(input, '$.manual') = 1)
              ORDER BY CASE kind WHEN 'learn' THEN 0 WHEN 'triage' THEN 1 ELSE 2 END, id LIMIT ?",
             tasks::TASK_SELECT
         )))
+        .bind(only_manual)
         .bind(free as i64)
         .fetch_all(&self.db)
         .await?;

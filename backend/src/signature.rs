@@ -146,7 +146,7 @@ async fn rerender_pending(app: &AppState) -> anyhow::Result<(i64, i64)> {
          WHERE d.version = (SELECT MAX(version) FROM documents x WHERE x.job_id = d.job_id AND x.kind = d.kind)
            AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.job_id = d.job_id
                            AND a.outcome IN ('submitted', 'maybe_submitted'))
-           AND (SELECT status FROM jobs WHERE id = d.job_id) NOT IN ('applied', 'dismissed')",
+           AND (SELECT status FROM jobs WHERE id = d.job_id) NOT IN ('applied', 'dismissed', 'archived')",
     )
     .fetch_all(&app.db)
     .await?;

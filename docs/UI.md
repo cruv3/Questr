@@ -120,9 +120,11 @@ Then **Mail** from employers that waits for the user (interview
 invitations, questions, offers, anything that needs an answer): the kind,
 the job, the sender and subject, a short summary, whether a reply draft is
 waiting in the drafts folder, and **Read the mail** (its full text from
-the mailbox), **Let Questr reply** (an instruction such as "send my
-certificates again"; Questr writes and sends that one reply, then the mail
-is done, or the card says why it was not sent), **Open in Gmail** (Gmail
+the mailbox), **Suggest a reply** (an optional instruction such as "send
+my certificates again"; Questr shows the reply in the card: subject and
+text to edit, signature, attachments and up to three tips, with **Send**,
+**Ask for changes** and **Discard**; nothing is sent before **Send**),
+**Open in Gmail** (Gmail
 mailboxes only), **Open the job**, **I'll do it myself** and **Already
 done**.
 
@@ -146,10 +148,11 @@ A table of all jobs:
 - Tabs with counts: Matches (from the minimum score), Below it, Not
   scored yet, Applied (still open; an interview or offer shows as a
   pill), Rejected (the employer's rejection arrived by mail), Dismissed
-  (by the user or sorted out).
+  (by the user or sorted out), Archived (put away from Below).
 - Bulk actions next to the filter: **Score all** on Not scored yet;
-  **Score again** (after a profile change) on Matches and Below; **Apply
-  to all** on Matches, after a confirmation.
+  **Score again** (after a profile change) on Matches and Below, only for
+  the jobs of that tab; **Apply to all** on Matches and **Archive all** on
+  Below, after a confirmation.
 - Sorting by score or date, search, keyboard shortcuts (j/k to move, Enter
   for details).
 - A click opens a side panel: the listing, the score and why, the timeline
@@ -206,7 +209,7 @@ What Questr searches for, and where.
   **Disconnect**, the last inbox check ("3 emails, 1 needs you") with its
   log, **Check now**, how often to check, and the latest mails with their
   job (each can be opened to read it). Mail that needs the user is on
-  Needs you (Let Questr reply with an instruction, Read the mail, I'll do
+  Needs you (Suggest a reply, Read the mail, I'll do
   it myself, Already done); a job shows
   its mail and the employer's answer (Rejected, Interview, Offer), also as
   a pill in the job list. When the mailbox is not the profile's email,

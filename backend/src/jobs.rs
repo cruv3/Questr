@@ -626,7 +626,7 @@ pub async fn failed(State(app): State<AppState>) -> ApiResult<Json<Vec<RunCard>>
             &app.db,
             "SELECT r.* FROM runs r JOIN jobs j ON j.id = r.job_id
              WHERE r.status = 'failed' AND r.hidden_at IS NULL
-               AND j.status NOT IN ('applied', 'dismissed', 'skipped')
+               AND j.status NOT IN ('applied', 'dismissed', 'skipped', 'archived')
                AND r.id = (SELECT MAX(id) FROM runs WHERE job_id = r.job_id)
              ORDER BY r.id DESC LIMIT 30",
             None,
@@ -818,6 +818,9 @@ pub enum JobMark {
     Applied,
     /// Not interesting: out of the lists, and its queued work is stopped.
     Dismissed,
+    /// Put away without a verdict (a low score): it leaves the open lists
+    /// and is never scored again, but Questr still knows it.
+    Archived,
     /// Back to the open jobs.
     Open,
 }
@@ -852,6 +855,9 @@ pub async fn set_mark(app: &AppState, job_id: i64, mark: JobMark) -> anyhow::Res
         }
         JobMark::Dismissed => {
             "UPDATE jobs SET status = 'dismissed', applied_at = ?1, updated_at = ?1 WHERE id = ?2"
+        }
+        JobMark::Archived => {
+            "UPDATE jobs SET status = 'archived', applied_at = ?1, updated_at = ?1 WHERE id = ?2"
         }
         JobMark::Open => {
             "UPDATE jobs SET status = CASE WHEN score IS NULL THEN 'found' ELSE 'scored' END,

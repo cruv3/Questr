@@ -20,7 +20,7 @@ export function JobMarks({ job, compact = false }: { job: Pick<JobSummary, 'id' 
   // The "Doesn't fit" button while its reasons are open.
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const asking = anchor !== null;
-  const marked = job.status === 'applied' || job.status === 'dismissed' || job.status === 'skipped';
+  const marked = ['applied', 'dismissed', 'skipped', 'archived'].includes(job.status);
   const cls = compact ? 'quiet small-button' : '';
   // Rows and cards that hold these buttons open something on click.
   const click = (action: (e: ReactMouseEvent<HTMLButtonElement>) => void) => (e: ReactMouseEvent<HTMLButtonElement>) => {

@@ -576,18 +576,24 @@ status card) does all of it at once: resume, search every source (and
 check the inbox for job alerts), `requeue_unscored`, `decide_matches`. It
 never applies.
 The Jobs page also has bulk actions: `POST /api/jobs/score` (`unscored`:
-the kept jobs without a score; `all`: those and every open scored job,
-after a profile change; waiting approvals are reset) and `POST
-/api/jobs/apply-matches` (Apply on every open match not declined and
-without work queued).
+the kept jobs without a score; `matches` or `below`: the open scored jobs
+of that tab again, after a profile change, with their waiting approvals
+reset; `all`: both), `POST /api/jobs/apply-matches` (Apply on every open
+match not declined and without work queued) and `POST
+/api/jobs/archive-below` (every open job under the minimum score becomes
+`archived`).
 
 **Replies to employers are never automatic** (`mail/reply.rs`). A mail
-that needs the user waits on Needs you. "Let Questr reply" takes the
-user's instruction ("send my certificates again") and starts a `reply`
-task: it gets the mail, the profile and the files (the job's CV and cover
-letter or the general CV, and the extra documents) in its own folder, and
-may send exactly one mail, in the mail's conversation. A sent reply marks
-the mail done; otherwise the card shows why it was not sent.
+that needs the user waits on Needs you. "Suggest a reply" takes the
+user's instruction ("send my certificates again", or none) and starts a
+`reply` task: it gets the mail, the profile and the files (the job's CV
+and cover letter or the general CV, and the extra documents) in its own
+folder, may only read mail, and saves a suggestion with `propose_reply`
+(recipients, subject, text, signature, attachments, up to three tips) in
+`emails.reply_draft`. The user edits subject and text, asks for changes
+(a new task that gets the previous suggestion and the user's words) or
+discards it. `POST /api/mail/{id}/reply/send` sends it, without an agent,
+in the mail's conversation and marks the mail done.
 
 Approval happens **before** the form is filled in, not at the submit button.
 The user approves the whole package (job, cover letter, CV and the planned
@@ -768,12 +774,17 @@ search plan ──► scan each source ──► new listings ──► triage �
 - **Minimum score:** scored jobs from this score on (a setting, 70 by
   default) are listed under "Matches" on the Jobs page.
 - **Marks:** the user marks a job `applied` (also when they applied by
-  hand) or `dismissed`, or opens it again. Marking stops its queued or
+  hand), `dismissed` or `archived` (put away without a verdict; "Archive
+  all" on Below archives every open job under the minimum score), or
+  opens it again. Marking stops its queued or
   running work. Marked jobs stay in the database, so the search does not
   find them again. Scoring never overwrites a mark.
 - **Stop everything:** the Activity page stops every run and agent task and
   pauses Questr (a `paused` row in `settings`). While paused, no run, scan
-  or task starts; "Search now" is refused. Resume starts everything again.
+  or task starts, except what the user starts by hand: "Search now" (the
+  sources it sets to `next_scan_at = 0`; their agent tasks and the inbox
+  check carry `manual: true`) and reply suggestions. New listings wait
+  unsorted and unscored. Resume starts everything again.
 - **Agent tasks** (`learn`, `search`, `browser_search`, `triage`) are like pipeline steps:
   one Codex turn each, their own MCP token and tools, a live log, stop and
   steer. At most two run at once, learning first.

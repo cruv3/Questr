@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Briefcase, ExternalLink, FileText, Gauge, Globe, MessageSquare, Plus, RotateCcw, Send, SquarePen, Trash2, X } from 'lucide-react';
+import { Archive, Briefcase, ExternalLink, FileText, Gauge, Globe, MessageSquare, Plus, RotateCcw, Send, SquarePen, Trash2, X } from 'lucide-react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { api, pageUrl, pdfUrl } from '../api/client';
 import type { ApplyMode } from '../api/generated/ApplyMode';
@@ -15,7 +15,7 @@ import { timeAgo } from '../lib/format';
 import { EmailRow } from '../components/EmailCard';
 import { DOCUMENT_LABEL, OUTCOME_LABEL, RESPONSE_LABEL, jobTitle, shortUrl } from '../lib/labels';
 
-type Tab = 'matches' | 'below' | 'unscored' | 'applied' | 'rejected' | 'dismissed';
+type Tab = 'matches' | 'below' | 'unscored' | 'applied' | 'rejected' | 'dismissed' | 'archived';
 type Sort = 'score' | 'newest';
 
 const TABS: { key: Tab; label: (min: number) => string }[] = [
@@ -25,7 +25,11 @@ const TABS: { key: Tab; label: (min: number) => string }[] = [
   { key: 'applied', label: () => 'Applied' },
   { key: 'rejected', label: () => 'Rejected' },
   { key: 'dismissed', label: () => 'Dismissed' },
+  { key: 'archived', label: () => 'Archived' },
 ];
+
+/** Tabs of jobs that are out of the open lists, newest mark first. */
+const CLOSED: Tab[] = ['applied', 'rejected', 'dismissed', 'archived'];
 
 function tabOf(job: JobSummary, min: number): Tab {
   switch (job.status) {
@@ -34,6 +38,8 @@ function tabOf(job: JobSummary, min: number): Tab {
     case 'dismissed':
     case 'skipped':
       return 'dismissed';
+    case 'archived':
+      return 'archived';
     case 'scored':
       return job.score != null && job.score >= min ? 'matches' : 'below';
     default:
@@ -71,7 +77,7 @@ export function JobsPage() {
       return words.every((w) => text.includes(w));
     })
     .sort((a, b) => {
-      if (tab === 'applied' || tab === 'rejected' || tab === 'dismissed') return (b.appliedAt ?? b.updatedAt) - (a.appliedAt ?? a.updatedAt);
+      if (CLOSED.includes(tab)) return (b.appliedAt ?? b.updatedAt) - (a.appliedAt ?? a.updatedAt);
       if (sort === 'score' && (a.score ?? -1) !== (b.score ?? -1)) return (b.score ?? -1) - (a.score ?? -1);
       return b.createdAt - a.createdAt;
     });
@@ -109,7 +115,7 @@ export function JobsPage() {
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Filter by title, company or place…"
               />
-              {tab !== 'applied' && tab !== 'rejected' && tab !== 'dismissed' && (
+              {!CLOSED.includes(tab) && (
                 <select value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
                   <option value="score">Best score first</option>
                   <option value="newest">Newest first</option>
@@ -126,7 +132,7 @@ export function JobsPage() {
                     <th>Position</th>
                     <th>Score</th>
                     <th>{shown.some(hasStatus) ? 'Status' : ''}</th>
-                    <th>{tab === 'applied' || tab === 'rejected' ? 'Applied' : tab === 'dismissed' ? 'When' : 'Added'}</th>
+                    <th>{tab === 'applied' || tab === 'rejected' ? 'Applied' : tab === 'dismissed' || tab === 'archived' ? 'When' : 'Added'}</th>
                     <th />
                   </tr>
                 </thead>
@@ -134,7 +140,7 @@ export function JobsPage() {
                   {shown.map((job) => (
                     <tr
                       key={job.id}
-                      className={[job.id === selected ? 'selected' : '', tab === 'dismissed' ? 'dim' : ''].join(' ')}
+                      className={[job.id === selected ? 'selected' : '', tab === 'dismissed' || tab === 'archived' ? 'dim' : ''].join(' ')}
                       onClick={() => select(job.id)}
                     >
                       <td>
@@ -151,6 +157,8 @@ export function JobsPage() {
                           <span className="pill">Sorted out</span>
                         ) : job.status === 'dismissed' ? (
                           <span className="pill">Dismissed</span>
+                        ) : job.status === 'archived' ? (
+                          <span className="pill">Archived</span>
                         ) : job.status === 'applied' && job.response ? (
                           <span className={`pill response-${job.response}`}>{RESPONSE_LABEL[job.response] ?? job.response}</span>
                         ) : job.status === 'applied' ? (
@@ -172,7 +180,7 @@ export function JobsPage() {
                       </td>
                       <td className="muted small nowrap">
                         {timeAgo(
-                          tab === 'applied' || tab === 'rejected' || tab === 'dismissed'
+                          CLOSED.includes(tab)
                             ? (job.appliedAt ?? job.updatedAt)
                             : job.createdAt,
                         )}
@@ -212,8 +220,9 @@ function BulkActions({ tab, jobs }: { tab: Tab; jobs: JobSummary[] }) {
   };
   const score = useMutation({ mutationFn: api.scoreAll, onSuccess: done('queued for scoring') });
   const apply = useMutation({ mutationFn: api.applyMatches, onSuccess: done('queued to apply') });
+  const archive = useMutation({ mutationFn: api.archiveBelow, onSuccess: done('archived') });
   const idle = jobs.filter((j) => !busy(j) && (tab !== 'unscored' || j.status === 'found'));
-  const error = score.error ?? apply.error;
+  const error = score.error ?? apply.error ?? archive.error;
   const waiting = tab === 'unscored' ? jobs.filter(sorting).length : 0;
   const hint =
     waiting > 0
@@ -228,15 +237,36 @@ function BulkActions({ tab, jobs }: { tab: Tab; jobs: JobSummary[] }) {
       </button>
     );
   } else if (tab === 'matches' || tab === 'below') {
+    // Only the jobs of this tab: rescoring hundreds of low scores costs
+    // time and tokens when only the matches matter.
+    const open = jobs.filter((j) => !busy(j));
     const rescore = () =>
       window.confirm(
-        'Score every open job again against your current profile? Jobs that still match wait for your approval again.',
-      ) && score.mutate('all');
+        `Score the ${open.length} job${open.length === 1 ? '' : 's'} in ${tab === 'matches' ? 'Matches' : 'Below'} again against your current profile?` +
+          (tab === 'matches' ? ' Jobs that still match wait for your approval again.' : ''),
+      ) && score.mutate(tab);
     buttons = (
       <>
-        <button disabled={score.isPending} onClick={rescore} title="After you changed your profile or preferences">
-          <RotateCcw size={15} /> Score again
+        <button
+          disabled={open.length === 0 || score.isPending}
+          onClick={rescore}
+          title="After you changed your profile or preferences: scores only the jobs in this tab"
+        >
+          <RotateCcw size={15} /> Score again{open.length > 0 && ` (${open.length})`}
         </button>
+        {tab === 'below' && (
+          <button
+            disabled={open.length === 0 || archive.isPending}
+            onClick={() =>
+              window.confirm(
+                `Archive ${open.length} job${open.length === 1 ? '' : 's'} below the minimum score? They move to Archived and are never scored again. Questr still knows them, so they do not come back from the search.`,
+              ) && archive.mutate()
+            }
+            title="Move every job below the minimum score to Archived"
+          >
+            <Archive size={15} /> Archive all{open.length > 0 && ` (${open.length})`}
+          </button>
+        )}
         {tab === 'matches' && (
           <button
             className="primary"
@@ -580,7 +610,7 @@ function Runs({ detail }: { detail: JobDetail }) {
 
 /** Whether the status column has something to say for this job. */
 function hasStatus(job: JobSummary): boolean {
-  if (job.status === 'skipped' || job.status === 'dismissed' || job.status === 'applied') return true;
+  if (['skipped', 'dismissed', 'archived', 'applied'].includes(job.status)) return true;
   if (sorting(job)) return true;
   return !!job.lastRunStatus && job.lastRunStatus !== 'done';
 }

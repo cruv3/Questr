@@ -914,14 +914,10 @@ pub struct ScanRequest {
 }
 
 /// Schedules a search now, either for one ready source or every enabled
-/// ready source. Shared by the Sources UI and the Assistant tool.
+/// ready source. Shared by the Sources UI and the Assistant tool. It runs
+/// even while Questr is paused; the new jobs are then scored after
+/// "Resume".
 pub async fn trigger_scan(app: &AppState, source_id: Option<i64>) -> Result<usize, String> {
-    if crate::settings::paused(&app.db)
-        .await
-        .map_err(|e| format!("Could not read Questr's run state: {e}"))?
-    {
-        return Err("Questr is paused. Resume it on the Activity page first.".into());
-    }
     let plan = load_plan(&app.db)
         .await
         .map_err(|e| format!("Could not read the search plan: {e}"))?;

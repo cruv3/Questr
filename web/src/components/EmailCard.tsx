@@ -9,11 +9,16 @@ import {
   LoaderCircle,
   ExternalLink,
   Gift,
+  Lightbulb,
   Mail,
   MailCheck,
   MailQuestion,
+  MessageSquare,
+  Paperclip,
   PenLine,
   Send,
+  Sparkles,
+  Trash2,
   UserRound,
   type LucideIcon,
 } from 'lucide-react';
@@ -22,6 +27,7 @@ import type { FormEvent } from 'react';
 import { api } from '../api/client';
 import type { EmailKind } from '../api/generated/EmailKind';
 import type { EmailView } from '../api/generated/EmailView';
+import type { ReplyDraft } from '../api/generated/ReplyDraft';
 import { timeAgo } from '../lib/format';
 import { EMAIL_KIND_LABEL } from '../lib/labels';
 
@@ -47,28 +53,27 @@ function senderName(sender: string): string {
 /** Mail that waits for the user, on the Needs you page. */
 export function EmailCard({ email }: { email: EmailView }) {
   const queryClient = useQueryClient();
-  const done = useMutation({
-    mutationFn: () => api.emailDone(email.id),
-    onSuccess: (open) => {
-      queryClient.setQueryData(['mail', 'open'], open);
-      queryClient.invalidateQueries({ queryKey: ['mail'] });
-      if (email.jobId !== null) queryClient.invalidateQueries({ queryKey: ['job', email.jobId] });
-    },
-  });
+  const settle = (open: EmailView[]) => {
+    queryClient.setQueryData(['mail', 'open'], open);
+    queryClient.invalidateQueries({ queryKey: ['mail'] });
+    if (email.jobId !== null) queryClient.invalidateQueries({ queryKey: ['job', email.jobId] });
+  };
+  const done = useMutation({ mutationFn: () => api.emailDone(email.id), onSuccess: settle });
   const reply = useMutation({
     mutationFn: (instruction: string) => api.replyEmail(email.id, instruction),
     onSuccess: (open) => {
-      queryClient.setQueryData(['mail', 'open'], open);
-      setReplying(false);
+      settle(open);
+      setAsking(false);
       setInstruction('');
     },
   });
   const [reading, setReading] = useState(false);
-  const [replying, setReplying] = useState(false);
+  const [asking, setAsking] = useState(false);
   const [instruction, setInstruction] = useState('');
   const Icon = EMAIL_ICON[email.kind];
   const job = jobOf(email);
   const writing = email.replyStatus === 'queued' || email.replyStatus === 'running';
+  const draft = email.replyDraft;
   // The reply task reports by events; poll as well while it works.
   useQuery({
     queryKey: ['mail', 'open'],
@@ -76,9 +81,9 @@ export function EmailCard({ email }: { email: EmailView }) {
     refetchInterval: writing ? 5000 : false,
     enabled: writing,
   });
-  const send = (e: FormEvent) => {
+  const ask = (e: FormEvent) => {
     e.preventDefault();
-    if (instruction.trim()) reply.mutate(instruction.trim());
+    reply.mutate(instruction.trim());
   };
 
   return (
@@ -100,16 +105,19 @@ export function EmailCard({ email }: { email: EmailView }) {
       )}
       {writing && (
         <p className="muted small">
-          <LoaderCircle size={12} className="spin" /> Questr is writing and sending your reply…
+          <LoaderCircle size={12} className="spin" /> Questr is writing {draft ? 'a new version of the' : 'a'} reply…
         </p>
       )}
-      {email.replyStatus === 'failed' && (
-        <p className="error small">The reply was not sent: {email.replyError ?? 'unknown error'}</p>
+      {email.replyStatus === 'failed' && !draft && (
+        <p className="error small">No reply suggested: {email.replyError ?? 'unknown error'}</p>
       )}
+      {draft && !writing && <ReplyDraftView email={email} draft={draft} onChange={() => setAsking(true)} />}
       <div className="request-actions">
-        <button className="primary" disabled={writing} onClick={() => setReplying(!replying)}>
-          <Send size={14} /> Let Questr reply
-        </button>
+        {!draft && (
+          <button className="primary" disabled={writing} onClick={() => setAsking(!asking)}>
+            <Sparkles size={14} /> Suggest a reply
+          </button>
+        )}
         <button onClick={() => setReading(!reading)}>
           {reading ? <ChevronUp size={14} /> : <ChevronDown size={14} />} {reading ? 'Hide the mail' : 'Read the mail'}
         </button>
@@ -130,30 +138,100 @@ export function EmailCard({ email }: { email: EmailView }) {
           <Check size={14} /> Already done
         </button>
       </div>
-      {replying && (
-        <form className="reply-form" onSubmit={send}>
+      {asking && !writing && (
+        <form className="reply-form" onSubmit={ask}>
           <textarea
             autoFocus
             rows={3}
             value={instruction}
             onChange={(e) => setInstruction(e.target.value)}
-            placeholder='What should Questr answer? For example "Send my certificates again" or "Tuesday 10:00 works for me".'
+            placeholder={
+              draft
+                ? 'What should change? For example "shorter", "more formal" or "say I can start in March". Leave it empty and Questr improves it.'
+                : 'What should the answer say? For example "Send my certificates again" or "Tuesday 10:00 works for me". Leave it empty and Questr suggests one.'
+            }
           />
           <div className="request-actions">
-            <button className="primary" type="submit" disabled={!instruction.trim() || reply.isPending}>
-              <Send size={14} /> Write and send
+            <button className="primary" type="submit" disabled={reply.isPending}>
+              <Sparkles size={14} /> {draft ? 'Rewrite it' : 'Suggest a reply'}
             </button>
-            <button type="button" className="quiet" onClick={() => setReplying(false)}>
+            <button type="button" className="quiet" onClick={() => setAsking(false)}>
               Cancel
             </button>
-            <span className="muted small">
-              Questr answers in this conversation and attaches what you ask for (CV, cover letter, extra documents).
-            </span>
+            <span className="muted small">Nothing is sent yet: you read the reply first.</span>
           </div>
         </form>
       )}
       {reading && <MailText id={email.id} />}
       {(done.error ?? reply.error) && <p className="error small">{(done.error ?? reply.error)?.message}</p>}
+    </div>
+  );
+}
+
+/** The reply Questr suggests: editable, with its tips; sent only by the
+ * user's click. */
+function ReplyDraftView({ email, draft, onChange }: { email: EmailView; draft: ReplyDraft; onChange: () => void }) {
+  const queryClient = useQueryClient();
+  const [subject, setSubject] = useState(draft.subject);
+  const [text, setText] = useState(draft.text);
+  // A new version from Questr replaces the edits.
+  const [shown, setShown] = useState(draft);
+  if (shown !== draft && (shown.text !== draft.text || shown.subject !== draft.subject)) {
+    setShown(draft);
+    setSubject(draft.subject);
+    setText(draft.text);
+  }
+  const settle = (open: EmailView[]) => {
+    queryClient.setQueryData(['mail', 'open'], open);
+    queryClient.invalidateQueries({ queryKey: ['mail'] });
+    if (email.jobId !== null) queryClient.invalidateQueries({ queryKey: ['job', email.jobId] });
+  };
+  const send = useMutation({ mutationFn: () => api.sendReply(email.id, subject, text), onSuccess: settle });
+  const discard = useMutation({ mutationFn: () => api.discardReply(email.id), onSuccess: settle });
+  const gaps = /\[[^\]]+\]/.test(text);
+  const error = send.error ?? discard.error;
+
+  return (
+    <div className="reply-draft">
+      <p className="muted small">
+        Suggested reply to {draft.to.join(', ')}
+        {draft.cc.length > 0 && <>, cc {draft.cc.join(', ')}</>}
+      </p>
+      <input value={subject} onChange={(e) => setSubject(e.target.value)} aria-label="Subject" />
+      <textarea rows={Math.min(16, Math.max(6, text.split('\n').length + 2))} value={text} onChange={(e) => setText(e.target.value)} aria-label="Text" />
+      {draft.signature.length > 0 && <pre className="reply-signature muted small">{draft.signature.join('\n')}</pre>}
+      {draft.attachments.length > 0 && (
+        <p className="small">
+          <Paperclip size={12} /> {draft.attachments.join(', ')}
+        </p>
+      )}
+      {draft.tips.length > 0 && (
+        <ul className="reply-tips small">
+          {draft.tips.map((tip) => (
+            <li key={tip}>
+              <Lightbulb size={12} /> {tip}
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="request-actions">
+        <button
+          className="primary"
+          disabled={send.isPending || !subject.trim() || !text.trim()}
+          onClick={() =>
+            (!gaps || window.confirm('The text still has a gap in [brackets]. Send it anyway?')) && send.mutate()
+          }
+        >
+          <Send size={14} /> {send.isPending ? 'Sending…' : 'Send'}
+        </button>
+        <button onClick={onChange} disabled={send.isPending}>
+          <MessageSquare size={14} /> Ask for changes
+        </button>
+        <button className="quiet" onClick={() => discard.mutate()} disabled={send.isPending || discard.isPending}>
+          <Trash2 size={14} /> Discard
+        </button>
+      </div>
+      {error && <p className="error small">{error.message}</p>}
     </div>
   );
 }

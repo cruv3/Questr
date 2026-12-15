@@ -180,8 +180,11 @@ async fn stop_all_pauses_until_resumed() {
     let (_, activity) = call(&app, "GET", "/api/activity", None).await;
     assert_eq!(activity["paused"], true);
     assert_eq!(activity["queued"].as_array().unwrap().len(), 0);
-    let (status, _) = call(&app, "POST", "/api/sources/scan", Some(json!({}))).await;
+    // A search the user starts runs even while paused (here it fails only
+    // because there are no search terms yet).
+    let (status, body) = call(&app, "POST", "/api/sources/scan", Some(json!({}))).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(!body.to_string().contains("paused"), "{body}");
     call(&app, "POST", "/api/activity/resume", None).await;
     let (_, activity) = call(&app, "GET", "/api/activity", None).await;
     assert_eq!(activity["paused"], false);
@@ -1228,14 +1231,63 @@ async fn replies_need_an_open_mail_and_a_mailbox() {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+    // Without an instruction Questr suggests a reply; there is no mail 99.
+    let (status, _) = call(&app, "POST", "/api/mail/99/reply", Some(json!({}))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, _) = call(
         &app,
         "POST",
-        "/api/mail/99/reply",
-        Some(json!({ "instruction": " " })),
+        "/api/mail/99/reply/send",
+        Some(json!({ "subject": "Re: x", "text": "Hi" })),
     )
     .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = call(&app, "DELETE", "/api/mail/99/reply", None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn score_again_keeps_to_its_tab_and_low_scores_can_be_archived() {
+    let (app, state) = app().await;
+    let (high, _) = scored_job(&app, &state, 20, 85).await;
+    let (low, _) = scored_job(&app, &state, 21, 40).await;
+    let (other_low, _) = scored_job(&app, &state, 22, 30).await;
+
+    // "Score again" on Matches leaves the low scores alone.
+    let (_, body) = call(
+        &app,
+        "POST",
+        "/api/jobs/score",
+        Some(json!({ "which": "matches" })),
+    )
+    .await;
+    assert_eq!(body["queued"], 1);
+    assert_eq!(queued_kinds(&state, high).await, ["score"]);
+    assert!(queued_kinds(&state, low).await.is_empty());
+
+    // "Archive all" on Below puts the low scores away for good.
+    let (_, body) = call(&app, "POST", "/api/jobs/archive-below", None).await;
+    assert_eq!(body["queued"], 2);
+    for id in [low, other_low] {
+        let status: String = sqlx::query_scalar("SELECT status FROM jobs WHERE id = ?")
+            .bind(id)
+            .fetch_one(&state.db)
+            .await
+            .unwrap();
+        assert_eq!(status, "archived");
+    }
+    let (_, body) = call(&app, "POST", "/api/jobs/score", Some(json!({ "which": "below" }))).await;
+    assert_eq!(body["queued"], 0, "archived jobs are not scored again");
+
+    // Reopen brings one back.
+    let (_, body) = call(
+        &app,
+        "POST",
+        &format!("/api/jobs/{low}/mark"),
+        Some(json!({ "mark": "open" })),
+    )
+    .await;
+    assert_eq!(body["status"], "scored");
 }
 
 #[tokio::test]

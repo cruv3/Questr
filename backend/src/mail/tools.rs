@@ -337,7 +337,11 @@ async fn read(account: &Account, args: Value) -> anyhow::Result<Value> {
 }
 
 /// The attachments: PDF files inside the step's own folder only.
-fn attachments(app: &AppState, scope: Scope, paths: &[String]) -> Result<Vec<(String, Vec<u8>)>, String> {
+pub(super) fn attachments(
+    app: &AppState,
+    scope: Scope,
+    paths: &[String],
+) -> Result<Vec<(String, Vec<u8>)>, String> {
     if paths.is_empty() {
         return Ok(Vec::new());
     }
@@ -467,30 +471,7 @@ async fn compose(
         if let Some(i) = imap.take() {
             i.logout().await;
         }
-        client::send(account, &built).await?;
-        log(
-            app,
-            scope,
-            "sent",
-            &built.message_id,
-            &built.thread_id,
-            &a.to,
-            &a.subject,
-        )
-        .await?;
-        if !account.server_saves_sent() {
-            let copy = async {
-                let folder = Folder::Sent.name(account)?;
-                let mut session = client::imap(account).await?;
-                let r = session.append(&folder, "(\\Seen)", &built.raw).await;
-                session.logout().await;
-                r
-            };
-            if let Err(e) = copy.await {
-                tracing::warn!("mail: no copy in the sent folder: {e:#}");
-                note = " (No copy in the sent folder: the server refused it. The mail was sent.)".into();
-            }
-        }
+        note = send_built(app, account, scope, &built, &a.to, &a.subject).await?;
     } else {
         let folder = Folder::Drafts.name(account)?;
         let session = match imap.as_mut() {
@@ -530,6 +511,44 @@ async fn compose(
         ),
         false,
     ))
+}
+
+/// Sends a built mail, logs it and files a copy in the sent folder when
+/// the server does not. Returns a note for the caller when that copy
+/// failed (the mail was sent all the same).
+pub(super) async fn send_built(
+    app: &AppState,
+    account: &Account,
+    scope: Scope,
+    built: &client::Built,
+    to: &[String],
+    subject: &str,
+) -> anyhow::Result<String> {
+    client::send(account, built).await?;
+    log(
+        app,
+        scope,
+        "sent",
+        &built.message_id,
+        &built.thread_id,
+        to,
+        subject,
+    )
+    .await?;
+    if !account.server_saves_sent() {
+        let copy = async {
+            let folder = Folder::Sent.name(account)?;
+            let mut session = client::imap(account).await?;
+            let r = session.append(&folder, "(\\Seen)", &built.raw).await;
+            session.logout().await;
+            r
+        };
+        if let Err(e) = copy.await {
+            tracing::warn!("mail: no copy in the sent folder: {e:#}");
+            return Ok(" (No copy in the sent folder: the server refused it. The mail was sent.)".into());
+        }
+    }
+    Ok(String::new())
 }
 
 async fn log(

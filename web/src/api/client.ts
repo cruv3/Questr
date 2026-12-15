@@ -120,6 +120,7 @@ export const api = {
   runNow: () => request<RunNowResult>('POST', '/activity/run-now'),
   scoreAll: (which: ScoreWhich) => request<BulkResult>('POST', '/jobs/score', { which }),
   applyMatches: () => request<BulkResult>('POST', '/jobs/apply-matches'),
+  archiveBelow: () => request<BulkResult>('POST', '/jobs/archive-below'),
 
   mail: () => request<MailView>('GET', '/mail'),
   patchMail: (patch: MailPatch) => request<MailView>('PATCH', '/mail', patch),
@@ -132,6 +133,9 @@ export const api = {
   emailDone: (id: number) => request<EmailView[]>('POST', `/mail/${id}/done`),
   replyEmail: (id: number, instruction: string) =>
     request<EmailView[]>('POST', `/mail/${id}/reply`, { instruction }),
+  sendReply: (id: number, subject: string, text: string) =>
+    request<EmailView[]>('POST', `/mail/${id}/reply/send`, { subject, text }),
+  discardReply: (id: number) => request<EmailView[]>('DELETE', `/mail/${id}/reply`),
 
   run: (id: number) => request<RunCard>('GET', `/runs/${id}`),
   failedRuns: () => request<RunCard[]>('GET', '/runs/failed'),

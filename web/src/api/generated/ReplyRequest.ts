@@ -2,6 +2,7 @@
 
 export type ReplyRequest = { 
 /**
- * What to answer, in the user's words.
+ * What to answer, in the user's words; or, when a suggestion is
+ * there, what to change in it. Empty: Questr suggests an answer.
  */
 instruction: string, };

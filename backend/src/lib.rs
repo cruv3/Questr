@@ -163,6 +163,7 @@ pub fn router(state: AppState) -> Router {
         .route("/activity/resume", post(jobs::resume))
         .route("/activity/run-now", post(automation::run_now))
         .route("/jobs/score", post(automation::score_all))
+        .route("/jobs/archive-below", post(automation::archive_below))
         .route("/jobs/apply-matches", post(automation::apply_matches))
         .route("/jobs", get(jobs::list).post(jobs::add))
         .route("/jobs/{id}", get(jobs::get).delete(jobs::delete))
@@ -233,7 +234,11 @@ pub fn router(state: AppState) -> Router {
         .route("/mail/{id}/message", get(mail::message))
         .route("/mail/open", get(mail::list_open))
         .route("/mail/{id}/done", post(mail::done))
-        .route("/mail/{id}/reply", post(mail::reply::start))
+        .route(
+            "/mail/{id}/reply",
+            post(mail::reply::start).delete(mail::reply::discard),
+        )
+        .route("/mail/{id}/reply/send", post(mail::reply::send))
         .route("/ideas", get(ideas::get))
         .route("/ideas/review", post(ideas::review))
         .route("/ideas/{id}/apply", post(ideas::apply))
