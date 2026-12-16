@@ -545,6 +545,11 @@ pub fn matches_terms(plan: &SearchPlan, listing: &Listing) -> bool {
     })
 }
 
+/// A company name without legal form and punctuation, for comparing.
+pub fn company_key(company: &str) -> Option<String> {
+    Some(normalize(company, true)).filter(|c| !c.is_empty())
+}
+
 /// Company, title and place, normalised: the same job on two sites gives
 /// the same key. `None` without company or title.
 pub fn dedup_key(company: Option<&str>, title: &str, location: Option<&str>) -> Option<String> {

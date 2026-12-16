@@ -8,6 +8,7 @@ import type { DocumentInfo } from '../api/generated/DocumentInfo';
 import type { DocumentKind } from '../api/generated/DocumentKind';
 import type { JobDetail } from '../api/generated/JobDetail';
 import type { JobSummary } from '../api/generated/JobSummary';
+import { EarlierApplications } from '../components/EarlierApplications';
 import { JobMarks } from '../components/JobMarks';
 import { EmptyState, PageHeader } from '../components/Page';
 import { RunStatusPill, ScoreBadge, StepChips } from '../components/Pipeline';
@@ -398,6 +399,7 @@ function JobPanel({ jobId, onClose }: { jobId: number; onClose: () => void }) {
         {detail.isError && <p className="error">{detail.error.message}</p>}
         {d && (
           <>
+            <EarlierApplications earlier={d.earlierApplications} />
             <div className="panel-actions">
               {d.job.score != null && (
                 <button
@@ -411,7 +413,7 @@ function JobPanel({ jobId, onClose }: { jobId: number; onClose: () => void }) {
               )}
               <JobMarks job={d.job} />
             </div>
-            {d.job.score != null && d.job.status !== 'applied' && (
+            {d.job.score != null && d.job.status !== 'applied' && !d.earlierApplications.some((e) => e.sameJob) && (
               <div className="panel-actions">
                 <button
                   className={d.documents.length > 0 ? 'primary' : ''}

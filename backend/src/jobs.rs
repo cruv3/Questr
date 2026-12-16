@@ -235,6 +235,23 @@ pub struct JobDetail {
     pub applications: Vec<crate::apply::ApplicationInfo>,
     /// Mail about this job, newest first.
     pub emails: Vec<crate::mail::EmailView>,
+    /// Other jobs the user applied to: the same posting found elsewhere,
+    /// or another job at the same company.
+    pub earlier_applications: Vec<EarlierApplication>,
+}
+
+/// Another job the user already applied to that matters for this one.
+#[derive(Serialize, TS, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct EarlierApplication {
+    pub job_id: i64,
+    pub title: Option<String>,
+    pub company: Option<String>,
+    pub applied_at: Option<i64>,
+    /// The same job (company, title and place), only found under another
+    /// address. False: another job at the same company.
+    pub same_job: bool,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
@@ -510,6 +527,7 @@ pub async fn job_detail(db: &SqlitePool, job_id: i64) -> anyhow::Result<Option<J
     .await?;
     let applications = crate::apply::applications_of(db, job_id).await?;
     Ok(Some(JobDetail {
+        earlier_applications: earlier_applications(db, job_id).await?,
         applications,
         emails: crate::mail::emails_of(db, job_id).await?,
         pros: list("pros"),
@@ -534,6 +552,69 @@ pub async fn job_detail(db: &SqlitePool, job_id: i64) -> anyhow::Result<Option<J
             })
             .collect(),
     }))
+}
+
+/// Jobs marked applied that are the same job as this one (same company,
+/// title and place under another address) or at the same company, newest
+/// first. Empty when the job has no company yet.
+pub async fn earlier_applications(db: &SqlitePool, job_id: i64) -> anyhow::Result<Vec<EarlierApplication>> {
+    type Row = (
+        i64,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<i64>,
+    );
+    let keys = |r: &Row| -> Vec<String> {
+        let computed =
+            r.2.as_deref()
+                .zip(r.1.as_deref())
+                .and_then(|(company, title)| crate::sources::dedup_key(Some(company), title, r.3.as_deref()));
+        r.4.iter().cloned().chain(computed).collect()
+    };
+    let this: Option<Row> =
+        sqlx::query_as("SELECT id, title, company, location, dedup_key, applied_at FROM jobs WHERE id = ?")
+            .bind(job_id)
+            .fetch_optional(db)
+            .await?;
+    let Some(this) = this else { return Ok(Vec::new()) };
+    let Some(company) = this.2.as_deref().and_then(crate::sources::company_key) else {
+        return Ok(Vec::new());
+    };
+    let this_keys = keys(&this);
+    let applied: Vec<Row> = sqlx::query_as(
+        "SELECT id, title, company, location, dedup_key, applied_at FROM jobs
+         WHERE status = 'applied' AND id != ? AND company IS NOT NULL
+         ORDER BY COALESCE(applied_at, updated_at) DESC",
+    )
+    .bind(job_id)
+    .fetch_all(db)
+    .await?;
+    Ok(applied
+        .into_iter()
+        .filter_map(|r| {
+            let same_job = keys(&r).iter().any(|k| this_keys.contains(k));
+            let same_company =
+                r.2.as_deref().and_then(crate::sources::company_key).as_ref() == Some(&company);
+            (same_job || same_company).then_some(EarlierApplication {
+                job_id: r.0,
+                title: r.1,
+                company: r.2,
+                applied_at: r.5,
+                same_job,
+            })
+        })
+        .collect())
+}
+
+/// The job the user already applied to that is the same as this one, if
+/// any: applying again would send the same company a second application.
+pub async fn applied_duplicate(db: &SqlitePool, job_id: i64) -> anyhow::Result<Option<EarlierApplication>> {
+    Ok(earlier_applications(db, job_id)
+        .await?
+        .into_iter()
+        .find(|e| e.same_job))
 }
 
 /// Adds a queued run that reads and scores a job. Cover letter and CV are

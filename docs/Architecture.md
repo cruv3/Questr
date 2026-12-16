@@ -762,6 +762,11 @@ search plan ──► scan each source ──► new listings ──► triage �
   on the same site, or the same company, title and place (normalised:
   gender tags and legal forms removed). A job the user adds gets the same
   key once it is scored.
+- **No second application:** a job that is the same job (company, title
+  and place) as one marked applied is not offered for approval, its Apply
+  is refused, and the apply agent stops at `get_application`. The job page
+  and the approval card name earlier applications: the same job under
+  another address, or other jobs at the same company (a note only).
 - **Triage:** new listings wait as `new`. A `triage` task gets up to 40 at
   a time with title, company, place and the start of the text, and keeps
   or skips each with a short reason (`save_triage`). Kept jobs go into the

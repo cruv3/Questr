@@ -166,6 +166,12 @@ pub async fn start(
             "This job is marked as applied. Reopen it first if you really want to apply again.",
         ));
     }
+    if let Some(dup) = jobs::applied_duplicate(&app.db, job_id).await? {
+        return Err(ApiError::bad_request(format!(
+            "You already applied to this job under another address (\"{}\"). Reopen that one first if you really want to apply again.",
+            dup.title.as_deref().unwrap_or("untitled"),
+        )));
+    }
     let active: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM runs WHERE job_id = ? AND status IN ('queued', 'running'))",
     )
@@ -739,6 +745,11 @@ async fn get_application(app: &AppState, step_id: i64, job_id: i64) -> anyhow::R
                 true,
             ));
         }
+    } else if jobs::applied_duplicate(&app.db, job_id).await?.is_some() {
+        return Ok(tool_text(
+            "The user already applied to this same job under another address. Do not apply again: call report_result with not_possible and stop.",
+            true,
+        ));
     }
     let mode = mode_of_step(&app.db, step_id).await?;
     let profile = profile::load(&app.db).await?;

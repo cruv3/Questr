@@ -56,6 +56,11 @@ pub async fn decide(db: &SqlitePool, job_id: i64) -> anyhow::Result<bool> {
     if has_active_run(db, job_id).await? {
         return Ok(false);
     }
+    // The same job under another address that the user applied to already:
+    // no documents, no approval. The job page shows the earlier one.
+    if jobs::applied_duplicate(db, job_id).await?.is_some() {
+        return Ok(false);
+    }
     let missing = apply::missing_documents(db, job_id).await?;
     if !missing.is_empty() {
         jobs::create_run_with(db, job_id, &missing, None).await?;
@@ -277,9 +282,19 @@ async fn set_approval(db: &SqlitePool, job_id: i64, approval: &str) -> anyhow::R
     Ok(())
 }
 
+/// A job waiting for the user's approval.
+#[derive(Serialize, TS, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Approval {
+    pub job: JobSummary,
+    /// Applications the user sent to the same company before.
+    pub earlier_applications: Vec<jobs::EarlierApplication>,
+}
+
 /// Jobs that wait for the user's approval, with their documents written,
 /// best first.
-pub async fn waiting(db: &SqlitePool) -> anyhow::Result<Vec<JobSummary>> {
+pub async fn waiting(db: &SqlitePool) -> anyhow::Result<Vec<Approval>> {
     let ids: Vec<i64> = sqlx::query_scalar(
         "SELECT j.id FROM jobs j
          WHERE j.approval = 'waiting' AND j.status NOT IN ('applied', 'dismissed', 'archived')
@@ -293,22 +308,22 @@ pub async fn waiting(db: &SqlitePool) -> anyhow::Result<Vec<JobSummary>> {
     let mut out = Vec::new();
     for id in ids {
         if let Some(job) = jobs::job_summary(db, id).await? {
-            out.push(job);
+            out.push(Approval {
+                earlier_applications: jobs::earlier_applications(db, id).await?,
+                job,
+            });
         }
     }
     Ok(out)
 }
 
-pub async fn list(State(app): State<AppState>) -> ApiResult<Json<Vec<JobSummary>>> {
+pub async fn list(State(app): State<AppState>) -> ApiResult<Json<Vec<Approval>>> {
     Ok(Json(waiting(&app.db).await?))
 }
 
 /// "Not this one": the job leaves the Needs you page and is not offered
 /// again.
-pub async fn decline(
-    State(app): State<AppState>,
-    Path(job_id): Path<i64>,
-) -> ApiResult<Json<Vec<JobSummary>>> {
+pub async fn decline(State(app): State<AppState>, Path(job_id): Path<i64>) -> ApiResult<Json<Vec<Approval>>> {
     let changed = sqlx::query("UPDATE jobs SET approval = 'declined' WHERE id = ? AND approval = 'waiting'")
         .bind(job_id)
         .execute(&app.db)

@@ -15,6 +15,7 @@ import type { GeneralCv } from './generated/GeneralCv';
 import type { IdeasView } from './generated/IdeasView';
 import type { JobDetail } from './generated/JobDetail';
 import type { JobMark } from './generated/JobMark';
+import type { Approval } from './generated/Approval';
 import type { JobSummary } from './generated/JobSummary';
 import type { LogEntry } from './generated/LogEntry';
 import type { Profile } from './generated/Profile';
@@ -112,8 +113,8 @@ export const api = {
   rerunJob: (id: number) => request<RunView>('POST', `/jobs/${id}/runs`),
   prepareJob: (id: number) => request<RunView>('POST', `/jobs/${id}/prepare`),
   applyJob: (id: number, mode: ApplyMode) => request<RunView>('POST', `/jobs/${id}/apply`, { mode }),
-  approvals: () => request<JobSummary[]>('GET', '/approvals'),
-  declineJob: (id: number) => request<JobSummary[]>('POST', `/jobs/${id}/decline`),
+  approvals: () => request<Approval[]>('GET', '/approvals'),
+  declineJob: (id: number) => request<Approval[]>('POST', `/jobs/${id}/decline`),
   markJob: (id: number, mark: JobMark) => request<JobSummary>('POST', `/jobs/${id}/mark`, { mark }),
   stopAll: () => request<Ok>('POST', '/activity/stop'),
   resume: () => request<Ok>('POST', '/activity/resume'),

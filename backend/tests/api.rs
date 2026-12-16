@@ -1405,3 +1405,65 @@ async fn signature_round_trip() {
     assert_eq!(status, StatusCode::OK);
     assert!(view["url"].is_null(), "{view}");
 }
+
+#[tokio::test]
+async fn the_same_job_under_another_address_is_not_applied_to_again() {
+    use questr::automation::after_run;
+    use questr::settings::{self, ApprovalMode};
+    let (app, state) = app().await;
+    let db = &state.db;
+    let mut s = settings::load(db).await.unwrap();
+    s.approvals.applications = ApprovalMode::Ask;
+    settings::save(db, &s).await.unwrap();
+    let name = |id: i64, company: &str, title: &str, place: &str| {
+        sqlx::query("UPDATE jobs SET company = ?, title = ?, location = ? WHERE id = ?")
+            .bind(company.to_string())
+            .bind(title.to_string())
+            .bind(place.to_string())
+            .bind(id)
+            .execute(db)
+    };
+
+    // Applied on one job board ...
+    let (first, _) = scored_job(&app, &state, 10, 90).await;
+    name(first, "ACME GmbH", "Rust Developer (m/w/d)", "Berlin")
+        .await
+        .unwrap();
+    let (status, _) = call(
+        &app,
+        "POST",
+        &format!("/api/jobs/{first}/mark"),
+        Some(json!({ "mark": "applied" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // ... the same job on the company's own site: no documents, no approval,
+    // and Apply is refused.
+    let (dup, run) = scored_job(&app, &state, 11, 90).await;
+    name(dup, "ACME", "Rust Developer", "Berlin, Germany")
+        .await
+        .unwrap();
+    assert!(!after_run(db, run, dup).await.unwrap());
+    let (_, detail) = call(&app, "GET", &format!("/api/jobs/{dup}"), None).await;
+    assert_eq!(detail["earlierApplications"][0]["jobId"], first);
+    assert_eq!(detail["earlierApplications"][0]["sameJob"], true);
+    let (status, body) = call(
+        &app,
+        "POST",
+        &format!("/api/jobs/{dup}/apply"),
+        Some(json!({ "mode": "submit" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body["error"].as_str().unwrap().contains("already applied"));
+
+    // Another job at the same company is fine, with a note on the approval.
+    let (other, run) = scored_job(&app, &state, 12, 90).await;
+    name(other, "Acme AG", "Platform Engineer", "Berlin")
+        .await
+        .unwrap();
+    assert!(after_run(db, run, other).await.unwrap());
+    let (_, detail) = call(&app, "GET", &format!("/api/jobs/{other}"), None).await;
+    assert_eq!(detail["earlierApplications"][0]["sameJob"], false);
+}

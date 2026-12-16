@@ -1288,3 +1288,9 @@ h3.subhead { margin: 18px 0 8px; font-size: 11px; font-weight: 600; letter-spaci
 .reply-tips { list-style: none; margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--surface-2); }
 .reply-tips li + li { margin-top: 4px; }
 .reply-tips svg, .reply-draft p svg { vertical-align: -2px; }
+
+/* Earlier applications to the same job or company */
+.earlier-applications { display: flex; gap: 8px; align-items: flex-start; padding: 8px 12px; margin: 8px 0; border-radius: 8px; background: var(--warn-soft); border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent); font-size: 0.9em; }
+.earlier-applications > svg { color: var(--warn); flex-shrink: 0; margin-top: 2px; }
+.earlier-applications p { margin: 0; }
+.earlier-applications p + p { margin-top: 4px; }

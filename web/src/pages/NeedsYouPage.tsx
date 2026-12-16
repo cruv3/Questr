@@ -1,11 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BellOff, CircleX, EyeOff, Globe, PenLine, RotateCcw, Send, ShieldAlert, ThumbsDown } from 'lucide-react';
 import type { ApplyMode } from '../api/generated/ApplyMode';
-import type { JobSummary } from '../api/generated/JobSummary';
+import type { Approval } from '../api/generated/Approval';
 import { Link } from 'react-router';
 import { api } from '../api/client';
 import type { RunCard } from '../api/generated/RunCard';
 import type { SourceView } from '../api/generated/SourceView';
+import { EarlierApplications } from '../components/EarlierApplications';
 import { EmailCard } from '../components/EmailCard';
 import { EmptyState, PageHeader } from '../components/Page';
 import { RequestCard } from '../components/RequestCard';
@@ -63,8 +64,8 @@ export function NeedsYouPage() {
                 Good matches with cover letter and CV written. Check them on the job, then apply or leave them.
               </p>
               <div className="request-list">
-                {ready.map((job) => (
-                  <ApprovalCard key={job.id} job={job} />
+                {ready.map((a) => (
+                  <ApprovalCard key={a.job.id} approval={a} />
                 ))}
               </div>
             </section>
@@ -124,7 +125,8 @@ function SiteCheckCard({ source: s }: { source: SourceView }) {
 }
 
 /** A good match with its documents written, waiting for the user's go. */
-function ApprovalCard({ job }: { job: JobSummary }) {
+function ApprovalCard({ approval }: { approval: Approval }) {
+  const { job } = approval;
   const queryClient = useQueryClient();
   const done = () => {
     queryClient.invalidateQueries({ queryKey: ['approvals'] });
@@ -143,6 +145,7 @@ function ApprovalCard({ job }: { job: JobSummary }) {
         {job.location && <span className="muted small">· {job.location}</span>}
       </div>
       {job.scoreSummary && <p>{job.scoreSummary}</p>}
+      <EarlierApplications earlier={approval.earlierApplications} />
       <div className="request-actions">
         <button className="primary" disabled={busy} onClick={() => apply.mutate('submit')}>
           <Send size={14} /> Apply
