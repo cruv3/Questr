@@ -20,7 +20,7 @@ checkedThrough: number | null,
 /**
  * Mailbox folders Questr checks, configured through chat.
  */
-watchedFolders: Array<string>,
+watchedFolders: Array<string>, 
 /**
  * The latest inbox check.
  */
