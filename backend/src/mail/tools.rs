@@ -96,7 +96,7 @@ fn encode_folder(name: &str) -> String {
 }
 
 fn decode_folder(hex: &str) -> Option<String> {
-    if hex.is_empty() || hex.len() % 2 != 0 {
+    if hex.is_empty() || !hex.len().is_multiple_of(2) {
         return None;
     }
     let bytes = (0..hex.len())
@@ -318,13 +318,11 @@ async fn search(app: &AppState, scope: Scope, account: &Account, args: Value) ->
         .into_iter()
         .filter(|h| since.is_none_or(|s| h.received_at >= s))
         .collect();
-    if matches!(scope, Scope::Task { .. }) {
-        if let Scope::Task { task_id } = scope {
-            match &folder {
-                Folder::Job => mark_folder_scanned(&app.db, task_id, "! job").await?,
-                Folder::Custom(name) => mark_folder_scanned(&app.db, task_id, name).await?,
-                _ => {}
-            }
+    if let Scope::Task { task_id } = scope {
+        match &folder {
+            Folder::Job => mark_folder_scanned(&app.db, task_id, "! job").await?,
+            Folder::Custom(name) => mark_folder_scanned(&app.db, task_id, name).await?,
+            _ => {}
         }
     }
     let mails: Vec<Value> = found
