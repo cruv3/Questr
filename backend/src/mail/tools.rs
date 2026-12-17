@@ -112,7 +112,7 @@ pub fn parse_id(id: &str) -> Option<(Folder, u32)> {
     Some((Folder::parse_key(folder)?, uid.parse().ok()?))
 }
 
-fn id_of(folder: &Folder, uid: u32) -> String {
+pub(super) fn id_of(folder: &Folder, uid: u32) -> String {
     format!("{}/{uid}", folder.key())
 }
 

@@ -196,7 +196,7 @@ pub async fn send(
     };
     let files = tools::attachments(&app, scope, &draft.attachments).map_err(ApiError::bad_request)?;
 
-    // Answer in the mail's conversation when it is still in the inbox.
+    // The mail may have been archived or sorted into a watched folder.
     let mut imap = client::imap(&account)
         .await
         .map_err(|e| ApiError::bad_request(format!("Could not reach the mailbox: {e:#}")))?;
@@ -411,12 +411,31 @@ async fn get_reply(app: &AppState, row: &TaskRow) -> anyhow::Result<Value> {
         return Ok(tool_text("No mailbox is connected. Report that and stop.", true));
     };
     let mut imap = client::imap(&account).await?;
-    let inbox = Folder::Inbox.name(&account)?;
-    let uid = imap.find(&inbox, &message_id).await.ok().flatten();
+    let mut folders = vec![
+        (Folder::Inbox, Folder::Inbox.name(&account)?),
+        (Folder::Job, Folder::Job.name(&account)?),
+    ];
+    folders.extend(
+        super::watched_folders(&app.db)
+            .await?
+            .into_iter()
+            .map(|name| (Folder::Custom(name.clone()), name)),
+    );
+    folders.sort_by(|a, b| a.1.cmp(&b.1));
+    folders.dedup_by(|a, b| a.1 == b.1);
+    let mut found = None;
+    for (folder, folder_name) in folders {
+        if let Ok(Some(uid)) = imap.find(&folder_name, &message_id).await
+            && let Some(header) = imap.header(&folder_name, uid).await.ok().flatten()
+        {
+            found = Some((folder, uid, header));
+            break;
+        }
+    }
     imap.logout().await;
-    let Some(uid) = uid else {
+    let Some((folder, uid, _header)) = found else {
         return Ok(tool_text(
-            "The mail is not in the inbox any more. Report that and stop.",
+            "The original mail could not be found in the inbox, the Gmail job label, or watched folders. Report that and stop.",
             true,
         ));
     };
@@ -481,7 +500,7 @@ async fn get_reply(app: &AppState, row: &TaskRow) -> anyhow::Result<Value> {
         "instruction": input["instruction"],
         "previous": previous,
         "mail": {
-            "id": format!("inbox/{uid}"),
+            "id": tools::id_of(&folder, uid),
             "from": sender,
             "subject": subject,
             "summary": summary,
