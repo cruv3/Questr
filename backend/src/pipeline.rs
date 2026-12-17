@@ -334,6 +334,7 @@ impl Pipeline {
         // logged-in users (a job from a job alert mail), or behind a bot
         // check (Anubis, Cloudflare) that a normal browser passes.
         let browser_read = if kind == StepKind::Score {
+            crate::sources::fill_known_job_details(&self.db, job_id).await?;
             read_in_browser(&self.db, job_id).await?
         } else {
             None

@@ -357,7 +357,7 @@ async fn get_profile(app: &AppState) -> anyhow::Result<Value> {
 }
 
 async fn get_job(app: &AppState, ctx: &StepContext) -> anyhow::Result<Value> {
-    sources::bundesagentur::fill_details(&app.db, ctx.job_id).await?;
+    sources::fill_known_job_details(&app.db, ctx.job_id).await?;
     let Some(detail) = jobs::job_detail(&app.db, ctx.job_id).await? else {
         return Ok(tool_text("The job no longer exists.", true));
     };

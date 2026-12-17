@@ -15,6 +15,7 @@
 pub mod alerts;
 pub mod bundesagentur;
 pub mod discover;
+pub mod himalayas;
 pub mod presets;
 pub mod recipe;
 pub mod scanner;
@@ -36,6 +37,14 @@ use crate::events::Event;
 use crate::jobs::LogEntry;
 use presets::PresetView;
 use recipe::{Listing, Recipe};
+
+/// Fill posting text from public source APIs before asking an agent to open a
+/// page that may require a login or block automated browsers.
+pub async fn fill_known_job_details(db: &SqlitePool, job_id: i64) -> anyhow::Result<()> {
+    bundesagentur::fill_details(db, job_id).await?;
+    himalayas::fill_details(db, job_id).await?;
+    Ok(())
+}
 
 pub const MAX_TERMS: usize = 6;
 pub const MAX_PLACES: usize = 3;

@@ -351,6 +351,7 @@ async fn get_job(app: &AppState, args: Value) -> anyhow::Result<Value> {
         Ok(a) => a,
         Err(e) => return Ok(e),
     };
+    sources::fill_known_job_details(&app.db, a.job_id).await?;
     let Some(detail) = jobs::job_detail(&app.db, a.job_id).await? else {
         return Ok(tool_text("There is no job with this id.", true));
     };
