@@ -189,6 +189,12 @@ pub struct Account {
 }
 
 impl Account {
+    /// Gmail exposes user labels as IMAP folders.
+    pub fn supports_gmail_labels(&self) -> bool {
+        self.imap.host.eq_ignore_ascii_case("imap.gmail.com")
+            || self.imap.host.eq_ignore_ascii_case("imap.googlemail.com")
+    }
+
     /// The mail server keeps a copy of what it sends in the sent folder by
     /// itself (Gmail does), so Questr must not add another.
     pub fn server_saves_sent(&self) -> bool {

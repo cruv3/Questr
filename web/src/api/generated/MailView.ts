@@ -18,6 +18,10 @@ account: AccountView | null,
  */
 checkedThrough: number | null, 
 /**
+ * Mailbox folders Questr checks, configured through chat.
+ */
+watchedFolders: Array<string>,
+/**
  * The latest inbox check.
  */
 task: TaskView | null, 

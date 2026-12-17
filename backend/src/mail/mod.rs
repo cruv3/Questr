@@ -27,6 +27,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::SqlitePool;
+use std::collections::BTreeMap;
 use ts_rs::TS;
 
 use crate::AppState;
@@ -110,6 +111,10 @@ pub async fn access_for_chat(db: &SqlitePool) -> anyhow::Result<MailAccess> {
 struct MailState {
     /// Mail up to here was checked (unix seconds).
     checked_through: Option<i64>,
+    /// Mail folders the user asked Questr to monitor, by exact IMAP name.
+    watched_folders: Vec<String>,
+    /// Each monitored folder has its own cursor, including its initial backfill.
+    folder_scanned_through: BTreeMap<String, i64>,
     /// Other addresses whose mail is seen arriving in this mailbox (for
     /// example the profile's address, forwarded here), lowercase.
     arrives: Vec<String>,
@@ -200,9 +205,17 @@ pub async fn learn_arrivals(db: &SqlitePool) -> anyhow::Result<()> {
     }
     let mut imap = client::imap(&account).await?;
     let quoted = client::quote(&profile_email);
-    let found = imap
-        .search("INBOX", &format!("OR TO {quoted} CC {quoted}"), 1)
-        .await;
+    let criteria = format!("OR TO {quoted} CC {quoted}");
+    let found = async {
+        let mut found = imap.search("INBOX", &criteria, 1).await?;
+        for folder in load_state(db).await?.watched_folders {
+            if found.is_empty() {
+                found = imap.search(&folder, &criteria, 1).await?;
+            }
+        }
+        anyhow::Ok(found)
+    }
+    .await;
     imap.logout().await;
     if !found?.is_empty() {
         state.arrives.push(profile_email);
@@ -232,6 +245,45 @@ async fn store_state(db: &SqlitePool, state: &MailState) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Adds or removes an exact IMAP folder name from the scheduled mail check.
+pub async fn watch_folder(db: &SqlitePool, folder: &str, watch: bool) -> anyhow::Result<bool> {
+    let folder = folder.trim();
+    if folder.is_empty() || folder.len() > 200 || folder.chars().any(char::is_control) {
+        anyhow::bail!("Folder names must be 1–200 characters and contain no control characters.");
+    }
+    if ["inbox", "sent", "drafts", "job"]
+        .iter()
+        .any(|reserved| reserved.eq_ignore_ascii_case(folder))
+    {
+        anyhow::bail!("That name is reserved. Use the exact mailbox folder name instead.");
+    }
+    let mut state = load_state(db).await?;
+    let exists = state.watched_folders.iter().any(|name| name == folder);
+    if watch && !exists {
+        if state.watched_folders.len() >= 20 {
+            anyhow::bail!("At most 20 mailbox folders can be watched.");
+        }
+        if let Some(account) = account::load(db).await? {
+            let mut imap = client::imap(&account).await?;
+            let checked = imap.search(folder, "ALL", 1).await;
+            imap.logout().await;
+            checked.map_err(|e| anyhow::anyhow!("Cannot open mailbox folder {folder:?}: {e:#}"))?;
+        }
+        state.watched_folders.push(folder.to_string());
+    } else if !watch && exists {
+        state.watched_folders.retain(|name| name != folder);
+        state.folder_scanned_through.remove(folder);
+    } else {
+        return Ok(false);
+    }
+    store_state(db, &state).await?;
+    Ok(true)
+}
+
+pub async fn watched_folders(db: &SqlitePool) -> anyhow::Result<Vec<String>> {
+    Ok(load_state(db).await?.watched_folders)
+}
+
 async fn latest_task(db: &SqlitePool) -> anyhow::Result<Option<TaskRow>> {
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "{} WHERE kind = 'mail' ORDER BY id DESC LIMIT 1",
@@ -259,6 +311,20 @@ async fn queue(db: &SqlitePool, manual: bool) -> anyhow::Result<i64> {
         "first": state.checked_through.is_none(),
         "manual": manual,
     });
+    if !state.watched_folders.is_empty() {
+        let folders: Vec<Value> = state
+            .watched_folders
+            .iter()
+            .map(|folder| {
+                json!({
+                    "name": folder,
+                    "since": state.folder_scanned_through.get(folder).copied().unwrap_or(until - FIRST_LOOK_BACK),
+                    "first": !state.folder_scanned_through.contains_key(folder),
+                })
+            })
+            .collect();
+        input["watchedFolders"] = json!(folders);
+    }
     if let Some(alerts) = alerts::start_scan(db).await? {
         input["alerts"] = alerts;
     }
@@ -357,6 +423,18 @@ pub async fn prompt(db: &SqlitePool, row: &TaskRow) -> anyhow::Result<String> {
         "Check the user's mailbox for mail about their job search received since {} (mail_search with since: {since}). Save what belongs to it with save_emails, also when there is nothing (an empty list).",
         date_of(since)
     );
+    if let Some(folders) = input["watchedFolders"].as_array() {
+        for folder in folders {
+            if let (Some(name), Some(since)) = (folder["name"].as_str(), folder["since"].as_i64()) {
+                text.push_str(&format!(
+                    " Search the watched mailbox folder {name:?} with since: {since}.",
+                ));
+                if folder["first"].as_bool().unwrap_or(false) {
+                    text.push_str(" Its first check looks back 30 days.");
+                }
+            }
+        }
+    }
     if first {
         text.push_str(
             "\n\nThis is the first check: it looks back 30 days, so there may be more mail than usual.",
@@ -578,6 +656,15 @@ async fn save_emails(app: &AppState, task_id: i64, args: Value) -> anyhow::Resul
             problems.push(format!("{}: use the id from mail_search", e.id));
             continue;
         };
+        if let tools::Folder::Custom(name) = &folder
+            && !watched_folders(&app.db).await?.iter().any(|f| f == name)
+        {
+            problems.push(format!(
+                "{}: that folder is no longer configured for mail access",
+                e.id
+            ));
+            continue;
+        }
         if e.summary.trim().is_empty() {
             problems.push(format!("{}: the summary is missing", e.id));
             continue;
@@ -767,6 +854,13 @@ pub async fn finish(
     {
         let mut state = load_state(db).await?;
         state.checked_through = Some(until);
+        if let Some(scanned) = row.input()["foldersScanned"].as_array() {
+            for folder in scanned.iter().filter_map(Value::as_str) {
+                if state.watched_folders.iter().any(|f| f == folder) {
+                    state.folder_scanned_through.insert(folder.to_string(), until);
+                }
+            }
+        }
         store_state(db, &state).await?;
         if let Err(e) = learn_arrivals(db).await {
             tracing::warn!("mail: cannot look for forwarded mail: {e:#}");
@@ -957,6 +1051,8 @@ pub struct MailView {
     pub account: Option<account::AccountView>,
     /// Mail up to here was checked.
     pub checked_through: Option<i64>,
+    /// Mailbox folders Questr checks, configured through chat.
+    pub watched_folders: Vec<String>,
     /// The latest inbox check.
     pub task: Option<TaskView>,
     /// The latest saved mails, newest first.
@@ -972,6 +1068,7 @@ async fn view(db: &SqlitePool) -> anyhow::Result<MailView> {
         interval_minutes: s.mail.interval_minutes,
         account: account::view(db).await?,
         checked_through: state.checked_through,
+        watched_folders: state.watched_folders,
         task: latest_task(db).await?.and_then(TaskRow::view),
         recent: emails_where(db, "ORDER BY e.received_at DESC LIMIT 8", None).await?,
         sender: sender(db).await?,
@@ -1198,7 +1295,7 @@ pub async fn message(State(app): State<AppState>, Path(id): Path<i64>) -> ApiRes
     let Some(account) = account::load(&app.db).await? else {
         return Err(ApiError::bad_request("No mailbox is connected."));
     };
-    let not_found = || ApiError::not_found("The mail is not in the inbox or the sent folder any more.");
+    let not_found = || ApiError::not_found("The mail is no longer in a checked mailbox folder.");
     if !message_id.contains('@') {
         return Err(not_found());
     }
@@ -1206,7 +1303,13 @@ pub async fn message(State(app): State<AppState>, Path(id): Path<i64>) -> ApiRes
         .await
         .map_err(|e| ApiError::bad_request(format!("The mailbox did not answer: {e:#}")))?;
     let mut found = None;
-    for folder in [tools::Folder::Inbox, tools::Folder::Sent] {
+    let state = load_state(&app.db).await?;
+    let mut folders = vec![tools::Folder::Inbox, tools::Folder::Sent];
+    folders.extend(state.watched_folders.iter().cloned().map(tools::Folder::Custom));
+    if account.supports_gmail_labels() {
+        folders.push(tools::Folder::Job);
+    }
+    for folder in folders {
         let Ok(name) = folder.name(&account) else { continue };
         if let Ok(Some(uid)) = imap.find(&name, &message_id).await {
             found = imap.read(&name, uid).await.ok().flatten();

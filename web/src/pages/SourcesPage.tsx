@@ -642,11 +642,18 @@ function EmailSource({ alerts }: { alerts: SourceView | null }) {
           )}
         </>
       ) : on ? (
-        <p className="muted small">
-          Questr reads answers to your applications, marks rejections, interviews and offers on the job, saves reply
-          drafts in your drafts folder and shows what needs you on Needs you. Postings that take applications only by
-          email get one, with your cover letter and CV attached. It never sends anything else.
-        </p>
+        <>
+          <p className="muted small">
+            Questr reads answers to your applications, marks rejections, interviews and offers on the job, saves reply
+            drafts in your drafts folder and shows what needs you on Needs you. Postings that take applications only by
+            email get one, with your cover letter and CV attached. It never sends anything else.
+          </p>
+          <p className="muted small">
+            {m.watchedFolders.length > 0
+              ? `Also checks these folders: ${m.watchedFolders.join(', ')}.`
+              : 'To check another mailbox folder too, tell Questr in chat.'}
+          </p>
+        </>
       ) : (
         <p className="muted small">Off. Turn it on to check your inbox for answers and apply by email.</p>
       )}

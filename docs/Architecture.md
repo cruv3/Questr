@@ -194,7 +194,8 @@ cannot be connected either.
   `settings` table. The key is `QUESTR_SECRET_KEY` (64 hex characters) or
   `/data/secret.key`, made on the first start. The web app gets the
   mailbox without passwords; the agent never sees them.
-- **Agent tools** (`mail/tools.rs`): `mail_search` (folder, since, from,
+- **Agent tools** (`mail/tools.rs`): `mail_search` (inbox, sent, drafts or
+  a user-configured mailbox folder; since, from,
   to, subject, text), `mail_read`, `mail_draft` (saved in the drafts
   folder) and `mail_send`. A mail's id is its folder and IMAP UID
   (`inbox/123`). The agent gives text and signature lines; Questr builds
@@ -219,7 +220,11 @@ cannot be connected either.
   (`settings.mail.intervalMinutes`, 0 = only when asked), only while a
   mailbox is connected and mail is on. It reads the mail since the last
   good check (the first one looks back 30 days) and saves what belongs to
-  the job search in `emails` with its job; Questr reads sender, subject,
+  the job search in `emails` with its job. It checks `INBOX` and every
+  additional exact IMAP folder name the user configured in chat. Each
+  watched folder gets its own initial 30-day backfill and scan cursor.
+  Folder access is restricted to the configured names.
+  Questr reads sender, subject,
   date and ids from the server, not from the agent. `save_emails` skips
   mail it saved before. A rejection, an interview invitation or an offer
   sets `jobs.response` (the newest such mail wins); any answer from an
@@ -228,8 +233,9 @@ cannot be connected either.
   done or a later check sees the user's reply. With the job alert source
   on, the same check reports the jobs in alert mails (see Job search).
 - **Reading in Questr:** Needs you and the job page show a saved mail's
-  full text, fetched from the mailbox by its Message-ID. For Gmail
-  mailboxes there is also a link to the mail in Gmail.
+  full text, fetched from the mailbox by its Message-ID from the inbox,
+  sent folder, legacy Gmail label or watched folders. For Gmail mailboxes
+  there is also a link to the mail in Gmail.
 - **Sender address:** mail goes out from the connected mailbox. When the
   profile's email is another address, Questr looks in the inbox for mail
   to it (on connecting and after each good check). Found: the address is

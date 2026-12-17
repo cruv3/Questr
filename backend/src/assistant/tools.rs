@@ -96,6 +96,15 @@ pub struct SetJobRulesArgs {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct MailFolderWatchArgs {
+    /// The exact folder name shown by the user's mail provider, such as "!ping".
+    folder: String,
+    /// true: include it in every scheduled mail check; false: stop checking it.
+    watch: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ExtraDocumentArgs {
     /// The extra document's id, from list_extra_documents.
     document_id: i64,
@@ -178,6 +187,11 @@ pub fn tools() -> Vec<Value> {
             "description": "Save what the user wants and does not want in a job, as short rules learned from their ratings in the setup. Pass the complete list; it replaces the earlier one. Questr writes the rules into the profile's preferences, where scoring reads them, and the user sees and can undo the change.",
             "inputSchema": schema_of::<SetJobRulesArgs>(),
         }),
+        json!({
+            "name": "set_mail_folder_watch",
+            "description": "Remember whether Questr should check one exact mailbox folder on every scheduled email check. Add or remove only the named folder; other watched folders stay configured. Use the exact name from the mail program, including punctuation and spaces.",
+            "inputSchema": schema_of::<MailFolderWatchArgs>(),
+        }),
     ]
 }
 
@@ -198,7 +212,39 @@ pub async fn call(app: &AppState, chat_id: i64, name: &str, args: Value) -> anyh
         "save_search_plan" => save_search_plan(app, args).await,
         "add_source" => add_source(app, args).await,
         "set_job_rules" => set_job_rules(app, chat_id, args).await,
+        "set_mail_folder_watch" => set_mail_folder_watch(app, args).await,
         _ => Ok(tool_text(format!("Unknown tool: {name}"), true)),
+    }
+}
+
+async fn set_mail_folder_watch(app: &AppState, args: Value) -> anyhow::Result<Value> {
+    let a: MailFolderWatchArgs = match parse_args(args) {
+        Ok(a) => a,
+        Err(e) => return Ok(e),
+    };
+    match crate::mail::watch_folder(&app.db, &a.folder, a.watch).await {
+        Ok(changed) => {
+            app.events.send(crate::events::Event::MailChanged);
+            let folders = crate::mail::watched_folders(&app.db).await?;
+            let action = if a.watch { "watching" } else { "no longer checking" };
+            let status = if changed { "Saved" } else { "Already set" };
+            Ok(tool_text(
+                format!(
+                    "{status}: Questr is {action} {:?} on every scheduled email check. Watched folders: {}.",
+                    a.folder,
+                    if folders.is_empty() {
+                        "none".to_string()
+                    } else {
+                        folders.join(", ")
+                    }
+                ),
+                false,
+            ))
+        }
+        Err(e) => Ok(tool_text(
+            format!("Could not configure that mail folder: {e:#}"),
+            true,
+        )),
     }
 }
 

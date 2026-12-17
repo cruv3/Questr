@@ -17,10 +17,12 @@ by email, and the emails that still wait for the user.
 
 ## 2. Find the mail
 
-Call `mail_search` with the `since` from the task (folder `inbox`). Raise
-`limit` or search again with an earlier result's date when the list is
-full. Each result has an `id` (for example `inbox/123`), the sender, the
-subject, its `message_id` and its `thread_id`.
+Call `mail_search` with the `since` from the task in `inbox`. If the task
+prompt names watched folders, search each exact folder name with the `since`
+given for it. Raise `limit` or search again with an earlier result's date
+when the list is full. Each result has an `id`, the sender, the subject, its
+`message_id` and its `thread_id`. A message can appear in multiple folders;
+process it only once, preferring its inbox id when present.
 
 It belongs to the job search when it comes from an employer, a recruiter
 or an applicant tracking system (Personio, Workday, SuccessFactors,

@@ -30,37 +30,54 @@ const MAX_TEXT: usize = 20_000;
 /// grow by a third, and many mail servers refuse more than 20 to 25 MB.
 const MAX_ATTACHMENTS_BYTES: usize = 15 * 1024 * 1024;
 
-#[derive(Deserialize, JsonSchema, Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Folder {
-    #[default]
     Inbox,
+    /// Legacy IDs from the original Gmail ! job-folder support.
+    Job,
     Sent,
     Drafts,
+    Custom(String),
 }
 
 impl Folder {
-    fn key(self) -> &'static str {
+    fn key(&self) -> String {
         match self {
-            Self::Inbox => "inbox",
-            Self::Sent => "sent",
-            Self::Drafts => "drafts",
+            Self::Inbox => "inbox".into(),
+            Self::Job => "job".into(),
+            Self::Sent => "sent".into(),
+            Self::Drafts => "drafts".into(),
+            Self::Custom(name) => format!("folder-{}", encode_folder(name)),
         }
     }
 
-    fn parse(s: &str) -> Option<Self> {
+    fn parse_key(s: &str) -> Option<Self> {
         match s {
             "inbox" => Some(Self::Inbox),
+            "job" => Some(Self::Job),
             "sent" => Some(Self::Sent),
             "drafts" => Some(Self::Drafts),
+            key if key.starts_with("folder-") => decode_folder(&key[7..]).map(Self::Custom),
+            _ => None,
+        }
+    }
+
+    fn from_search(s: &str, watched: &[String]) -> Option<Self> {
+        match s.trim() {
+            "inbox" => Some(Self::Inbox),
+            "job" => Some(Self::Job),
+            "sent" => Some(Self::Sent),
+            "drafts" => Some(Self::Drafts),
+            name if watched.iter().any(|folder| folder == name) => Some(Self::Custom(name.to_string())),
             _ => None,
         }
     }
 
     /// The folder's name on the server.
-    pub fn name(self, account: &Account) -> anyhow::Result<String> {
+    pub fn name(&self, account: &Account) -> anyhow::Result<String> {
         match self {
             Self::Inbox => Ok("INBOX".to_string()),
+            Self::Job => Ok("! job".to_string()),
             Self::Sent => account
                 .sent_folder
                 .clone()
@@ -69,26 +86,42 @@ impl Folder {
                 .drafts_folder
                 .clone()
                 .ok_or_else(|| anyhow::anyhow!("Questr found no drafts folder in this mailbox.")),
+            Self::Custom(name) => Ok(name.clone()),
         }
     }
+}
+
+fn encode_folder(name: &str) -> String {
+    name.as_bytes().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn decode_folder(hex: &str) -> Option<String> {
+    if hex.is_empty() || hex.len() % 2 != 0 {
+        return None;
+    }
+    let bytes = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).ok())
+        .collect::<Option<Vec<_>>>()?;
+    String::from_utf8(bytes).ok()
 }
 
 /// "inbox/123" → (Inbox, 123)
 pub fn parse_id(id: &str) -> Option<(Folder, u32)> {
     let (folder, uid) = id.trim().split_once('/')?;
-    Some((Folder::parse(folder)?, uid.parse().ok()?))
+    Some((Folder::parse_key(folder)?, uid.parse().ok()?))
 }
 
-fn id_of(folder: Folder, uid: u32) -> String {
+fn id_of(folder: &Folder, uid: u32) -> String {
     format!("{}/{uid}", folder.key())
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct SearchArgs {
-    /// inbox (default), sent or drafts.
+    /// inbox (default), an exact watched folder name, sent or drafts.
     #[serde(default)]
-    folder: Folder,
+    folder: String,
     /// Only mail received on or after this: a date ("2026-12-01") or unix
     /// seconds.
     #[serde(default)]
@@ -155,7 +188,7 @@ pub fn list(access: MailAccess) -> Vec<Value> {
     let mut tools = vec![
         json!({
             "name": "mail_search",
-            "description": "Search the user's mailbox (inbox, sent or drafts). Returns the newest matching mails with id, date, from, to, subject, message_id and thread_id; the text needs mail_read. Criteria combine (all must match).",
+        "description": "Search the user's mailbox (inbox, sent, drafts, or an exact folder name the user configured in chat). Returns newest matching mails with an id that can be used with mail_read; criteria combine (all must match).",
             "inputSchema": schema_of::<SearchArgs>(),
         }),
         json!({
@@ -198,8 +231,8 @@ pub async fn call(
         return Ok(tool_text("No mailbox is connected. Stop using mail tools.", true));
     };
     let result = match name {
-        "mail_search" => search(&account, args).await,
-        "mail_read" => read(&account, args).await,
+        "mail_search" => search(app, scope, &account, args).await,
+        "mail_read" => read(app, &account, args).await,
         "mail_draft" => compose(app, &account, scope, args, false).await,
         "mail_send" => compose(app, &account, scope, args, true).await,
         _ => return Ok(tool_text(format!("Unknown tool: {name}"), true)),
@@ -225,7 +258,7 @@ fn parse_since(v: &Value) -> Option<i64> {
     }
 }
 
-async fn search(account: &Account, args: Value) -> anyhow::Result<Value> {
+async fn search(app: &AppState, scope: Scope, account: &Account, args: Value) -> anyhow::Result<Value> {
     let a: SearchArgs = match parse_args(args) {
         Ok(a) => a,
         Err(e) => return Ok(e),
@@ -261,19 +294,44 @@ async fn search(account: &Account, args: Value) -> anyhow::Result<Value> {
         criteria.push("ALL".to_string());
     }
     let limit = a.limit.unwrap_or(50).clamp(1, MAX_RESULTS);
-    let folder = a.folder.name(account)?;
+    let watched = super::watched_folders(&app.db).await?;
+    let Some(folder) = Folder::from_search(&a.folder, &watched) else {
+        return Ok(tool_text(
+            format!(
+                "Folder {:?} is not available. Use inbox, sent, drafts, or first add the exact folder name with the chat mail-folder setting.",
+                a.folder
+            ),
+            true,
+        ));
+    };
+    if folder == Folder::Job && !account.supports_gmail_labels() {
+        return Ok(tool_text(
+            "The job folder is Gmail's ! job label and is available only for Gmail mailboxes.",
+            true,
+        ));
+    }
+    let folder_name = folder.name(account)?;
     let mut imap = client::imap(account).await?;
-    let found = imap.search(&folder, &criteria.join(" "), limit).await;
+    let found = imap.search(&folder_name, &criteria.join(" "), limit).await;
     imap.logout().await;
     let found: Vec<Header> = found?
         .into_iter()
         .filter(|h| since.is_none_or(|s| h.received_at >= s))
         .collect();
+    if matches!(scope, Scope::Task { .. }) {
+        if let Scope::Task { task_id } = scope {
+            match &folder {
+                Folder::Job => mark_folder_scanned(&app.db, task_id, "! job").await?,
+                Folder::Custom(name) => mark_folder_scanned(&app.db, task_id, name).await?,
+                _ => {}
+            }
+        }
+    }
     let mails: Vec<Value> = found
         .iter()
         .map(|h| {
             json!({
-                "id": id_of(a.folder, h.uid),
+                "id": id_of(&folder, h.uid),
                 "date": h.received_at,
                 "from": h.from,
                 "to": h.to,
@@ -290,7 +348,33 @@ async fn search(account: &Account, args: Value) -> anyhow::Result<Value> {
     Ok(tool_text(text, false))
 }
 
-async fn read(account: &Account, args: Value) -> anyhow::Result<Value> {
+async fn mark_folder_scanned(db: &sqlx::SqlitePool, task_id: i64, folder: &str) -> anyhow::Result<()> {
+    let raw: Option<Option<String>> = sqlx::query_scalar("SELECT input FROM tasks WHERE id = ?")
+        .bind(task_id)
+        .fetch_optional(db)
+        .await?;
+    let Some(raw) = raw else { return Ok(()) };
+    let mut input = raw
+        .as_deref()
+        .and_then(|value| serde_json::from_str::<Value>(value).ok())
+        .unwrap_or_else(|| json!({}));
+    let scanned = input["foldersScanned"].as_array_mut();
+    if let Some(scanned) = scanned {
+        if !scanned.iter().any(|name| name.as_str() == Some(folder)) {
+            scanned.push(json!(folder));
+        }
+    } else {
+        input["foldersScanned"] = json!([folder]);
+    }
+    sqlx::query("UPDATE tasks SET input = ? WHERE id = ?")
+        .bind(input.to_string())
+        .bind(task_id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+async fn read(app: &AppState, account: &Account, args: Value) -> anyhow::Result<Value> {
     let a: ReadArgs = match parse_args(args) {
         Ok(a) => a,
         Err(e) => return Ok(e),
@@ -301,6 +385,14 @@ async fn read(account: &Account, args: Value) -> anyhow::Result<Value> {
             true,
         ));
     };
+    if let Folder::Custom(name) = &folder
+        && !super::watched_folders(&app.db).await?.iter().any(|f| f == name)
+    {
+        return Ok(tool_text(
+            "That folder is no longer configured for mail access.",
+            true,
+        ));
+    }
     let name = folder.name(account)?;
     let mut imap = client::imap(account).await?;
     let mail = imap.read(&name, uid).await;
@@ -434,6 +526,14 @@ async fn compose(
                     true,
                 ));
             };
+            if let Folder::Custom(name) = &folder
+                && !super::watched_folders(&app.db).await?.iter().any(|f| f == name)
+            {
+                return Ok(tool_text(
+                    "That folder is no longer configured for mail access.",
+                    true,
+                ));
+            }
             let name = folder.name(account)?;
             let session = imap.insert(client::imap(account).await?);
             match session.header(&name, uid).await? {
