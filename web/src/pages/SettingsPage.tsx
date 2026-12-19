@@ -18,7 +18,7 @@ const APPLY_MODES: { mode: ApprovalMode; label: string; hint: string }[] = [
   {
     mode: 'ask',
     label: 'Prepare',
-    hint: 'Questr also writes cover letter and CV for good matches ahead; you approve each one on Needs you.',
+    hint: 'Questr also prepares and reviews documents for good matches; you approve each one on Needs you.',
   },
 ];
 
@@ -164,7 +164,7 @@ function SettingsForm({ view }: { view: SettingsView }) {
           <div>
             <h2>Setup</h2>
             <p className="muted">
-              Your profile and search, a few example jobs to rate, and a sample CV and cover letter. Run it again any
+              Your profile and search, a few example jobs to rate, and a sample application. Run it again any
               time to tune what Questr looks for and how it writes.
             </p>
           </div>

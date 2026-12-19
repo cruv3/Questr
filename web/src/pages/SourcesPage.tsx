@@ -646,7 +646,7 @@ function EmailSource({ alerts }: { alerts: SourceView | null }) {
           <p className="muted small">
             Questr reads answers to your applications, marks rejections, interviews and offers on the job, saves reply
             drafts in your drafts folder and shows what needs you on Needs you. Postings that take applications only by
-            email get one, with your cover letter and CV attached. It never sends anything else.
+            email get the requested application by email. It never sends anything else.
           </p>
           <p className="muted small">
             {m.watchedFolders.length > 0

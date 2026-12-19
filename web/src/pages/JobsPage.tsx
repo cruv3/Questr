@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Archive, Briefcase, ExternalLink, FileText, Gauge, Globe, MessageSquare, Plus, RotateCcw, Send, SquarePen, Trash2, X } from 'lucide-react';
+import { Archive, Briefcase, Copy, ExternalLink, FileText, Gauge, Globe, MessageSquare, Plus, RotateCcw, Send, SquarePen, Trash2, X } from 'lucide-react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { api, pageUrl, pdfUrl } from '../api/client';
 import type { ApplyMode } from '../api/generated/ApplyMode';
@@ -274,7 +274,7 @@ function BulkActions({ tab, jobs }: { tab: Tab; jobs: JobSummary[] }) {
             disabled={idle.length === 0 || apply.isPending}
             onClick={() =>
               window.confirm(
-                `Apply to ${idle.length} job${idle.length === 1 ? '' : 's'}? Questr writes cover letter and CV for each and sends the application.`,
+                `Apply to ${idle.length} job${idle.length === 1 ? '' : 's'}? Questr prepares the requested documents and sends each application.`,
               ) && apply.mutate()
             }
           >
@@ -358,6 +358,8 @@ function JobPanel({ jobId, onClose }: { jobId: number; onClose: () => void }) {
   });
 
   const d = detail.data;
+  const packageName = d?.applicationFormat === 'short_answer' ? 'CV and short answer'
+    : d?.applicationFormat === 'cv_only' ? 'CV' : 'cover letter and CV';
   const active = d?.runs.some((r) => r.status === 'running' || r.status === 'queued');
   const applying = d?.runs.some(
     (r) => (r.status === 'running' || r.status === 'queued') && r.steps.some((s) => s.kind === 'apply'),
@@ -365,7 +367,7 @@ function JobPanel({ jobId, onClose }: { jobId: number; onClose: () => void }) {
   const startApply = (mode: ApplyMode) => {
     const text =
       mode === 'submit'
-        ? 'Questr fills in the application form with your profile, the newest cover letter and CV, and submits it. Go ahead?'
+        ? `Questr will apply using your profile and latest ${packageName}. Submit this application?`
         : 'Questr fills in the application form but does not submit it. You check and submit it in the browser. Go ahead?';
     if (window.confirm(text)) apply.mutate(mode);
   };
@@ -406,9 +408,9 @@ function JobPanel({ jobId, onClose }: { jobId: number; onClose: () => void }) {
                   className={d.documents.length === 0 ? 'primary' : ''}
                   onClick={() => prepare.mutate()}
                   disabled={active || prepare.isPending}
-                  title="Write a cover letter and a CV for this job"
+                  title={`Write and review your ${packageName}`}
                 >
-                  <FileText size={14} /> {d.documents.length === 0 ? 'Write cover letter and CV' : 'Write them again'}
+                  <FileText size={14} /> {d.documents.length === 0 ? `Write ${packageName}` : `Rewrite ${packageName}`}
                 </button>
               )}
               <JobMarks job={d.job} />
@@ -419,7 +421,7 @@ function JobPanel({ jobId, onClose }: { jobId: number; onClose: () => void }) {
                   className={d.documents.length > 0 ? 'primary' : ''}
                   onClick={() => startApply('submit')}
                   disabled={active || apply.isPending}
-                  title="Fill in the application form and submit it. Writes cover letter and CV first if needed."
+                  title="Prepare any missing documents and submit the application."
                 >
                   <Send size={14} /> Apply with Questr
                 </button>
@@ -492,6 +494,13 @@ function JobPanel({ jobId, onClose }: { jobId: number; onClose: () => void }) {
               </section>
             )}
             <ScoreSection detail={d} />
+            {d.applicationFormat !== 'letter' && (
+              <p className="small muted">
+                {d.applicationFormat === 'short_answer'
+                  ? 'The posting asks for a short answer. Questr uses it as text and attaches only your CV.'
+                  : 'The posting asks for your CV only. Questr omits the letter and extra attachments.'}
+              </p>
+            )}
             <Documents documents={d.documents} />
             <Runs detail={d} />
             {d.description && (
@@ -516,6 +525,9 @@ function ScoreSection({ detail }: { detail: JobDetail }) {
         <ScoreBadge job={job} />
         <span>{job.scoreSummary}</span>
       </div>
+      {detail.analysisOutdated && (
+        <p className="small muted">The posting, CV or preferences changed. Use “Score again” to refresh this analysis.</p>
+      )}
       <div className="pros-cons">
         {pros.length > 0 && (
           <ul className="pros">
@@ -532,7 +544,48 @@ function ScoreSection({ detail }: { detail: JobDetail }) {
           </ul>
         )}
       </div>
+      {detail.requirements.length > 0 && <RequirementList detail={detail} />}
+      {!detail.analysisOutdated && detail.requirements.length === 0 && (
+        <p className="small muted">Use “Score again” to compare the requirements with your master CV.</p>
+      )}
     </section>
+  );
+}
+
+const FIT_LABEL = { direct: 'Direct match', related: 'Transferable', unknown: 'Open question', conflict: 'Conflict' };
+const PRIORITY_LABEL = { required: 'Required', core: 'Core task', bonus: 'Nice to have' };
+
+function RequirementList({ detail }: { detail: JobDetail }) {
+  const { requirements, job } = detail;
+  const openCount = requirements.filter((row) => row.fit === 'unknown').length;
+  const prompt = 'Help me strengthen this application. Start with the most important gap and ask me one specific question about my experience.';
+  return (
+    <details className="requirement-list">
+      <summary>
+        Requirements and CV evidence
+        <span className="muted small">
+          {requirements.length} reviewed{openCount > 0 && ` · ${openCount} open`}
+        </span>
+      </summary>
+      <ol>
+        {requirements.map((row) => (
+          <li key={row.requirement}>
+            <div className="requirement-meta">
+              <span className={`fit-${row.fit}`}>{FIT_LABEL[row.fit]}</span>
+              <span className="muted">{PRIORITY_LABEL[row.priority]}</span>
+            </div>
+            <strong>{row.requirement}</strong>
+            {row.evidence && <blockquote><span className="muted">Master CV</span> {row.evidence}</blockquote>}
+            <p>{row.note}</p>
+          </li>
+        ))}
+      </ol>
+      {requirements.some((row) => row.fit !== 'direct') && (
+        <Link className="button" to={`/assistant?job=${job.id}&prompt=${encodeURIComponent(prompt)}`}>
+          <MessageSquare size={14} /> Discuss gaps with the Assistant
+        </Link>
+      )}
+    </details>
   );
 }
 
@@ -560,7 +613,7 @@ function Documents({ documents }: { documents: DocumentInfo[] }) {
                 setVersion(null);
               }}
             >
-              {DOCUMENT_LABEL[k]}
+              {k === 'cover_letter' && documents.find((d) => d.kind === k)?.answer ? 'Short answer' : DOCUMENT_LABEL[k]}
             </button>
           ))}
         </div>
@@ -568,21 +621,47 @@ function Documents({ documents }: { documents: DocumentInfo[] }) {
           <select value={doc.id} onChange={(e) => setVersion(Number(e.target.value))}>
             {versions.map((v) => (
               <option key={v.id} value={v.id}>
-                Version {v.version} · {timeAgo(v.createdAt)}
+                {v.answer ? 'Short answer' : DOCUMENT_LABEL[v.kind]} · v{v.version} · {timeAgo(v.createdAt)}
               </option>
             ))}
           </select>
         )}
-        <a className="button quiet" href={pdfUrl(doc.id, doc.createdAt)} target="_blank" rel="noreferrer">
+        {!doc.answer && <a className="button quiet" href={pdfUrl(doc.id, doc.createdAt)} target="_blank" rel="noreferrer">
           <ExternalLink size={14} /> Open
-        </a>
+        </a>}
       </div>
-      <div className="doc-pages">
+      {doc.answer ? <ShortAnswer key={`answer-${doc.id}`} text={doc.answer} /> : <div className="doc-pages">
         {Array.from({ length: doc.pages }, (_, i) => (
           <img key={`${doc.id}-${i}`} src={pageUrl(doc.id, i + 1, doc.createdAt)} alt={`${DOCUMENT_LABEL[doc.kind]}, page ${i + 1}`} />
         ))}
-      </div>
+      </div>}
+      {doc.review && (
+        <details className="posting doc-review" key={`review-${doc.id}`}>
+          <summary>AI review · text and layout checked</summary>
+          <p>{doc.review.assessment}</p>
+          <p>{doc.review.layout}</p>
+        </details>
+      )}
     </section>
+  );
+}
+
+function ShortAnswer({ text }: { text: string }) {
+  const [status, setStatus] = useState('');
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text);
+      setStatus('Copied');
+    } catch {
+      setStatus('Select the answer above and copy it manually.');
+    }
+  }
+  return (
+    <div className="short-answer">
+      <p>{text}</p>
+      <button onClick={copy}><Copy size={14} /> Copy answer</button>
+      <span className="small muted" role="status">{status}</span>
+    </div>
   );
 }
 

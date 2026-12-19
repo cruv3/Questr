@@ -21,6 +21,7 @@ use crate::db::now;
 use crate::documents::DocumentKind;
 use crate::error::{ApiError, ApiResult};
 use crate::events::Event;
+use crate::format::{self, ApplicationFormat};
 use crate::mcp::{empty_schema, parse_args, schema_of, tool_text};
 use crate::sources::tasks::{self, TaskKind, TaskRow};
 
@@ -393,15 +394,16 @@ async fn get_reply(app: &AppState, row: &TaskRow) -> anyhow::Result<Value> {
         Option<i64>,
         Option<String>,
         Option<String>,
+        Option<String>,
     );
     let email: Option<Row> = sqlx::query_as(
-        "SELECT e.message_id, e.sender, e.subject, e.summary, e.job_id, j.title, j.company
+        "SELECT e.message_id, e.sender, e.subject, e.summary, e.job_id, j.title, j.company, j.description
          FROM emails e LEFT JOIN jobs j ON j.id = e.job_id WHERE e.id = ?",
     )
     .bind(email_id)
     .fetch_optional(&app.db)
     .await?;
-    let Some((message_id, sender, subject, summary, job_id, title, company)) = email else {
+    let Some((message_id, sender, subject, summary, job_id, title, company, description)) = email else {
         return Ok(tool_text(
             "The mail no longer exists. Report that and stop.",
             true,
@@ -444,19 +446,31 @@ async fn get_reply(app: &AppState, row: &TaskRow) -> anyhow::Result<Value> {
     std::fs::create_dir_all(&dir)?;
     let profile = crate::profile::load(&app.db).await?;
     let mut files = serde_json::Map::new();
+    let mut short_answer = None;
+    let description = description.as_deref().unwrap_or_default();
+    let format = format::detect(description);
     if let Some(job_id) = job_id {
         for (kind, key, base) in [
             (DocumentKind::Cv, "cv", "CV"),
             (DocumentKind::CoverLetter, "coverLetter", "Cover_letter"),
         ] {
-            let pdf: Option<Vec<u8>> = sqlx::query_scalar(
-                "SELECT pdf FROM documents WHERE job_id = ? AND kind = ? ORDER BY version DESC LIMIT 1",
+            let doc: Option<(Vec<u8>, String)> = sqlx::query_as(
+                "SELECT pdf, data FROM documents WHERE job_id = ? AND kind = ? ORDER BY version DESC LIMIT 1",
             )
             .bind(job_id)
             .bind(kind.as_str())
             .fetch_optional(&app.db)
             .await?;
-            if let Some(pdf) = pdf {
+            if let Some((pdf, data)) = doc {
+                if kind == DocumentKind::CoverLetter {
+                    let Some(text) = crate::apply::response_text(format, description, &data) else {
+                        continue;
+                    };
+                    if format == ApplicationFormat::ShortAnswer {
+                        short_answer = Some(text);
+                        continue;
+                    }
+                }
                 files.insert(key.into(), json!(write(&dir, base, &profile.name, &pdf)?));
             }
         }
@@ -513,6 +527,7 @@ async fn get_reply(app: &AppState, row: &TaskRow) -> anyhow::Result<Value> {
             "writingStyle": profile.writing_style,
         },
         "files": files,
+        "shortAnswer": short_answer,
         "signature": sender_advice,
     });
     Ok(tool_text(serde_json::to_string_pretty(&value)?, false))

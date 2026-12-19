@@ -146,16 +146,15 @@ pub struct Cv {
     pub headline: Option<String>,
     #[serde(default)]
     pub contact: Contact,
-    /// Two to four sentences: who the user is and what they offer, aimed at
-    /// the job if the CV is for one.
+    /// One or two short sentences. Name the most relevant work and its
+    /// context. Keep quantified outcomes in experience, grades in education.
     #[serde(default)]
     pub summary: Option<String>,
     #[serde(default)]
     pub experience: Vec<CvEntry>,
     #[serde(default)]
     pub education: Vec<CvEntry>,
-    /// True for career starters (up to about three years of work after the
-    /// degree, or none): education then comes before experience.
+    /// Put education first only if there is no relevant work experience.
     #[serde(default)]
     pub education_first: bool,
     #[serde(default)]
@@ -169,18 +168,12 @@ pub struct Cv {
 
 /// What to tell the agent that saved a document about its length, or
 /// `None` when it is fine.
-pub fn length_advice(kind: DocumentKind, rendered: &Rendered) -> Option<String> {
+pub fn length_advice(rendered: &Rendered) -> Option<String> {
     let pages = rendered.pages;
-    let max = kind.max_pages();
-    if pages > max {
-        return Some(format!(
-            "The PDF has {pages} pages and should have at most {max}. Shorten it and save again."
-        ));
-    }
     let fill = (rendered.last_page_fill * 100.0).round() as u32;
-    if pages > 1 && fill < 30 {
+    if pages > 1 && fill < 40 {
         return Some(format!(
-            "The PDF has {pages} pages, but the last one is only {fill}% full, which looks careless. Shorten it so it ends on page {}: cut the least relevant bullets or entries. Then save again.",
+            "The last page is only {fill}% full. Fit the CV on {} page(s). Remove repeated results, shorten the summary and trim lower-priority bullets. Keep dates and the strongest evidence. Save again.",
             pages - 1
         ));
     }
@@ -206,15 +199,60 @@ pub fn sample_letter() -> serde_json::Value {
 pub fn parse(kind: DocumentKind, data: &serde_json::Value) -> Result<serde_json::Value, String> {
     // Round-trip through the typed struct: rejects unknown fields and fills
     // in defaults, so the template always sees complete data.
-    let normalized = match kind {
-        DocumentKind::CoverLetter => serde_json::from_value::<CoverLetter>(data.clone())
-            .map_err(|e| format!("Invalid cover letter data: {e}"))
-            .and_then(|d| serde_json::to_value(d).map_err(|e| e.to_string()))?,
-        DocumentKind::Cv => serde_json::from_value::<Cv>(data.clone())
-            .map_err(|e| format!("Invalid CV data: {e}"))
-            .and_then(|d| serde_json::to_value(d).map_err(|e| e.to_string()))?,
-    };
-    Ok(normalized)
+    match kind {
+        DocumentKind::CoverLetter => {
+            let letter = serde_json::from_value::<CoverLetter>(data.clone())
+                .map_err(|e| format!("Invalid cover letter data: {e}"))?;
+            for (field, value) in [
+                ("language", &letter.language),
+                ("sender_name", &letter.sender_name),
+                ("recipient.company", &letter.recipient.company),
+                ("date_line", &letter.date_line),
+                ("subject", &letter.subject),
+                ("salutation", &letter.salutation),
+                ("closing", &letter.closing),
+            ] {
+                if value.trim().is_empty() {
+                    return Err(format!("Fill in {field} before saving the letter."));
+                }
+            }
+            if letter.paragraphs.is_empty() || letter.paragraphs.iter().any(|p| p.trim().is_empty()) {
+                return Err("Supply the letter body as non-empty paragraphs.".into());
+            }
+            for paragraph in &letter.paragraphs {
+                crate::format::check_phrasing(paragraph)?;
+            }
+            serde_json::to_value(letter)
+        }
+        DocumentKind::Cv => {
+            let cv =
+                serde_json::from_value::<Cv>(data.clone()).map_err(|e| format!("Invalid CV data: {e}"))?;
+            if cv.name.trim().is_empty() || cv.language.trim().is_empty() {
+                return Err("Fill in the applicant's name and CV language.".into());
+            }
+            let has_entry = |entry: &CvEntry| !entry.title.trim().is_empty();
+            if !cv.experience.iter().chain(&cv.education).any(has_entry)
+                && !cv
+                    .sections
+                    .iter()
+                    .any(|s| s.entries.iter().any(has_entry) || s.items.iter().any(|i| !i.trim().is_empty()))
+            {
+                return Err(
+                    "Include experience, education or a substantive section such as projects from masterCv."
+                        .into(),
+                );
+            }
+            for line in cv
+                .summary
+                .iter()
+                .chain(cv.experience.iter().flat_map(|e| &e.bullets))
+            {
+                crate::format::check_phrasing(line)?;
+            }
+            serde_json::to_value(cv)
+        }
+    }
+    .map_err(|e| e.to_string())
 }
 
 /// JSON Schema of a document kind, for the MCP tool description.

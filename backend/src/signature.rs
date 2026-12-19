@@ -47,7 +47,25 @@ pub async fn load(db: &SqlitePool) -> anyhow::Result<Option<Vec<u8>>> {
 
 /// Renders a document with the user's signature, if they have one. The
 /// inner error is a short text an agent can act on.
-pub async fn render(
+pub async fn render_draft(
+    db: &SqlitePool,
+    kind: DocumentKind,
+    data: &serde_json::Value,
+) -> anyhow::Result<Result<Rendered, String>> {
+    let rendered = render(db, kind, data).await?;
+    if let Ok(pdf) = &rendered
+        && pdf.pages > kind.max_pages()
+    {
+        return Ok(Err(format!(
+            "Not saved. The PDF has {} pages. Shorten it to at most {} and save again.",
+            pdf.pages,
+            kind.max_pages()
+        )));
+    }
+    Ok(rendered)
+}
+
+async fn render(
     db: &SqlitePool,
     kind: DocumentKind,
     data: &serde_json::Value,
@@ -159,6 +177,9 @@ async fn rerender_pending(app: &AppState) -> anyhow::Result<(i64, i64)> {
         let Ok(data) = serde_json::from_str::<serde_json::Value>(&data) else {
             continue;
         };
+        if data.get("answer").is_some() {
+            continue;
+        }
         let rendered = match render(&app.db, kind, &data).await? {
             Ok(r) => r,
             Err(message) => {

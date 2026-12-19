@@ -1014,8 +1014,8 @@ function DocumentsStep({ view, onBack, onNext }: { view: SetupView; onBack: () =
   return (
     <div className="setup-step">
       <p className="muted setup-intro">
-        See how Questr writes for you. Pick a job you like; Questr writes a CV and a cover letter for it. Say what to
-        change until both feel like you. What holds for every application goes into your profile.
+        See how Questr writes for you. Pick a job you like. Questr drafts your CV and any requested application text. Say what to
+        change until the application feels like you. What holds for every application goes into your profile.
       </p>
       {jobs.data && candidates.length === 0 && (
         <div className="setup-callout">
@@ -1043,7 +1043,7 @@ function DocumentsStep({ view, onBack, onNext }: { view: SetupView; onBack: () =
         onBack={onBack}
         onNext={onNext}
         nextLabel="Next: finish"
-        hint={!(view.cvApproved && view.letterApproved) ? 'Mark both as good when they fit.' : undefined}
+        hint={!(view.cvApproved && view.letterApproved) ? 'Approve the requested documents when they fit.' : undefined}
       />
     </div>
   );
@@ -1052,7 +1052,7 @@ function DocumentsStep({ view, onBack, onNext }: { view: SetupView; onBack: () =
 function SampleDocuments({ view, jobId }: { view: SetupView; jobId: number }) {
   const queryClient = useQueryClient();
   const detail = useQuery({ queryKey: ['job', jobId], queryFn: () => api.job(jobId) });
-  const [tab, setTab] = useState<DocumentKind>('cv');
+  const [selectedTab, setTab] = useState<DocumentKind>('cv');
   const write = useMutation({
     mutationFn: async () => {
       if (view.sampleJobId !== jobId) await api.patchSetup({ sampleJobId: jobId });
@@ -1067,17 +1067,24 @@ function SampleDocuments({ view, jobId }: { view: SetupView; jobId: number }) {
   if (!d) return detail.isError ? <p className="error">{detail.error.message}</p> : null;
 
   const newest = (kind: DocumentKind) => d.documents.find((doc) => doc.kind === kind);
+  const tab = d.applicationFormat === 'cv_only' ? 'cv' : selectedTab;
+  const labels = { ...DOCUMENT_LABEL, cover_letter: d.applicationFormat === 'short_answer' ? 'Short answer' : 'Cover letter' };
   const cv = newest('cv');
-  const letter = newest('cover_letter');
+  const response = newest('cover_letter');
+  const letter = d.applicationFormat !== 'cv_only' && Boolean(response?.answer) === (d.applicationFormat === 'short_answer')
+    ? response : undefined;
   const working = writingKinds(d);
   const nothing = !cv && !letter && working.size === 0;
+  const lastStep = d.runs.flatMap((run) => run.steps).find((step) => step.kind === tab);
+  const failure = lastStep?.status === 'failed' ? lastStep.error : null;
 
   if (nothing) {
     return (
       <div className="card sample-empty">
         <FileText size={26} />
         <h2>{jobTitle(d.job)}</h2>
-        <p className="muted">Questr writes a CV and a cover letter for this job. It takes a few minutes.</p>
+        {failure && <p className="error">{failure}</p>}
+        <p className="muted">Questr writes and reviews the documents requested in this posting. It takes a few minutes.</p>
         <button className="primary" onClick={() => write.mutate()} disabled={write.isPending || view.paused}>
           <Sparkles size={14} /> Write samples
         </button>
@@ -1092,11 +1099,11 @@ function SampleDocuments({ view, jobId }: { view: SetupView; jobId: number }) {
   return (
     <div className="sample-docs">
       <div className="job-tabs">
-        {(['cv', 'cover_letter'] as DocumentKind[]).map((k) => {
+        {(['cv', 'cover_letter'] as DocumentKind[]).filter((k) => k === 'cv' || d.applicationFormat !== 'cv_only').map((k) => {
           const ok = k === 'cv' ? view.cvApproved : view.letterApproved;
           return (
             <button key={k} className={k === tab ? 'selected' : ''} onClick={() => setTab(k)}>
-              {ok && <Check size={13} className="ok-text" />} {DOCUMENT_LABEL[k]}
+              {ok && <Check size={13} className="ok-text" />} {labels[k]}
               {working.has(k) && <LoaderCircle size={13} className="spin" />}
             </button>
           );
@@ -1106,23 +1113,32 @@ function SampleDocuments({ view, jobId }: { view: SetupView; jobId: number }) {
         <div className="sample-pdf">
           {doc ? (
             <>
-              <div className="sample-pages">
+              {doc.answer ? <div className="short-answer"><p>{doc.answer}</p></div> : <div className="sample-pages">
                 {Array.from({ length: doc.pages }, (_, i) => (
-                  <img key={i} src={pageUrl(doc.id, i + 1, doc.createdAt)} alt={`${DOCUMENT_LABEL[tab]}, page ${i + 1}`} />
+                  <img key={i} src={pageUrl(doc.id, i + 1, doc.createdAt)} alt={`${labels[tab]}, page ${i + 1}`} />
                 ))}
-              </div>
-              <a className="button quiet sample-open" href={pdfUrl(doc.id, doc.createdAt)} target="_blank" rel="noreferrer">
+              </div>}
+              {!doc.answer && <a className="button quiet sample-open" href={pdfUrl(doc.id, doc.createdAt)} target="_blank" rel="noreferrer">
                 <ExternalLink size={13} /> PDF
-              </a>
+              </a>}
+              {failure && <p className="error">Showing the previous version. {failure}</p>}
               {working.has(tab) && (
                 <div className="sample-overlay">
                   <LoaderCircle size={18} className="spin" /> Writing a new version…
                 </div>
               )}
             </>
-          ) : (
+          ) : working.has(tab) ? (
             <div className="sample-overlay static">
-              <LoaderCircle size={18} className="spin" /> Writing the {DOCUMENT_LABEL[tab].toLowerCase()}…
+              <LoaderCircle size={18} className="spin" /> Writing the {labels[tab].toLowerCase()}…
+            </div>
+          ) : (
+            <div className="card">
+              <p>{failure || 'This document is missing.'}</p>
+              <button onClick={() => write.mutate()} disabled={working.size > 0 || write.isPending || view.paused}>
+                Write samples again
+              </button>
+              {write.isError && <p className="error">{write.error.message}</p>}
             </div>
           )}
         </div>
@@ -1131,6 +1147,7 @@ function SampleDocuments({ view, jobId }: { view: SetupView; jobId: number }) {
             key={`${tab}${doc.id}`}
             jobId={jobId}
             kind={tab}
+            label={labels[tab]}
             version={doc.version}
             approved={approved}
             busy={working.has(tab)}
@@ -1158,6 +1175,7 @@ function writingKinds(d: JobDetail): Set<DocumentKind> {
 }
 
 function Feedback({
+  label,
   jobId,
   kind,
   version,
@@ -1166,6 +1184,7 @@ function Feedback({
 }: {
   jobId: number;
   kind: DocumentKind;
+  label: string;
   version: number;
   approved: boolean;
   busy: boolean;
@@ -1191,7 +1210,7 @@ function Feedback({
   return (
     <div className="feedback card">
       <div className="feedback-head">
-        <h2>{DOCUMENT_LABEL[kind]}</h2>
+        <h2>{label}</h2>
         <span className="muted small">Version {version}</span>
       </div>
       {approved ? (
@@ -1307,7 +1326,7 @@ function DoneStep({ view, onBack, onFirst }: { view: SetupView; onBack: () => vo
       ok: approved,
       label: 'Writing',
       value: approved
-        ? 'CV and cover letter approved'
+        ? 'Requested documents approved'
         : view.cvApproved || view.letterApproved
           ? 'One of the two approved'
           : 'Not checked yet: Questr writes in its default style',

@@ -53,7 +53,9 @@ pub trait Sink: Send + Sync {
     fn delta(&self, item_id: String, delta: String);
 }
 
+#[derive(Clone)]
 pub struct Turn {
+    pub page_images: Vec<Vec<u8>>,
     pub cwd: PathBuf,
     pub instructions: String,
     pub prompt: String,
@@ -64,6 +66,7 @@ pub struct Turn {
     pub browser: Option<BrowserTurn>,
 }
 
+#[derive(Clone)]
 pub struct BrowserTurn {
     /// Chrome's DevTools address.
     pub cdp_endpoint: String,
@@ -139,11 +142,17 @@ pub async fn run_turn(
 
     let mut events = server.subscribe(&thread_id);
     let result = async {
+        let mut input = text_input(&turn.prompt);
+        for png in &turn.page_images {
+            use base64::Engine;
+            let image = base64::engine::general_purpose::STANDARD.encode(png);
+            input
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"type":"image","url":format!("data:image/png;base64,{image}")}));
+        }
         let started = server
-            .request(
-                "turn/start",
-                json!({ "threadId": thread_id, "input": text_input(&turn.prompt) }),
-            )
+            .request("turn/start", json!({ "threadId": thread_id, "input": input }))
             .await?;
         let turn_id = started["turn"]["id"]
             .as_str()

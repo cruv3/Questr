@@ -62,13 +62,34 @@ pub fn render(
     data: &serde_json::Value,
     signature: Option<&[u8]>,
 ) -> Result<Rendered, String> {
+    let normal = layout(kind, data, signature, false)?;
+    // Try tighter vertical spacing before asking the writer to cut useful content.
+    if kind == DocumentKind::Cv && normal.pages > 1 && normal.last_page_fill < 0.52 {
+        let compact = layout(kind, data, signature, true)?;
+        if compact.pages < normal.pages {
+            return Ok(compact);
+        }
+    }
+    Ok(normal)
+}
+
+fn layout(
+    kind: DocumentKind,
+    data: &serde_json::Value,
+    signature: Option<&[u8]>,
+    compact: bool,
+) -> Result<Rendered, String> {
     let template = match kind {
+        DocumentKind::CoverLetter if data.get("answer").is_some() => {
+            include_str!("../../templates/short_answer.typ")
+        }
         DocumentKind::CoverLetter => COVER_LETTER,
         DocumentKind::Cv => CV,
     };
     let language = data.get("language").and_then(|v| v.as_str()).unwrap_or("en");
     let input = serde_json::json!({
         "data": data,
+        "compact": compact,
         "labels": super::cv_labels(language),
         "signature": signature.is_some(),
     });

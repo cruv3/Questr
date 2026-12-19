@@ -14,16 +14,22 @@ use serde_json::{Value, json};
 
 use crate::AppState;
 use crate::apply;
+use crate::assessment::{self, RequirementMatch};
 use crate::assistant;
 use crate::db::now;
 use crate::documents::{self, DocumentKind};
+use crate::format::ApplicationFormat;
 use crate::jobs::{self, StepKind};
 use crate::mail::{self, MailAccess, tools::Scope as MailScope};
 use crate::profile;
+use crate::review::DocumentReview;
 use crate::sources::{self, tasks};
 
 /// The step a request belongs to.
 struct StepContext {
+    reviewing: bool,
+    format: ApplicationFormat,
+    token: String,
     step_id: i64,
     job_id: i64,
     kind: StepKind,
@@ -37,16 +43,22 @@ enum Caller {
 }
 
 async fn caller(app: &AppState, token: &str) -> anyhow::Result<Option<Caller>> {
-    let row: Option<(i64, i64, String)> = sqlx::query_as(
-        "SELECT s.id, r.job_id, s.kind FROM steps s JOIN runs r ON r.id = s.run_id
+    let row: Option<(i64, i64, String, bool, Option<String>)> = sqlx::query_as(
+        "SELECT s.id, r.job_id, s.kind, COALESCE(d.reviewing,0),
+            CASE WHEN s.kind='cover_letter' THEN j.description END
+         FROM steps s JOIN runs r ON r.id = s.run_id JOIN jobs j ON j.id=r.job_id
+         LEFT JOIN writing_drafts d ON d.step_id=s.id
          WHERE s.token = ? AND s.status = 'running'",
     )
     .bind(token)
     .fetch_optional(&app.db)
     .await?;
-    if let Some((step_id, job_id, kind)) = row {
+    if let Some((step_id, job_id, kind, reviewing, description)) = row {
         return Ok(StepKind::parse(&kind).map(|kind| {
             Caller::Step(StepContext {
+                token: token.to_owned(),
+                reviewing,
+                format: crate::format::detect(description.as_deref().unwrap_or_default()),
                 step_id,
                 job_id,
                 kind,
@@ -125,7 +137,7 @@ pub async fn post(
         "ping" => Ok(json!({})),
         "tools/list" => {
             let mut tools = match &caller {
-                Caller::Step(ctx) => tools_for(ctx.kind),
+                Caller::Step(ctx) => tools_for(ctx.kind, ctx.reviewing, ctx.format),
                 Caller::Task(ctx) => tasks::tools(ctx.kind),
                 Caller::Chat { .. } => assistant::tools::tools(),
             };
@@ -188,6 +200,9 @@ struct ScoreArgs {
     pros: Vec<String>,
     /// Short points that speak against it, in English.
     cons: Vec<String>,
+    /// One to five distinct job requirements, most important first.
+    #[schemars(length(min = 1, max = 5))]
+    requirements: Vec<RequirementMatch>,
 }
 
 pub(crate) fn schema_of<T: JsonSchema>() -> Value {
@@ -207,7 +222,15 @@ pub(crate) fn empty_schema() -> Value {
     json!({ "type": "object", "properties": {} })
 }
 
-fn tools_for(kind: StepKind) -> Vec<Value> {
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ShortAnswer {
+    language: String,
+    /// Only the requested answer in one plain-text paragraph. No salutation, subject or closing.
+    answer: String,
+}
+
+fn tools_for(kind: StepKind, reviewing: bool, format: ApplicationFormat) -> Vec<Value> {
     let mut tools = vec![
         json!({
             "name": "get_profile",
@@ -220,19 +243,33 @@ fn tools_for(kind: StepKind) -> Vec<Value> {
             "inputSchema": empty_schema(),
         }),
     ];
+    if reviewing {
+        tools.push(json!({
+            "name":"submit_review",
+            "description":"Review the candidate draft in get_job.previousDraft against the supplied page images and profile. Request specific fixes or approve.",
+            "inputSchema":schema_of::<DocumentReview>()
+        }));
+        return tools;
+    }
     match kind {
         StepKind::Score => {
             tools.push(json!({
                 "name": "save_job_details",
-                "description": "Save what the job posting says. Call it once you have read the posting.",
+                "description": "Save newly read posting details. Skip this if get_job already has the full text, title, company and language.",
                 "inputSchema": schema_of::<JobDetailsArgs>(),
             }));
             tools.push(json!({
                 "name": "save_score",
-                "description": "Save how well the job fits the user. Call it last.",
+                "description": "Save the score and match exact posting excerpts to masterCv evidence. Correct any errors and retry.",
                 "inputSchema": schema_of::<ScoreArgs>(),
             }));
         }
+        StepKind::CoverLetter if format==ApplicationFormat::CvOnly => {},
+        StepKind::CoverLetter if format==ApplicationFormat::ShortAnswer => tools.push(json!({
+            "name":"save_short_answer",
+            "description":"Save only the requested short answer. Follow the exact topic and length in the posting.",
+            "inputSchema":schema_of::<ShortAnswer>()
+        })),
         StepKind::CoverLetter => tools.push(json!({
             "name": "save_cover_letter",
             "description": "Save the cover letter. Questr renders it as a PDF and replies with the page count. It must fit on one page; if it does not, shorten it and save again.",
@@ -255,7 +292,7 @@ pub(crate) fn tool_text(text: impl Into<String>, is_error: bool) -> Value {
 async fn call_tool(app: &AppState, ctx: &StepContext, params: &Value) -> Value {
     let name = params.get("name").and_then(Value::as_str).unwrap_or("");
     let args = params.get("arguments").cloned().unwrap_or(json!({}));
-    let offered = tools_for(ctx.kind)
+    let offered = tools_for(ctx.kind, ctx.reviewing, ctx.format)
         .iter()
         .any(|t| t.get("name").and_then(Value::as_str) == Some(name));
     if !offered {
@@ -266,7 +303,10 @@ async fn call_tool(app: &AppState, ctx: &StepContext, params: &Value) -> Value {
         "get_job" => get_job(app, ctx).await,
         "save_job_details" => save_job_details(app, ctx, args).await,
         "save_score" => save_score(app, ctx, args).await,
-        "save_cover_letter" => save_document(app, ctx, DocumentKind::CoverLetter, args).await,
+        "submit_review" => submit_review(app, ctx, args).await,
+        "save_short_answer" | "save_cover_letter" => {
+            save_document(app, ctx, DocumentKind::CoverLetter, args).await
+        }
         "save_cv" => save_document(app, ctx, DocumentKind::Cv, args).await,
         name if apply::is_tool(name) => apply::call(app, ctx.step_id, ctx.job_id, name, args).await,
         _ => Ok(tool_text(format!("Unknown tool: {name}"), true)),
@@ -361,8 +401,24 @@ async fn get_job(app: &AppState, ctx: &StepContext) -> anyhow::Result<Value> {
     let Some(detail) = jobs::job_detail(&app.db, ctx.job_id).await? else {
         return Ok(tool_text("The job no longer exists.", true));
     };
+    let previous_draft = if matches!(ctx.kind, StepKind::CoverLetter | StepKind::Cv) {
+        sqlx::query_scalar::<_, Option<String>>(
+            "SELECT COALESCE((SELECT data FROM writing_drafts WHERE step_id=?),
+            (SELECT data FROM documents WHERE job_id = ? AND kind = ? ORDER BY version DESC LIMIT 1))",
+        )
+        .bind(ctx.step_id)
+        .bind(ctx.job_id)
+        .bind(ctx.kind.as_str())
+        .fetch_one(&app.db)
+        .await?
+        .and_then(|data| serde_json::from_str::<Value>(&data).ok())
+    } else {
+        None
+    };
     let job = &detail.job;
     let value = json!({
+        "previousDraft": previous_draft,
+        "applicationFormat": detail.application_format,
         "url": job.url,
         "title": job.title,
         "company": job.company,
@@ -373,6 +429,8 @@ async fn get_job(app: &AppState, ctx: &StepContext) -> anyhow::Result<Value> {
         "scoreSummary": job.score_summary,
         "pros": detail.pros,
         "cons": detail.cons,
+        "requirements": detail.requirements,
+        "analysisOutdated": detail.analysis_outdated,
         "applyUrl": detail.apply_url,
         "companySite": detail.company_site,
     });
@@ -414,22 +472,54 @@ async fn save_job_details(app: &AppState, ctx: &StepContext, args: Value) -> any
     Ok(tool_text("Saved.", false))
 }
 
+// The marker and the output commit together. A late call from a stopped
+// attempt cannot mark a retry complete or overwrite its result.
+async fn start_save<'a>(
+    app: &'a AppState,
+    ctx: &StepContext,
+) -> anyhow::Result<sqlx::Transaction<'a, sqlx::Sqlite>> {
+    let mut tx = app.db.begin().await?;
+    let result =
+        sqlx::query("UPDATE steps SET result_saved = 1 WHERE id = ? AND token = ? AND status = 'running'")
+            .bind(ctx.step_id)
+            .bind(&ctx.token)
+            .execute(&mut *tx)
+            .await?;
+    anyhow::ensure!(result.rows_affected() == 1, "This step is no longer running");
+    Ok(tx)
+}
+
 async fn save_score(app: &AppState, ctx: &StepContext, args: Value) -> anyhow::Result<Value> {
-    let a: ScoreArgs = match parse_args(args) {
+    let mut a: ScoreArgs = match parse_args(args) {
         Ok(a) => a,
         Err(e) => return Ok(e),
     };
     if !(0..=100).contains(&a.score) {
         return Ok(tool_text("The score must be between 0 and 100.", true));
     }
-    let has_details: bool = sqlx::query_scalar("SELECT description IS NOT NULL FROM jobs WHERE id = ?")
+    let description: Option<String> = sqlx::query_scalar("SELECT description FROM jobs WHERE id = ?")
         .bind(ctx.job_id)
         .fetch_one(&app.db)
         .await?;
-    if !has_details {
+    let Some(description) = description else {
         return Ok(tool_text("Call save_job_details first.", true));
+    };
+    let profile = profile::load(&app.db).await?;
+    if let Err(message) = assessment::validate(&a.requirements, &description, &profile.master_cv) {
+        return Ok(tool_text(message, true));
     }
-    let details = json!({ "pros": a.pros, "cons": a.cons });
+    if let Some((limit, reason)) = assessment::score_limit(&a.requirements)
+        && a.score > limit
+    {
+        a.score = limit;
+        a.cons.push(format!("Score capped at {limit}. {reason}"));
+    }
+    let details = json!({
+        "pros": a.pros, "cons": a.cons,
+        "requirements": a.requirements,
+        "fingerprint": assessment::fingerprint(&description, &profile),
+    });
+    let mut tx = start_save(app, ctx).await?;
     sqlx::query(
         "UPDATE jobs SET score = ?, score_summary = ?, score_details = ?,
              status = CASE WHEN status IN ('applied', 'dismissed', 'archived') THEN status ELSE 'scored' END, updated_at = ?
@@ -440,10 +530,14 @@ async fn save_score(app: &AppState, ctx: &StepContext, args: Value) -> anyhow::R
     .bind(details.to_string())
     .bind(now())
     .bind(ctx.job_id)
-    .execute(&app.db)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     app.events.job_changed(ctx.job_id);
-    Ok(tool_text("Saved. You are done with this step.", false))
+    Ok(tool_text(
+        format!("Saved score {}/100. You are done with this step.", a.score),
+        false,
+    ))
 }
 
 async fn save_document(
@@ -452,65 +546,77 @@ async fn save_document(
     kind: DocumentKind,
     args: Value,
 ) -> anyhow::Result<Value> {
-    let data = match documents::parse(kind, &args) {
-        Ok(data) => data,
-        Err(message) => return Ok(tool_text(message, true)),
+    let data = if ctx.format == ApplicationFormat::ShortAnswer && kind == DocumentKind::CoverLetter {
+        let a: ShortAnswer = match parse_args(args) {
+            Ok(a) => a,
+            Err(e) => return Ok(e),
+        };
+        let description: Option<String> = sqlx::query_scalar("SELECT description FROM jobs WHERE id=?")
+            .bind(ctx.job_id)
+            .fetch_one(&app.db)
+            .await?;
+        if a.language.trim().is_empty() {
+            return Ok(tool_text("Supply the language code.", true));
+        }
+        if let Err(message) =
+            crate::format::validate_answer(description.as_deref().unwrap_or_default(), &a.answer)
+                .and_then(|_| crate::format::check_phrasing(&a.answer))
+        {
+            return Ok(tool_text(message, true));
+        }
+        json!({"language":a.language.trim(),"answer":a.answer.trim()})
+    } else {
+        match documents::parse(kind, &args) {
+            Ok(data) => data,
+            Err(message) => return Ok(tool_text(message, true)),
+        }
     };
-    let rendered = match crate::signature::render(&app.db, kind, &data).await? {
+    let rendered = match crate::signature::render_draft(&app.db, kind, &data).await? {
         Ok(r) => r,
         Err(message) => return Ok(tool_text(message, true)),
     };
-    // Saving again in the same step (to fix the length, say) replaces the
-    // step's version instead of adding one: the job keeps one version per
-    // writing step, not a pile of near-identical drafts.
-    let mine: Option<(i64, i64)> = sqlx::query_as(
-        "SELECT id, version FROM documents WHERE step_id = ? AND kind = ? ORDER BY version DESC LIMIT 1",
-    )
-    .bind(ctx.step_id)
-    .bind(kind.as_str())
-    .fetch_optional(&app.db)
-    .await?;
-    let version: i64 = match mine {
-        Some((id, version)) => {
-            sqlx::query("UPDATE documents SET data = ?, pdf = ?, pages = ?, created_at = ? WHERE id = ?")
-                .bind(data.to_string())
-                .bind(&rendered.pdf)
-                .bind(rendered.pages as i64)
-                .bind(now())
-                .bind(id)
-                .execute(&app.db)
-                .await?;
-            version
-        }
-        None => {
-            sqlx::query_scalar(
-                "INSERT INTO documents (job_id, step_id, kind, version, data, pdf, pages, created_at)
-                 VALUES (?, ?, ?, (SELECT COALESCE(MAX(version), 0) + 1 FROM documents WHERE job_id = ? AND kind = ?), ?, ?, ?, ?)
-                 RETURNING version",
-            )
-            .bind(ctx.job_id)
-            .bind(ctx.step_id)
-            .bind(kind.as_str())
-            .bind(ctx.job_id)
-            .bind(kind.as_str())
-            .bind(data.to_string())
-            .bind(&rendered.pdf)
-            .bind(rendered.pages as i64)
-            .bind(now())
-            .fetch_one(&app.db)
-            .await?
-        }
-    };
-    app.events.job_changed(ctx.job_id);
+    if let Some(advice) = documents::length_advice(&rendered) {
+        return Ok(tool_text(format!("Draft not saved. {advice}"), true));
+    }
+    let mut tx = start_save(app, ctx).await?;
+    sqlx::query("INSERT INTO writing_drafts(step_id,data,pdf,pages) VALUES(?,?,?,?)
+        ON CONFLICT(step_id) DO UPDATE SET data=excluded.data,pdf=excluded.pdf,pages=excluded.pages,verdict=NULL")
+        .bind(ctx.step_id).bind(data.to_string()).bind(&rendered.pdf).bind(rendered.pages as i64)
+        .execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(tool_text(
+        format!(
+            "Draft saved for independent review ({} page(s)). Finish this turn.",
+            rendered.pages
+        ),
+        false,
+    ))
+}
 
-    let pages = rendered.pages;
-    let text = match documents::length_advice(kind, &rendered) {
-        Some(advice) => format!("Saved as version {version}, but: {advice}"),
-        None => {
-            format!("Saved as version {version}. The PDF has {pages} page(s). You are done with this step.")
-        }
+async fn submit_review(app: &AppState, ctx: &StepContext, args: Value) -> anyhow::Result<Value> {
+    let review: DocumentReview = match parse_args(args) {
+        Ok(r) => r,
+        Err(e) => return Ok(e),
     };
-    Ok(tool_text(text, false))
+    if !review.valid() {
+        return Ok(tool_text(
+            "Supply assessment and layout. Give specific changes for a rejection or an empty array for approval.",
+            true,
+        ));
+    }
+    let mut tx = start_save(app, ctx).await?;
+    let result = sqlx::query(
+        "UPDATE writing_drafts SET verdict=? WHERE step_id=? AND reviewing=1 AND verdict IS NULL",
+    )
+    .bind(serde_json::to_string(&review)?)
+    .bind(ctx.step_id)
+    .execute(&mut *tx)
+    .await?;
+    if result.rows_affected() != 1 {
+        return Ok(tool_text("This review is closed.", true));
+    }
+    tx.commit().await?;
+    Ok(tool_text("Review recorded. End this turn.", false))
 }
 
 #[cfg(test)]
@@ -520,7 +626,7 @@ mod tests {
     #[test]
     fn schemas_have_no_refs() {
         for kind in StepKind::PIPELINE {
-            for tool in tools_for(kind) {
+            for tool in tools_for(kind, false, ApplicationFormat::Letter) {
                 let s = tool["inputSchema"].to_string();
                 assert!(!s.contains("$ref"), "{}: {s}", tool["name"]);
             }

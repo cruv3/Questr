@@ -416,6 +416,17 @@ async fn view(app: &AppState) -> anyhow::Result<SetupView> {
     let profile = profile::load(&app.db).await?;
     let (preferences, rules) = split_rules(&profile.preferences);
     let count = rating_count(&app.db).await?;
+    let cv_only = if let Some(id) = state.sample_job_id {
+        let description: Option<String> = sqlx::query_scalar("SELECT description FROM jobs WHERE id=?")
+            .bind(id)
+            .fetch_optional(&app.db)
+            .await?
+            .flatten();
+        crate::format::detect(description.as_deref().unwrap_or_default())
+            == crate::format::ApplicationFormat::CvOnly
+    } else {
+        false
+    };
     Ok(SetupView {
         step: state.step,
         chat_id,
@@ -433,7 +444,7 @@ async fn view(app: &AppState) -> anyhow::Result<SetupView> {
         new_ratings: (count - state.learned_from).max(0),
         sample_job_id: state.sample_job_id,
         cv_approved: state.cv_approved,
-        letter_approved: state.letter_approved,
+        letter_approved: state.letter_approved || cv_only,
         finished: state.finished_at.is_some(),
         paused: crate::settings::paused(&app.db).await?,
         missing: missing(&app.db).await?,
@@ -804,12 +815,18 @@ pub async fn feedback(
     if text.is_empty() {
         return Err(ApiError::bad_request("Say what should change."));
     }
-    if jobs::job_summary(&app.db, req.job_id).await?.is_none() {
+    let Some(job) = jobs::job_detail(&app.db, req.job_id).await? else {
         return Err(ApiError::not_found("No such job."));
-    }
+    };
     let (label, choice) = match req.kind {
         DocumentKind::Cv => ("CV", "cv"),
-        DocumentKind::CoverLetter => ("cover letter", "cover_letter"),
+        DocumentKind::CoverLetter => match job.application_format {
+            crate::format::ApplicationFormat::ShortAnswer => ("short answer", "cover_letter"),
+            crate::format::ApplicationFormat::CvOnly => {
+                return Err(ApiError::bad_request("This posting only requests a CV."));
+            }
+            crate::format::ApplicationFormat::Letter => ("cover letter", "cover_letter"),
+        },
     };
     let context = format!(
         "[Questr setup: this is feedback on the sample {label} for job id {}. The user judges the style that every application will get. If the wish holds for all applications (tone, length, structure, what to stress), update writingStyle first (or masterCv for facts). Then call rewrite_documents for this job with documents [\"{choice}\"] and a note on what to change. Reply in one sentence; the page shows the new version when it is ready.]",

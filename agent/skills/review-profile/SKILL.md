@@ -107,8 +107,10 @@ what the profile turns into:
   reason, so letters can answer it in one sentence.
 - Outcomes: attempts that failed for a fixable reason (a file too large,
   a missing certificate, a form that refused the letter), and replies:
-  rejections without interviews after many applications mean the
-  documents or the targeting are off; say which, with the evidence.
+  repeated rejections can suggest a pattern worth investigating. Compare
+  similar roles, missing prerequisites and the evidence actually shown.
+  Separate observations from hypotheses. Only attribute a rejection to a
+  specific cause when the employer states it.
 - Form: no signature (`hasSignature`: the user can sign once on the
   Profile page, and German cover letters and CVs look finished with it),
   extra documents above 2 MB without an approved smaller copy (many forms

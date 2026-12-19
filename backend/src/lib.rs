@@ -2,6 +2,7 @@
 
 pub mod agent;
 pub mod apply;
+pub mod assessment;
 pub mod assistant;
 pub mod automation;
 pub mod browser;
@@ -13,6 +14,7 @@ pub mod documents;
 pub mod error;
 pub mod events;
 pub mod extras;
+pub mod format;
 pub mod ideas;
 pub mod jobs;
 pub mod logs;
@@ -20,6 +22,7 @@ pub mod mail;
 pub mod mcp;
 pub mod pipeline;
 pub mod profile;
+pub mod review;
 pub mod settings;
 pub mod setup;
 pub mod signature;

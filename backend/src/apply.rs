@@ -30,6 +30,7 @@ use crate::db::now;
 use crate::documents::DocumentKind;
 use crate::error::{ApiError, ApiResult};
 use crate::events::Event;
+use crate::format::{self, ApplicationFormat};
 use crate::jobs::{self, RunView, StepKind};
 use crate::mcp::{empty_schema, parse_args, schema_of, tool_text};
 use crate::profile;
@@ -214,23 +215,46 @@ pub async fn queue(db: &SqlitePool, job_id: i64, mode: ApplyMode) -> anyhow::Res
     Ok(run_id)
 }
 
-/// The document steps a job still needs: cover letter and CV.
+/// Check the latest document, including its format. A previous letter must
+/// not satisfy a request for a short response, or vice versa.
 pub async fn missing_documents(db: &SqlitePool, job_id: i64) -> anyhow::Result<Vec<StepKind>> {
-    let (letters, cvs): (i64, i64) = sqlx::query_as(
-        "SELECT COUNT(*) FILTER (WHERE kind = 'cover_letter'), COUNT(*) FILTER (WHERE kind = 'cv')
-         FROM documents WHERE job_id = ?",
+    let (description, response, has_cv): (Option<String>, Option<String>, bool) = sqlx::query_as(
+        "SELECT description,
+                (SELECT data FROM documents WHERE job_id = j.id AND kind = 'cover_letter' ORDER BY version DESC LIMIT 1),
+                EXISTS (SELECT 1 FROM documents WHERE job_id = j.id AND kind = 'cv')
+         FROM jobs j WHERE j.id = ?",
     )
     .bind(job_id)
     .fetch_one(db)
     .await?;
+    let description = description.as_deref().unwrap_or_default();
+    let format = format::detect(description);
     let mut kinds = Vec::new();
-    if letters == 0 {
+    if format != ApplicationFormat::CvOnly
+        && response
+            .as_deref()
+            .and_then(|d| response_text(format, description, d))
+            .is_none()
+    {
         kinds.push(StepKind::CoverLetter);
     }
-    if cvs == 0 {
+    if !has_cv {
         kinds.push(StepKind::Cv);
     }
     Ok(kinds)
+}
+
+pub(crate) fn response_text(format: ApplicationFormat, description: &str, data: &str) -> Option<String> {
+    match format {
+        ApplicationFormat::Letter => cover_letter_text(data),
+        ApplicationFormat::ShortAnswer => {
+            let v: Value = serde_json::from_str(data).ok()?;
+            let text = v["answer"].as_str()?.trim();
+            format::validate_answer(description, text).ok()?;
+            Some(text.to_owned())
+        }
+        ApplicationFormat::CvOnly => None,
+    }
 }
 
 pub async fn mode_of_step(db: &SqlitePool, step_id: i64) -> anyhow::Result<ApplyMode> {
@@ -657,7 +681,7 @@ pub fn tools() -> Vec<Value> {
     vec![
         json!({
             "name": "get_application",
-            "description": "Start here. The package for this application: the mode (submit or fill only), the job, the CV, the cover letter and the user's extra documents (references, certificates, transcripts) as PDF files to upload (absolute paths), the cover letter as text, the user's saved answers to form questions, notes about the job's site, the last checkpoint and earlier attempts.",
+            "description": "Start here. The package for this application: the mode (submit or fill only), the job, the applicationFormat, the files to upload (absolute paths), any shortAnswer or coverLetterText, the user's saved answers to form questions, notes about the job's site, the last checkpoint and earlier attempts.",
             "inputSchema": empty_schema(),
         }),
         json!({
@@ -759,8 +783,13 @@ async fn get_application(app: &AppState, step_id: i64, job_id: i64) -> anyhow::R
     let name = file_name_part(&profile.name);
 
     let mut files = serde_json::Map::new();
+    let format = detail.application_format;
     let mut letter_text = None;
+    let mut short_answer = None;
     for kind in [DocumentKind::Cv, DocumentKind::CoverLetter] {
+        if kind == DocumentKind::CoverLetter && format == ApplicationFormat::CvOnly {
+            continue;
+        }
         let row: Option<(Vec<u8>, String)> = sqlx::query_as(
             "SELECT pdf, data FROM documents WHERE job_id = ? AND kind = ? ORDER BY version DESC LIMIT 1",
         )
@@ -769,6 +798,18 @@ async fn get_application(app: &AppState, step_id: i64, job_id: i64) -> anyhow::R
         .fetch_optional(&app.db)
         .await?;
         let Some((pdf, data)) = row else { continue };
+        if kind == DocumentKind::CoverLetter {
+            let text = response_text(format, detail.description.as_deref().unwrap_or_default(), &data);
+            if format == ApplicationFormat::ShortAnswer {
+                // The PDF is a preview only. Never expose it as an attachment.
+                short_answer = text;
+                continue;
+            }
+            if text.is_none() {
+                continue;
+            }
+            letter_text = text;
+        }
         let base = match (kind, german) {
             (DocumentKind::Cv, true) => "Lebenslauf",
             (DocumentKind::Cv, false) => "CV",
@@ -789,9 +830,14 @@ async fn get_application(app: &AppState, step_id: i64, job_id: i64) -> anyhow::R
             },
             json!(path.display().to_string()),
         );
-        if kind == DocumentKind::CoverLetter {
-            letter_text = cover_letter_text(&data);
-        }
+    }
+    if (format == ApplicationFormat::ShortAnswer && short_answer.is_none())
+        || (format == ApplicationFormat::Letter && letter_text.is_none())
+    {
+        return Ok(tool_text(
+            "Missing or incompatible application response. Do not apply. Report not_possible and ask the user to regenerate the documents.",
+            true,
+        ));
     }
     if !files.contains_key("cv") {
         return Ok(tool_text(
@@ -800,12 +846,16 @@ async fn get_application(app: &AppState, step_id: i64, job_id: i64) -> anyhow::R
         ));
     }
 
-    // Extra documents (references, certificates, transcripts): every one,
-    // under a readable name; the agent adds them wherever the form or the
-    // mail can take them.
+    // Keep restricted packages small even when a generic form offers
+    // optional upload slots.
+    let available_extras = if format == ApplicationFormat::Letter {
+        crate::extras::load_all(&app.db).await?
+    } else {
+        Vec::new()
+    };
     let mut extras = Vec::new();
     let mut used: Vec<String> = Vec::new();
-    for (i, extra) in crate::extras::load_all(&app.db).await?.into_iter().enumerate() {
+    for (i, extra) in available_extras.into_iter().enumerate() {
         // Forms reject long names (one refused 55 characters): keep whole
         // words up to 32.
         let mut base = shorten_name(&file_name_part(&extra.label), 32);
@@ -835,7 +885,9 @@ async fn get_application(app: &AppState, step_id: i64, job_id: i64) -> anyhow::R
         }
         extras.push(entry);
     }
-    let extras_advice = if extras.is_empty() {
+    let extras_advice = if format != ApplicationFormat::Letter {
+        "Upload only the CV. For short_answer, paste shortAnswer in the requested field or email body. If the form requires additional attachments or cannot accept the requested answer, ask the user before submitting."
+    } else if extras.is_empty() {
         "The user has no extra documents (references, certificates, transcripts). If the form requires one, ask_user with kind question: the user can upload it on the Profile page; then call get_application again."
     } else {
         "files.extra are the user's references, certificates and transcripts. Add every one wherever the form takes more files (a field for other documents, certificates or attachments, or a multi-file upload field), and attach them to an application by email. Leave them out only when there is no place for them. One with noSmallCopy is above 2 MB and the user has approved no smaller copy: if a form refuses it as too large, leave it out, finish the application, and name it in the report's details."
@@ -888,6 +940,8 @@ async fn get_application(app: &AppState, step_id: i64, job_id: i64) -> anyhow::R
         }),
         "files": files,
         "extraFiles": extras_advice,
+        "applicationFormat": format,
+        "shortAnswer": short_answer,
         "coverLetterText": letter_text,
         "savedAnswers": answers,
         "site": host,
@@ -901,6 +955,9 @@ async fn get_application(app: &AppState, step_id: i64, job_id: i64) -> anyhow::R
 /// The cover letter's body as plain text, for a text field.
 fn cover_letter_text(data: &str) -> Option<String> {
     let v: Value = serde_json::from_str(data).ok()?;
+    if v.get("answer").is_some() {
+        return None;
+    }
     let mut parts = vec![v["salutation"].as_str()?.to_string()];
     for p in v["paragraphs"].as_array()? {
         parts.push(p.as_str()?.to_string());
@@ -1222,6 +1279,50 @@ mod tests {
         let text = cover_letter_text(&data).unwrap();
         assert!(text.starts_with("Dear Ms Smith,\n\nOne."));
         assert!(text.ends_with("Kind regards,\nJo Doe"));
+    }
+
+    #[tokio::test]
+    async fn only_current_compatible_documents_count() {
+        let db = crate::db::open_in_memory().await.unwrap();
+        sqlx::query("INSERT INTO jobs(id,url,description,created_at,updated_at) VALUES (1,'https://example.org','CV only',0,0)")
+            .execute(&db).await.unwrap();
+        assert_eq!(missing_documents(&db, 1).await.unwrap(), [StepKind::Cv]);
+        let letter = json!({"salutation":"Dear team,", "paragraphs":["Example."]}).to_string();
+        let answer = json!({"answer":"First. Second. Third."}).to_string();
+        sqlx::query(
+            "INSERT INTO documents(job_id,kind,version,data,pdf,pages,created_at) VALUES
+            (1, 'cv', 1, '{}', x'00', 1, 0), (1, 'cover_letter', 1, ?, x'00', 1, 0)",
+        )
+        .bind(&letter)
+        .execute(&db)
+        .await
+        .unwrap();
+        assert!(missing_documents(&db, 1).await.unwrap().is_empty());
+        sqlx::query("UPDATE jobs SET description = 'Send 3 to 5 sentences about your project.' WHERE id = 1")
+            .execute(&db)
+            .await
+            .unwrap();
+        assert_eq!(missing_documents(&db, 1).await.unwrap(), [StepKind::CoverLetter]);
+        sqlx::query(
+            "INSERT INTO documents(job_id,kind,version,data,pdf,pages,created_at) VALUES
+            (1, 'cover_letter', 2, ?, x'00', 1, 0)",
+        )
+        .bind(&answer)
+        .execute(&db)
+        .await
+        .unwrap();
+        assert!(missing_documents(&db, 1).await.unwrap().is_empty());
+        assert_eq!(
+            response_text(ApplicationFormat::ShortAnswer, "3 sentences", &answer).as_deref(),
+            Some("First. Second. Third.")
+        );
+        assert!(response_text(ApplicationFormat::ShortAnswer, "4 sentences", &answer).is_none());
+        assert!(response_text(ApplicationFormat::CvOnly, "CV only", &letter).is_none());
+        sqlx::query("UPDATE jobs SET description = 'Include a cover letter.' WHERE id = 1")
+            .execute(&db)
+            .await
+            .unwrap();
+        assert_eq!(missing_documents(&db, 1).await.unwrap(), [StepKind::CoverLetter]);
     }
 
     #[test]

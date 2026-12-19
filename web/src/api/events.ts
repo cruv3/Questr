@@ -100,6 +100,7 @@ export function useLiveEvents() {
           emit(`step:${event.stepId}`, { type: 'delta', itemId: event.itemId, delta: event.delta });
           break;
         case 'profileChanged':
+          queryClient.invalidateQueries({ queryKey: ['job'] });
           queryClient.invalidateQueries({ queryKey: ['profile'] });
           queryClient.invalidateQueries({ queryKey: ['setup'] });
           break;

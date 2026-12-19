@@ -475,6 +475,52 @@ fn file_name(p: &Path) -> String {
         .unwrap_or_else(|| "attachment.pdf".into())
 }
 
+// A compact application has exactly one attachment. It must match the
+// current CV, even if a retry left older files in the working directory.
+async fn package_issue(
+    db: &sqlx::SqlitePool,
+    job_id: i64,
+    text: &str,
+    files: &[(String, Vec<u8>)],
+) -> anyhow::Result<Option<&'static str>> {
+    use crate::format::{self, ApplicationFormat};
+    let posting: Option<String> = sqlx::query_scalar("SELECT description FROM jobs WHERE id=?")
+        .bind(job_id)
+        .fetch_one(db)
+        .await?;
+    let posting = posting.unwrap_or_default();
+    let format = format::detect(&posting);
+    if format == ApplicationFormat::Letter {
+        return Ok(None);
+    }
+    let pdf: Option<Vec<u8>> = sqlx::query_scalar(
+        "SELECT pdf FROM documents WHERE job_id=? AND kind='cv' ORDER BY version DESC LIMIT 1",
+    )
+    .bind(job_id)
+    .fetch_optional(db)
+    .await?;
+    if files.len() != 1 || pdf.as_ref() != Some(&files[0].1) {
+        return Ok(Some("Attach only the latest CV from get_application."));
+    }
+    if format == ApplicationFormat::ShortAnswer {
+        let data: Option<String> = sqlx::query_scalar(
+            "SELECT data FROM documents WHERE job_id=? AND kind='cover_letter' ORDER BY version DESC LIMIT 1",
+        )
+        .bind(job_id)
+        .fetch_optional(db)
+        .await?;
+        let answer = data
+            .as_deref()
+            .and_then(|d| crate::apply::response_text(format, &posting, d));
+        if !answer.is_some_and(|answer| text.contains(&answer)) {
+            return Ok(Some(
+                "Include the exact shortAnswer from get_application in the email body.",
+            ));
+        }
+    }
+    Ok(None)
+}
+
 async fn compose(
     app: &AppState,
     account: &Account,
@@ -513,6 +559,11 @@ async fn compose(
         Ok(f) => f,
         Err(e) => return Ok(tool_text(e, true)),
     };
+    if let Scope::Step { job_id, .. } = scope
+        && let Some(message) = package_issue(&app.db, job_id, &a.text, &files).await?
+    {
+        return Ok(tool_text(message, true));
+    }
     let from_name = crate::profile::load(&app.db).await?.name;
 
     let mut imap: Option<Imap> = None;
@@ -684,6 +735,38 @@ async fn log(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn compact_mail_requires_the_current_cv_and_inline_answer() {
+        let db = crate::db::open_in_memory().await.unwrap();
+        sqlx::query("INSERT INTO jobs(id,url,description,created_at,updated_at) VALUES (1,'https://example.org','Send 3 to 5 sentences about your project.',0,0)")
+            .execute(&db).await.unwrap();
+        let answer = "First. Second. Third.";
+        sqlx::query(
+            "INSERT INTO documents(job_id,kind,version,data,pdf,pages,created_at) VALUES
+            (1,'cv',1,'{}',x'01',1,0), (1,'cv',2,'{}',x'02',1,0), (1,'cover_letter',1,?,x'03',1,0)",
+        )
+        .bind(json!({"answer":answer}).to_string())
+        .execute(&db)
+        .await
+        .unwrap();
+        let cv = ("cv.pdf".to_string(), vec![2]);
+        let files = std::slice::from_ref(&cv);
+        assert!(package_issue(&db, 1, answer, files).await.unwrap().is_none());
+        assert!(package_issue(&db, 1, "See CV", files).await.unwrap().is_some());
+        for invalid in [
+            vec![],
+            vec![("old.pdf".into(), vec![1])],
+            vec![cv.clone(), ("extra.pdf".into(), vec![3])],
+        ] {
+            assert!(package_issue(&db, 1, answer, &invalid).await.unwrap().is_some());
+        }
+        sqlx::query("UPDATE jobs SET description = 'CV only'")
+            .execute(&db)
+            .await
+            .unwrap();
+        assert!(package_issue(&db, 1, "See CV", files).await.unwrap().is_none());
+    }
 
     #[test]
     fn ids_and_dates() {

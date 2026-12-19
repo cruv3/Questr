@@ -504,6 +504,7 @@ impl Scanner {
         let outcome = async {
             let kind = TaskKind::parse(&row.kind).context("unknown task kind")?;
             let mut turn = Turn {
+                page_images: Vec::new(),
                 cwd: self.config.data_dir.join("work").join(format!("task-{task_id}")),
                 instructions: agent::instructions(&self.config.agent_dir, kind.skill())?,
                 prompt: tasks::prompt(&self.db, &row).await?,

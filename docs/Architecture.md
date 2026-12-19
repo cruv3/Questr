@@ -308,23 +308,41 @@ step as its own short Codex run. A step that waits for others is not a
 running process, so it uses no memory while it waits.
 
 ```
-score job ──► ┌─ write cover letter ─┐ ──► fill in application form
-              └─ tailor CV ──────────┘     (needs a browser slot)
-                 (run in parallel)
+score job ──► ┌─ letter or short answer, if requested ─► review ─┐ ──► apply
+              └─ tailor CV ────────────────────────────► review ─┘
+                                  (run in parallel)
 ```
 
 - A **worker** handles one job from start to end. Several workers run in
   parallel.
-- The parallel steps ("subagents") are text-only. They get no Chrome MCP.
+- Parallel writing steps have no Chrome MCP. Their reviewers receive
+  images of the rendered PDF pages from the backend.
 - Only steps that need a browser take a **browser slot**. When all slots are
   busy, the step waits in a queue.
 - The backend sees every step, so the UI can show progress per step, and a
   failed step can be retried alone.
 - Each step has its own skill in `agent/skills/`, for example
-  `score-job`, `write-cover-letter`, `tailor-cv` and `fill-application-form`.
+  `score-job`, `write-cover-letter`, `write-short-answer`, `tailor-cv`,
+  `review-document` and `fill-application-form`.
 - A step counts as done only if it saved its result through the MCP server
   (a score, a document). An agent that just ends with a message fails the
-  step, with its last message in the log.
+  step, with its last message in the log. Each attempt starts with
+  `steps.result_saved` cleared. Score and document saves set it in the
+  same transaction as the result, scoped to the running attempt.
+- `save_score` stores ordered requirement matches alongside pros and cons
+  in `jobs.score_details`. The backend checks that each excerpt occurs
+  in the saved posting or master CV, allowing whitespace differences.
+  The model judges relevance and scope. The server rejects explicit
+  evidence gaps labeled as direct matches. A required conflict caps the
+  score at 39. An unverified required match or a set of core tasks with
+  no direct match caps it at 84. A fingerprint of the posting,
+  master CV and preferences hides outdated matches and flags the score
+  on the job page. Older scores remain readable without matches.
+- Both writers use these matches through `get_job`. They fall back to
+  the current posting and profile when no matches are available.
+  `previousDraft` contains the current private draft or, on the initial
+  turn, the latest saved version for the requested kind and job.
+  The current profile remains the source of facts.
 - State lives in SQLite. After a restart, interrupted runs go back into the
   queue; finished steps are kept. A failed or stopped run can be retried,
   and only its unfinished steps run again.
@@ -625,8 +643,12 @@ edited in the profile.
 - Generating a tailored CV for each job is a core feature, not an extra.
   The master CV lives in the profile, and the user can change it in the
   Assistant chat ("add my new job", "make it one page").
-- An agent writes the content of a cover letter or CV as structured data
-  (`save_cover_letter`, `save_cv`). The backend turns it into a PDF with
+- The posting determines `applicationFormat` in `format.rs`. A `cover_letter`
+  step writes a conventional letter or a short response with a sentence
+  limit. A CV-only posting skips this step. Both compact formats expose
+  only the CV attachment. A short answer travels as text and its PDF
+  serves as a preview. The writer returns structured data through
+  `save_cover_letter`, `save_short_answer` or `save_cv`. The backend turns it into a PDF with
   Typst, from templates in `backend/templates/`.
 - Typst runs as a Rust library inside the backend: an in-memory Typst
   "world" with the template, the data as `data.json`, and fonts (Inter
@@ -634,10 +656,17 @@ edited in the profile.
   Font License, then Typst's built-in fonts and the system fonts as
   fallbacks). No extra process and no files on disk. Text from the agent is
   data, never Typst markup, so it cannot break the template.
-- The tool replies with the page count. A cover letter must fit on one page
-  and a CV on two; otherwise the agent shortens it and saves again. Saving
-  again in the same step replaces that step's version, so a job keeps one
-  version per writing step, not every draft.
+- The tool rejects empty bodies and overlong PDFs before storage. A cover
+  letter must fit on one page and a CV on two. The agent shortens the
+  document and tries again. For a sparse second page the renderer
+  tries a compact layout and rejects remaining spillover.
+- Each job writing step stores a private draft in `writing_drafts`.
+  A fresh reviewer thread gets the draft, job and profile through MCP
+  and images of every page via `pdftoppm`. Each turn rotates the step
+  token. A rejected review can trigger up to two revisions with feedback.
+  After a successful review turn, `review::finish` publishes the approved
+  draft and verdict together. Failed attempts leave prior versions intact.
+  General profile CVs use the separate Assistant workflow.
 - Every version is kept: the PDF, its source data, the job and the run it
   belongs to.
 - The user's handwritten signature (drawn once on the Profile page, a PNG
@@ -779,8 +808,8 @@ search plan ──► scan each source ──► new listings ──► triage �
   pipeline, skipped ones stay in the job list (hidden by default) so they
   are not found again.
 - **Documents when applying:** a new job's run only reads and scores it.
-  Cover letter and CV are written in a second run when the user wants to
-  apply (the job's "Write cover letter and CV" button, or the Assistant's
+  The requested documents are written and reviewed in a second run when
+  the user wants to apply (the job’s Write button or the Assistant’s
   `rewrite_documents`), so no tokens go into jobs nobody applies to.
 - **Minimum score:** scored jobs from this score on (a setting, 70 by
   default) are listed under "Matches" on the Jobs page.

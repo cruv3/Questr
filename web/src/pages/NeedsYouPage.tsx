@@ -61,7 +61,7 @@ export function NeedsYouPage() {
             <section className="email-cards">
               <h2>Ready to apply</h2>
               <p className="muted small">
-                Good matches with cover letter and CV written. Check them on the job, then apply or leave them.
+                Good matches with application documents ready. Check them on the job, then apply or leave them.
               </p>
               <div className="request-list">
                 {ready.map((a) => (

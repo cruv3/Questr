@@ -47,12 +47,12 @@
 )
 #set text(font: ("Inter", "Liberation Sans", "Libertinus Serif"), size: 10pt, fill: ink, lang: d.language, hyphenate: false)
 #set strong(delta: 200)
-#set par(justify: false, leading: 0.5em, spacing: 0.6em)
-#set list(indent: 0pt, body-indent: 0.55em, spacing: 0.35em, marker: text(fill: accent)[•])
+#set par(justify: false, leading: if input.compact { 0.39em } else { 0.5em }, spacing: 0.6em)
+#set list(indent: 0pt, body-indent: 0.55em, spacing: if input.compact { 0.22em } else { 0.35em }, marker: text(fill: accent)[•])
 
 // ---------------------------------------------------------------- parts
 
-#let section(title) = block(above: 13pt, below: 6pt, sticky: true)[
+#let section(title) = block(above: if input.compact { 9pt } else { 13pt }, below: 5pt, sticky: true)[
   #text(size: 11pt, weight: "semibold", fill: accent, tracking: 0.04em, upper(title))
   #v(-0.5em)
   #line(length: 100%, stroke: 0.5pt + rule)
@@ -121,7 +121,15 @@
   #v(4pt)
   #set par(leading: 0.45em)
   #text(size: 9.5pt, fill: soft)[
-    #(some((c.address, c.phone, c.email)) + c.links.map(short)).join(dot)
+    #some((c.address, c.phone, c.email)).join(dot)
+    #if c.links.len() > 0 {
+      linebreak()
+      c.links.map(url => {
+        let label = short(url)
+        let href = "https://" + label
+        link(href, if label.len() < 45 { box(label) } else { label })
+      }).join(dot)
+    }
   ]
 ]
 

@@ -500,6 +500,30 @@ details.term-line[open] > summary .term-text::after { content: ' [-]'; }
 .pros-cons ul { margin: 0; padding-left: 18px; font-size: 13px; }
 .pros li::marker { color: var(--ok); }
 .cons li::marker { color: var(--error); }
+.requirement-list { border-block: 1px solid var(--border); padding-block: 10px; overflow-wrap: anywhere; }
+.requirement-list summary { cursor: pointer; font-weight: 600; }
+.requirement-list summary span { margin-left: 8px; font-weight: 400; white-space: nowrap; }
+@media (max-width: 480px) {
+  .requirement-list summary span { display: block; margin-left: 16px; }
+}
+.requirement-list ol { margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.requirement-list li { padding: 12px 0; }
+.requirement-list li + li { border-top: 1px solid var(--border); }
+.requirement-meta { display: flex; gap: 10px; font-size: 12px; margin-bottom: 4px; }
+.requirement-meta span:first-child { font-weight: 600; }
+.fit-direct { color: var(--ok); }
+.fit-related { color: var(--accent); }
+.fit-unknown { color: var(--warn); }
+.fit-conflict { color: var(--error); }
+.requirement-list blockquote { margin: 6px 0; padding-left: 10px; border-left: 2px solid var(--border-strong); }
+.requirement-list blockquote span { margin-right: 5px; font-size: 12px; }
+.requirement-list p { margin: 4px 0 0; color: var(--text-2); }
+.short-answer { background: var(--sunken); padding: 14px; border-radius: var(--radius); }
+.short-answer p { margin: 0 0 12px; line-height: 1.65; overflow-wrap: anywhere; user-select: all; }
+.short-answer [role=status] { margin-left: 8px; }
+.doc-review { font-size: 13px; }
+.doc-review p { margin: 6px 0; color: var(--text-2); }
+.doc-bar select { max-width: 100%; }
 .doc-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .doc-pages { display: flex; flex-direction: column; gap: 12px; }
 .doc-pages img { display: block; width: 100%; height: auto; background: #fff; border: 1px solid var(--border); border-radius: 6px; }

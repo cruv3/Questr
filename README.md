@@ -34,7 +34,7 @@ start it.
   an agent learns how to read it. Questr can also suggest new sites.
 - **Scores** every job against your profile and against what it learned
   when you rated example jobs, and tells you why a job scored as it did.
-- **Writes** a cover letter and a CV (PDF) tailored to the job you pick.
+- **Writes and reviews** a tailored CV and the application text the employer asks for.
 - **Applies** for you: fills in the application form in its own browser,
   which you can watch live, or sends the application by email from your
   own mailbox. When it needs a fact, a login or a captcha, it asks you.
@@ -100,9 +100,8 @@ minutes, most of it rating a few jobs.
    like a job, left if not, and say why with a chip. After five or more
    ratings, click **Learn from … ratings**: Questr writes down rules it
    uses to score new jobs. You can edit or remove each rule.
-4. **CV & letter.** Questr writes a sample cover letter and CV for one good
-   job. Say what to change with the chips or in the chat until you approve
-   both.
+4. **CV & letter.** Questr drafts an application for one good match. Use
+   the chips or chat to request changes before approving the documents.
 5. **Done.** Click **Finish and start Questr**.
 
 Questr searches for new jobs and scores them on its own, but it never
@@ -110,7 +109,7 @@ applies by itself: an application often needs you (a login, a captcha, a
 question), so it starts only when you click. Click **Apply** on a job, or
 **Apply to all** on **Jobs → Matches**. Under **Settings → Automation**,
 **Applying** is *On click* (the default) or *Prepare* (Questr writes
-cover letter and CV for good matches ahead, and you approve each one on
+and reviews applications for good matches in advance, and you approve each one on
 **Needs you**). Mail to employers never goes out by itself: on
 **Needs you**, click **Suggest a reply** (say what to answer, or leave it
 empty). Questr shows the reply with tips; edit it, ask for changes, or
@@ -138,6 +137,39 @@ on German CVs.
 
 Settings, the theme (Night, Day, Nord) and the **Logs** page are in the
 sidebar under *Set up*.
+
+### Check a match before writing
+
+Open a scored job and expand **Requirements and CV evidence**. Questr
+pairs up to five important parts of the posting with excerpts from your
+master CV. Check the original context, especially for transferable skills.
+An open question means the CV lacks evidence. **Discuss gaps with the
+Assistant** opens an editable message with the job attached.
+
+A confirmed conflict with a required qualification limits the score to
+39. A partly supported or unverified requirement limits it to 84, as
+does a list of core tasks with no direct match. Missing bonuses alone
+have no such limit. Scores describe fit, not hiring odds.
+
+Use **Score again** for older jobs or after changing the master CV or
+preferences. Choose **Rewrite** on a job to update existing documents.
+
+### Review the application
+
+Questr looks for German and English application instructions in the
+saved posting. It prepares a CV with a cover letter by default. For a
+CV-only request it skips the letter. For a short response it shows
+**Copy answer** and puts the text in the form or email body. In both
+compact formats only the CV is available as an attachment. Double-check
+the posting for unusual requests or additional required files.
+
+Each new job document gets a separate AI review of its content and
+rendered pages. This sends page images, including visible contact details
+and any signature, to your configured model and uses extra tokens. The
+model needs image support. Questr allows up to two revisions per document.
+If review fails, the previous version stays in place. Check the run
+before using it. Expand **AI review** below the document to read the
+feedback. Verify the facts yourself before applying.
 
 ## Optional extras
 

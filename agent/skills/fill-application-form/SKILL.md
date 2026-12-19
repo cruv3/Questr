@@ -15,9 +15,19 @@ application cannot be taken back.
 
 1. Call `get_application`. Note the mode, the file paths, the saved
    answers, the site notes and the checkpoint.
-   - If it says the user already applied, report `not_possible` and stop.
-   - If there is a checkpoint, you are continuing an interrupted attempt:
-     reuse its values and go to its address first.
+   - If it says the user already applied or the package is missing or
+     incompatible, report `not_possible` and stop.
+   - Check `applicationFormat` before using any documents. Only use the
+     current package, even when resuming from a checkpoint. Remove any
+     outdated files or text from a resumed form.
+   - For `short_answer`, upload only `files.cv` and paste `shortAnswer`
+     verbatim in the requested field. No formal letter or extra files.
+   - For `cv_only`, upload only `files.cv`. Leave optional message and
+     letter fields empty.
+   - If the live instructions conflict, the answer does not fit, or
+     there is no suitable field for the required answer, ask the user
+     before submitting. Never omit a required answer silently.
+   - For a checkpoint, resume at its address and verify its values.
 2. Call `get_profile` for the facts about the user.
 3. Open a new tab (`browser_tabs` with action `new`) with the job's
    address. Do not use or close tabs you did not open.
@@ -75,13 +85,14 @@ application cannot be taken back.
 - Take a snapshot (`browser_snapshot`) of each form page and fill in every
   field from the profile, the saved answers and the job's documents.
 - Uploads: use `browser_file_upload` with the absolute paths from
-  `get_application`. CV in the CV or resume field; cover letter in the
-  cover letter field. If there is only one upload field, upload the CV,
+  `get_application`. Put the CV in the resume field. The remaining
+  upload and letter rules apply only to `letter` applications. Put
+  `files.coverLetter` in the cover letter field. If there is only one upload field, upload the CV,
   and the cover letter too if it takes several files. If the form has a
   text field for a cover letter or a message, paste `coverLetterText`
   (shorten it only if the field has a limit).
-- Extra documents (`files.extra`: job references, degree certificates,
-  transcripts of grades): add them to every application, also when the
+- Extra documents for `letter` applications (`files.extra` includes job
+  references, degree certificates and transcripts): add them also when the
   form calls them optional. Put each one where it fits: a field for
   references or certificates ("Zeugnisse", "Arbeitszeugnisse",
   "Zertifikate"), else a field for other documents or attachments
@@ -128,8 +139,8 @@ application cannot be taken back.
   if it shows a confirmation, report `submitted`; otherwise report
   `filled`.
 - Mode `submit`: before the final click, check the whole form once more
-  against the profile (name, email, phone, the uploaded files, including
-  the extra documents). Then click
+  against the profile and `applicationFormat`. Verify contact details,
+  attachments, and the complete short answer if requested. Then click
   submit **exactly once**. Never click it again, not even if the page
   seems to hang: wait, then take a snapshot.
   - A confirmation page or message → report `submitted` with what it says
@@ -151,13 +162,17 @@ sender (the user's mailbox) and formats the mail.
 - `subject`: in the posting's language, with its reference number if it
   has one, for example "Bewerbung als Backend Entwickler (Kennziffer
   1234) - Anna Müller" or "Application: Backend Developer - Anna Müller".
-- Body: a short message in the posting's language, not the whole cover
+- For `short_answer`, include `shortAnswer` unchanged as the only body
+  paragraph between greeting and signature. For `cv_only`, keep the body
+  to a brief greeting and mention of the attached CV. In both formats
+  attach `files.cv` only. Follow the same draft and send rules below.
+- Body for `letter` only: a short message in the posting's language, not the whole cover
   letter, in two or three short paragraphs: the greeting; which job and one
   or two sentences why the user fits; that the cover letter, the CV and the references or certificates are
   attached and the user looks forward to hearing from them. Only facts from
   the profile, as `text` (paragraphs separated by an empty line), and
   the closing, name, phone and email as `signature` lines.
-- `attachments`: the absolute paths of the cover letter, the CV and every
+- `attachments` for `letter` only: the absolute paths of the cover letter, the CV and every
   extra document from `get_application` (`files.coverLetter`, `files.cv`,
   each `files.extra[].path`), in that order. If Questr says they are too
   large together, leave out extra documents, the oldest first.

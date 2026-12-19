@@ -315,7 +315,7 @@ async fn mcp_score_step() {
     let (status, _) = mcp(&app, "nope", "tools/list", json!({})).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    start_step(&state, job_id, "score", "tok-score").await;
+    let step = start_step(&state, job_id, "score", "tok-score").await;
     let (_, list) = mcp(&app, "tok-score", "tools/list", json!({})).await;
     let names: Vec<&str> = list["result"]["tools"]
         .as_array()
@@ -333,7 +333,15 @@ async fn mcp_score_step() {
     assert!(is_error && text.contains("empty"), "{text}");
 
     // Score before details is refused, and so is a tool of another step.
-    let score = json!({ "score": 81, "summary": "Good fit.", "pros": ["Rust"], "cons": ["On-site"] });
+    let profile = json!({"name": "Alex", "masterCv": "Built Rust APIs for order processing. JavaScript."});
+    call(&app, "PUT", "/api/profile", Some(profile)).await;
+    let score = json!({
+        "score": 81, "summary": "Good fit.", "pros": ["Rust"], "cons": ["On-site"],
+        "requirements": [
+            {"requirement": "Rust APIs", "priority": "core", "fit": "direct", "evidence": "Built Rust APIs", "note": "Applied to order processing."},
+            {"requirement": "Kubernetes", "priority": "bonus", "fit": "unknown", "evidence": "", "note": "Have you deployed to Kubernetes?"}
+        ]
+    });
     let (is_error, _) = tool(&app, "tok-score", "save_score", score.clone()).await;
     assert!(is_error);
     let (is_error, _) = tool(&app, "tok-score", "save_cv", json!({})).await;
@@ -341,12 +349,30 @@ async fn mcp_score_step() {
 
     let details = json!({
         "title": "Backend Engineer", "company": "Example GmbH", "location": "Berlin",
-        "language": "DE", "description": "Wir suchen ".repeat(30)
+        "language": "DE", "description": format!("Rust APIs und Kubernetes. {}", "Wir suchen ".repeat(30))
     });
     let (is_error, text) = tool(&app, "tok-score", "save_job_details", details).await;
     assert!(!is_error, "{text}");
-    let (is_error, _) = tool(&app, "tok-score", "save_score", score).await;
-    assert!(!is_error);
+    for (field, invalid) in [
+        ("requirement", "Swift"),
+        ("evidence", "Built Rust APIs at scale"),
+        ("evidence", "Java"),
+        ("evidence", ""),
+    ] {
+        let mut bad = score.clone();
+        bad["requirements"][0][field] = json!(invalid);
+        let (is_error, text) = tool(&app, "tok-score", "save_score", bad).await;
+        assert!(is_error && text.contains("Requirement 1"), "{text}");
+    }
+    let saved = || {
+        sqlx::query_scalar::<_, bool>("SELECT result_saved FROM steps WHERE id = ?")
+            .bind(step)
+            .fetch_one(&state.db)
+    };
+    assert!(!saved().await.unwrap());
+    let (is_error, text) = tool(&app, "tok-score", "save_score", score.clone()).await;
+    assert!(!is_error, "{text}");
+    assert!(saved().await.unwrap());
 
     let (_, job) = call(&app, "GET", &format!("/api/jobs/{job_id}"), None).await;
     assert_eq!(job["job"]["score"], 81);
@@ -354,6 +380,24 @@ async fn mcp_score_step() {
     assert_eq!(job["job"]["title"], "Backend Engineer");
     assert_eq!(job["language"], "de");
     assert_eq!(job["cons"], json!(["On-site"]));
+    assert_eq!(job["requirements"], score["requirements"]);
+    assert_eq!(job["analysisOutdated"], false);
+    let (_, text) = tool(&app, "tok-score", "get_job", json!({})).await;
+    assert_eq!(
+        serde_json::from_str::<Value>(&text).unwrap()["requirements"],
+        score["requirements"]
+    );
+
+    call(
+        &app,
+        "PUT",
+        "/api/profile",
+        Some(json!({"masterCv":"Now runs Kubernetes."})),
+    )
+    .await;
+    let (_, job) = call(&app, "GET", &format!("/api/jobs/{job_id}"), None).await;
+    assert_eq!(job["analysisOutdated"], true);
+    assert_eq!(job["requirements"], json!([]));
 }
 
 #[tokio::test]
@@ -372,7 +416,7 @@ async fn mcp_document_step_renders_a_pdf() {
         .execute(&state.db)
         .await
         .unwrap();
-    start_step(&state, job_id, "cover_letter", "tok-letter").await;
+    let step = start_step(&state, job_id, "cover_letter", "tok-letter").await;
 
     let (is_error, text) = tool(
         &app,
@@ -394,12 +438,63 @@ async fn mcp_document_step_renders_a_pdf() {
         "closing": "Kind regards"
     });
     let (is_error, text) = tool(&app, "tok-letter", "save_cover_letter", letter.clone()).await;
-    assert!(!is_error && text.contains("version 1"), "{text}");
-    // Saving again in the same step replaces the step's version.
+    assert!(!is_error && text.contains("Draft saved"), "{text}");
+    // Reject invalid revisions without replacing the last usable version.
+    for body in [json!([" "]), json!(["Built an API. ".repeat(1500)])] {
+        let mut bad = letter.clone();
+        bad["paragraphs"] = body;
+        let (is_error, text) = tool(&app, "tok-letter", "save_cover_letter", bad).await;
+        assert!(
+            is_error && (text.contains("paragraphs") || text.contains("Shorten")),
+            "{text}"
+        );
+    }
+    let (_, text) = tool(&app, "tok-letter", "get_job", json!({})).await;
+    assert_eq!(
+        serde_json::from_str::<Value>(&text).unwrap()["previousDraft"]["paragraphs"],
+        letter["paragraphs"]
+    );
+    // Saving again only updates a private draft.
     let (_, text) = tool(&app, "tok-letter", "save_cover_letter", letter).await;
-    assert!(text.contains("version 1"), "{text}");
+    assert!(text.contains("Draft saved"), "{text}");
 
     let (_, job) = call(&app, "GET", &format!("/api/jobs/{job_id}"), None).await;
+    assert_eq!(job["documents"], json!([]));
+    let token = questr::review::next_turn(&state.db, step, true).await.unwrap();
+    let images = questr::review::previews(&state.db, step).await.unwrap();
+    assert!(images[0].starts_with(b"\x89PNG"));
+    let (err, _) = tool(&app, &token, "save_cover_letter", json!({})).await;
+    assert!(err);
+    let (err,text)=tool(&app,&token,"submit_review",json!({
+        "approved":false, "assessment":"Too generic", "layout":"Fits on one page", "changes":["Add an example."]
+    })).await;
+    assert!(!err, "{text}");
+    assert!(
+        !questr::review::finish(&state.db, step, &token)
+            .await
+            .unwrap()
+            .approved
+    );
+    let writer = questr::review::next_turn(&state.db, step, false).await.unwrap();
+    let (_, job) = call(&app, "GET", &format!("/api/jobs/{job_id}"), None).await;
+    assert_eq!(job["documents"], json!([]));
+    let (_, data) = tool(&app, &writer, "get_job", json!({})).await;
+    let mut revision = serde_json::from_str::<Value>(&data).unwrap()["previousDraft"].clone();
+    revision["paragraphs"] = json!(["I built an order API."]);
+    assert!(!tool(&app, &writer, "save_cover_letter", revision).await.0);
+    let token = questr::review::next_turn(&state.db, step, true).await.unwrap();
+    let verdict =
+        json!({"approved":true,"assessment":"Specific example.","layout":"Full text visible.","changes":[]});
+    assert!(!tool(&app, &token, "submit_review", verdict.clone()).await.0);
+    assert!(
+        questr::review::finish(&state.db, step, &token)
+            .await
+            .unwrap()
+            .approved
+    );
+    assert!(questr::review::finish(&state.db, step, &token).await.is_err());
+    let (_, job) = call(&app, "GET", &format!("/api/jobs/{job_id}"), None).await;
+    assert_eq!(job["documents"][0]["review"], verdict);
     let docs = job["documents"].as_array().unwrap();
     assert_eq!(docs.len(), 1);
     assert_eq!(docs[0]["version"], 1);
@@ -659,6 +754,14 @@ async fn assistant_saves_a_general_cv() {
         "headline": "Backend Engineer",
         "experience": [{ "title": "Engineer", "organization": "ACME", "start": "2020", "end": "today", "bullets": ["Built APIs"] }]
     });
+    let (is_error, text) = tool(
+        &app,
+        &token,
+        "save_general_cv",
+        json!({"language": "en", "name": "Alex"}),
+    )
+    .await;
+    assert!(is_error && text.contains("experience"), "{text}");
     let (is_error, text) = tool(&app, &token, "save_general_cv", cv.clone()).await;
     assert!(!is_error && text.contains("version 1"), "{text}");
     let (_, text) = tool(&app, &token, "save_general_cv", cv).await;

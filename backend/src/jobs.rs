@@ -11,6 +11,7 @@ use sqlx::{AssertSqlSafe, FromRow, SqlitePool};
 use ts_rs::TS;
 
 use crate::AppState;
+use crate::assessment::{self, RequirementMatch};
 use crate::db::now;
 use crate::documents::DocumentKind;
 use crate::error::{ApiError, ApiResult};
@@ -207,6 +208,8 @@ pub struct JobSummary {
 pub struct DocumentInfo {
     pub id: i64,
     pub kind: DocumentKind,
+    pub answer: Option<String>,
+    pub review: Option<crate::review::DocumentReview>,
     pub version: i64,
     pub pages: i64,
     pub step_id: Option<i64>,
@@ -238,6 +241,9 @@ pub struct JobDetail {
     /// Other jobs the user applied to: the same posting found elsewhere,
     /// or another job at the same company.
     pub earlier_applications: Vec<EarlierApplication>,
+    pub application_format: crate::format::ApplicationFormat,
+    pub requirements: Vec<RequirementMatch>,
+    pub analysis_outdated: bool,
 }
 
 /// Another job the user already applied to that matters for this one.
@@ -509,6 +515,18 @@ pub async fn job_detail(db: &SqlitePool, job_id: i64) -> anyhow::Result<Option<J
     let details: serde_json::Value = details
         .and_then(|d| serde_json::from_str(&d).ok())
         .unwrap_or_default();
+    let analysis_outdated = if let Some(saved) = details.get("fingerprint") {
+        let profile = crate::profile::load(db).await?;
+        let current = assessment::fingerprint(description.as_deref().unwrap_or_default(), &profile);
+        saved != &serde_json::json!(current)
+    } else {
+        false
+    };
+    let requirements = details
+        .get("requirements")
+        .filter(|_| !analysis_outdated)
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
     let list = |key: &str| -> Vec<String> {
         details
             .get(key)
@@ -519,8 +537,19 @@ pub async fn job_detail(db: &SqlitePool, job_id: i64) -> anyhow::Result<Option<J
         .bind(job_id)
         .fetch_all(db)
         .await?;
-    let docs: Vec<(i64, String, i64, i64, Option<i64>, i64)> = sqlx::query_as(
-        "SELECT id, kind, version, pages, step_id, created_at FROM documents WHERE job_id = ? ORDER BY id DESC",
+    #[derive(FromRow)]
+    struct DocRow {
+        id: i64,
+        kind: String,
+        version: i64,
+        pages: i64,
+        step_id: Option<i64>,
+        created_at: i64,
+        answer: Option<String>,
+        review: Option<String>,
+    }
+    let docs: Vec<DocRow> = sqlx::query_as(
+        "SELECT id, kind, version, pages, step_id, created_at, CASE WHEN json_valid(data) THEN json_extract(data, '$.answer') END AS answer, review FROM documents WHERE job_id = ? ORDER BY id DESC",
     )
     .bind(job_id)
     .fetch_all(db)
@@ -532,6 +561,9 @@ pub async fn job_detail(db: &SqlitePool, job_id: i64) -> anyhow::Result<Option<J
         emails: crate::mail::emails_of(db, job_id).await?,
         pros: list("pros"),
         cons: list("cons"),
+        requirements,
+        analysis_outdated,
+        application_format: crate::format::detect(description.as_deref().unwrap_or_default()),
         job,
         language,
         description,
@@ -540,16 +572,29 @@ pub async fn job_detail(db: &SqlitePool, job_id: i64) -> anyhow::Result<Option<J
         runs: run_views(db, rows).await?,
         documents: docs
             .into_iter()
-            .filter_map(|(id, kind, version, pages, step_id, created_at)| {
-                Some(DocumentInfo {
-                    id,
-                    kind: DocumentKind::parse(&kind)?,
-                    version,
-                    pages,
-                    step_id,
-                    created_at,
-                })
-            })
+            .filter_map(
+                |DocRow {
+                     id,
+                     kind,
+                     version,
+                     pages,
+                     step_id,
+                     created_at,
+                     answer,
+                     review,
+                 }| {
+                    Some(DocumentInfo {
+                        id,
+                        kind: DocumentKind::parse(&kind)?,
+                        answer,
+                        review: review.and_then(|s| serde_json::from_str(&s).ok()),
+                        version,
+                        pages,
+                        step_id,
+                        created_at,
+                    })
+                },
+            )
             .collect(),
     }))
 }
@@ -969,15 +1014,15 @@ pub async fn set_mark(app: &AppState, job_id: i64, mark: JobMark) -> anyhow::Res
 /// Writes cover letter and CV for a scored job: the first step towards
 /// applying.
 pub async fn prepare(State(app): State<AppState>, Path(job_id): Path<i64>) -> ApiResult<Json<RunView>> {
-    let read: Option<bool> = sqlx::query_scalar("SELECT description IS NOT NULL FROM jobs WHERE id = ?")
+    let read: Option<Option<String>> = sqlx::query_scalar("SELECT description FROM jobs WHERE id = ?")
         .bind(job_id)
         .fetch_optional(&app.db)
         .await?;
-    match read {
+    let description = match read {
         None => return Err(ApiError::not_found("No such job.")),
-        Some(false) => return Err(ApiError::bad_request("Score this job first.")),
-        Some(true) => {}
-    }
+        Some(None) => return Err(ApiError::bad_request("Score this job first.")),
+        Some(Some(text)) => text,
+    };
     let active: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM runs WHERE job_id = ? AND status IN ('queued', 'running'))",
     )
@@ -987,7 +1032,13 @@ pub async fn prepare(State(app): State<AppState>, Path(job_id): Path<i64>) -> Ap
     if active {
         return Err(ApiError::bad_request("This job already has a pipeline running."));
     }
-    let run_id = create_run_with(&app.db, job_id, &[StepKind::CoverLetter, StepKind::Cv], None).await?;
+    let kinds: &[StepKind] =
+        if crate::format::detect(&description) == crate::format::ApplicationFormat::CvOnly {
+            &[StepKind::Cv]
+        } else {
+            &[StepKind::CoverLetter, StepKind::Cv]
+        };
+    let run_id = create_run_with(&app.db, job_id, kinds, None).await?;
     app.events.job_changed(job_id);
     app.pipeline.wake();
     run(&app.db, run_id)
@@ -1072,7 +1123,7 @@ pub async fn document_page(
 }
 
 /// Renders one page with `pdftoppm` (poppler), sharp enough for HiDPI.
-async fn render_page(pdf: &[u8], page: u32) -> anyhow::Result<Vec<u8>> {
+pub(crate) async fn render_page(pdf: &[u8], page: u32) -> anyhow::Result<Vec<u8>> {
     use anyhow::Context;
     let path = std::env::temp_dir().join(format!("questr-page-{}.pdf", uuid::Uuid::new_v4().simple()));
     tokio::fs::write(&path, pdf).await?;

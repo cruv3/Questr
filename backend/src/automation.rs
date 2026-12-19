@@ -299,7 +299,6 @@ pub async fn waiting(db: &SqlitePool) -> anyhow::Result<Vec<Approval>> {
         "SELECT j.id FROM jobs j
          WHERE j.approval = 'waiting' AND j.status NOT IN ('applied', 'dismissed', 'archived')
            AND EXISTS (SELECT 1 FROM documents d WHERE d.job_id = j.id AND d.kind = 'cv')
-           AND EXISTS (SELECT 1 FROM documents d WHERE d.job_id = j.id AND d.kind = 'cover_letter')
            AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.job_id = j.id AND r.status IN ('queued', 'running'))
          ORDER BY j.score DESC, j.id",
     )
@@ -307,6 +306,9 @@ pub async fn waiting(db: &SqlitePool) -> anyhow::Result<Vec<Approval>> {
     .await?;
     let mut out = Vec::new();
     for id in ids {
+        if !apply::missing_documents(db, id).await?.is_empty() {
+            continue;
+        }
         if let Some(job) = jobs::job_summary(db, id).await? {
             out.push(Approval {
                 earlier_applications: jobs::earlier_applications(db, id).await?,

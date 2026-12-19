@@ -10,7 +10,7 @@ import type { StepKind } from '../api/generated/StepKind';
 
 export const STEP_LABEL: Record<StepKind, string> = {
   score: 'Score',
-  cover_letter: 'Cover letter',
+  cover_letter: 'Application text',
   cv: 'CV',
   apply: 'Apply',
 };

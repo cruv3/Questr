@@ -5,7 +5,7 @@
 //!   `parallel steps` at once. A new job's run only scores it; cover letter
 //!   and CV come in a later run, when the user wants to apply.
 //! - While Questr is paused, no queued run starts.
-//! - A step is one Codex thread with one turn. Its events go to the step log
+//! - A document step uses fresh writer and reviewer threads. Events go to the step log
 //!   and the live UI. The step must save its result through Questr's MCP
 //!   server, or it fails.
 //!
@@ -29,7 +29,9 @@ use crate::codex::Codex;
 use crate::config::Config;
 use crate::db::now;
 use crate::events::{Event, Events};
+use crate::format::ApplicationFormat;
 use crate::jobs::{self, LogKind, RunStatus, StepKind, StepStatus};
+use crate::review;
 use crate::settings;
 
 /// A step that takes longer than this is stopped.
@@ -258,7 +260,7 @@ impl Pipeline {
     ) {
         let token = uuid::Uuid::new_v4().simple().to_string();
         let started = sqlx::query(
-            "UPDATE steps SET status = 'running', token = ?, thread_id = NULL, error = NULL, activity = 'Starting',
+            "UPDATE steps SET status = 'running', token = ?, result_saved = 0, thread_id = NULL, error = NULL, activity = 'Starting',
                  started_at = ?, finished_at = NULL WHERE id = ?",
         )
         .bind(&token)
@@ -271,7 +273,9 @@ impl Pipeline {
             return;
         }
         self.events.job_changed(job_id);
-        self.log(step_id, LogKind::Skill, kind.skill(), None).await;
+        if !matches!(kind, StepKind::CoverLetter | StepKind::Cv) {
+            self.log(step_id, LogKind::Skill, kind.skill(), None).await;
+        }
 
         let result = self.drive_step(step_id, kind, job_id, &token, stop).await;
         self.live.lock().unwrap().remove(&step_id);
@@ -316,6 +320,7 @@ impl Pipeline {
     ) -> anyhow::Result<Outcome> {
         let cwd = apply::step_dir(&self.config.data_dir, step_id);
         let mut turn = Turn {
+            page_images: Vec::new(),
             cwd,
             instructions: agent::instructions(&self.config.agent_dir, kind.skill())?,
             prompt: prompt(kind, step_id, job_id, &self.db).await?,
@@ -327,7 +332,11 @@ impl Pipeline {
             pipeline: self,
             step_id,
             job_id,
+            prior_tokens: (0, 0, 0),
         };
+        if matches!(kind, StepKind::CoverLetter | StepKind::Cv) {
+            return self.write_and_review(sink, kind, turn, stop).await;
+        }
 
         // A posting Questr has no text of is read in Questr's Chrome when
         // plain requests cannot get it: on a site that shows it only to
@@ -395,11 +404,129 @@ impl Pipeline {
 
         match result? {
             TurnEnd::Completed => {
-                verify_result(&self.db, step_id, kind, job_id).await?;
+                verify_result(&self.db, step_id, kind).await?;
                 Ok(Outcome::Done)
             }
             TurnEnd::Cancelled => Ok(Outcome::Cancelled),
         }
+    }
+
+    async fn write_and_review(
+        &self,
+        mut sink: StepSink<'_>,
+        kind: StepKind,
+        mut writer: Turn,
+        stop: watch::Receiver<bool>,
+    ) -> anyhow::Result<Outcome> {
+        let id = sink.step_id;
+        // Interrupted steps start a new draft. Published documents stay intact.
+        sqlx::query("DELETE FROM writing_drafts WHERE step_id=?")
+            .bind(id)
+            .execute(&self.db)
+            .await?;
+        let description: Option<String> = sqlx::query_scalar("SELECT description FROM jobs WHERE id=?")
+            .bind(sink.job_id)
+            .fetch_one(&self.db)
+            .await?;
+        let description = description.unwrap_or_default();
+        let format = crate::format::detect(&description);
+        let mut skill = kind.skill();
+        if kind == StepKind::CoverLetter {
+            match format {
+                ApplicationFormat::CvOnly => {
+                    sink.log(
+                        LogKind::Info,
+                        "The employer requests a CV only. No letter needed.",
+                        None,
+                    )
+                    .await;
+                    return Ok(Outcome::Done);
+                }
+                ApplicationFormat::ShortAnswer => {
+                    skill = "write-short-answer";
+                    writer.instructions = agent::instructions(&self.config.agent_dir, skill)?;
+                    writer.prompt = writer.prompt.replacen(
+                        "Write the cover letter",
+                        "Write only the requested short answer",
+                        1,
+                    );
+                    if let Some((min, max)) = crate::format::sentence_range(&description) {
+                        writer
+                            .prompt
+                            .push_str(&format!(" Use {min} to {max} complete sentences."));
+                    }
+                }
+                ApplicationFormat::Letter => {}
+            }
+        }
+        let original = writer.prompt.clone();
+        let target = if skill == "write-short-answer" {
+            "short answer"
+        } else {
+            kind.as_str()
+        };
+        let deadline = tokio::time::Instant::now() + STEP_TIMEOUT;
+        let endpoint = |token: &str| format!("http://127.0.0.1:{}/mcp/{token}", self.config.port);
+        for attempt in 0..=review::MAX_REVISIONS {
+            if *stop.borrow() {
+                return Ok(Outcome::Cancelled);
+            }
+            sink.log(LogKind::Skill, skill, None).await;
+            writer.timeout = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if writer.timeout.is_zero() {
+                bail!("Document preparation timed out");
+            }
+            sink.capture_usage().await?;
+            if matches!(
+                agent::run_turn(&self.codex, &sink, writer.clone(), stop.clone()).await?,
+                TurnEnd::Cancelled
+            ) || *stop.borrow()
+            {
+                return Ok(Outcome::Cancelled);
+            }
+            let token = review::next_turn(&self.db, id, true).await?;
+            sink.log(LogKind::Skill, "review-document", None).await;
+            sink.activity("Reviewing the draft and rendered pages".to_string())
+                .await;
+            let critic = Turn {
+                page_images: review::previews(&self.db, id).await?,
+                instructions: agent::instructions(&self.config.agent_dir, "review-document")?,
+                prompt: format!(
+                    "Review ONLY the {} in get_job.previousDraft. Other documents are handled separately. Inspect the attached pages. The original task below is context only.\n{original}",
+                    target
+                ),
+                mcp_url: endpoint(&token),
+                timeout: deadline.saturating_duration_since(tokio::time::Instant::now()),
+                ..writer.clone()
+            };
+            sink.capture_usage().await?;
+            if *stop.borrow()
+                || matches!(
+                    agent::run_turn(&self.codex, &sink, critic, stop.clone()).await?,
+                    TurnEnd::Cancelled
+                )
+                || *stop.borrow()
+            {
+                return Ok(Outcome::Cancelled);
+            }
+            let verdict = review::finish(&self.db, id, &token).await?;
+            if verdict.approved {
+                sink.log(LogKind::Info, "Review passed", Some(&verdict.assessment))
+                    .await;
+                return Ok(Outcome::Done);
+            }
+            let changes = verdict.changes.join("\n");
+            if attempt == review::MAX_REVISIONS {
+                bail!("Review still requires changes: {changes}");
+            }
+            sink.log(LogKind::Info, "Revising the draft", Some(&changes))
+                .await;
+            writer.mcp_url = endpoint(&review::next_turn(&self.db, id, false).await?);
+            writer.prompt = format!(
+                "{original}\nRevise get_job.previousDraft using this review. Check claims against the profile and posting. Save the complete corrected draft.\n{changes}"
+            );
+        }
+        unreachable!()
     }
 
     async fn log(&self, step_id: i64, kind: LogKind, text: &str, detail: Option<&str>) {
@@ -492,6 +619,18 @@ struct StepSink<'a> {
     pipeline: &'a Pipeline,
     step_id: i64,
     job_id: i64,
+    prior_tokens: (i64, i64, i64),
+}
+
+impl StepSink<'_> {
+    async fn capture_usage(&mut self) -> anyhow::Result<()> {
+        self.prior_tokens =
+            sqlx::query_as("SELECT input_tokens,cached_input_tokens,output_tokens FROM steps WHERE id=?")
+                .bind(self.step_id)
+                .fetch_one(&self.pipeline.db)
+                .await?;
+        Ok(())
+    }
 }
 
 impl Sink for StepSink<'_> {
@@ -525,9 +664,9 @@ impl Sink for StepSink<'_> {
         let _ = sqlx::query(
             "UPDATE steps SET input_tokens = ?, cached_input_tokens = ?, output_tokens = ? WHERE id = ?",
         )
-        .bind(input)
-        .bind(cached)
-        .bind(output)
+        .bind(input + self.prior_tokens.0)
+        .bind(cached + self.prior_tokens.1)
+        .bind(output + self.prior_tokens.2)
         .bind(self.step_id)
         .execute(&self.pipeline.db)
         .await;
@@ -618,16 +757,10 @@ async fn prompt(kind: StepKind, step_id: i64, job_id: i64, db: &SqlitePool) -> a
 }
 
 /// A step is done only if it saved what it was for.
-async fn verify_result(db: &SqlitePool, step_id: i64, kind: StepKind, job_id: i64) -> anyhow::Result<()> {
+async fn verify_result(db: &SqlitePool, step_id: i64, kind: StepKind) -> anyhow::Result<()> {
     let ok: bool = match kind {
-        StepKind::Score => {
-            sqlx::query_scalar("SELECT score IS NOT NULL FROM jobs WHERE id = ?")
-                .bind(job_id)
-                .fetch_one(db)
-                .await?
-        }
-        StepKind::CoverLetter | StepKind::Cv => {
-            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM documents WHERE step_id = ?)")
+        StepKind::Score | StepKind::CoverLetter | StepKind::Cv => {
+            sqlx::query_scalar("SELECT result_saved FROM steps WHERE id = ?")
                 .bind(step_id)
                 .fetch_one(db)
                 .await?

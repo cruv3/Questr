@@ -129,12 +129,12 @@ pub fn tools() -> Vec<Value> {
         }),
         json!({
             "name": "get_job",
-            "description": "One job: link, posting text, score with pros and cons, and the text of its newest cover letter and CV.",
+            "description": "One job: link, posting text, score with pros and cons, and the application format and latest job documents.",
             "inputSchema": schema_of::<JobArgs>(),
         }),
         json!({
             "name": "add_job",
-            "description": "Add a job posting by its link. Questr reads it, scores it and writes a cover letter and CV in the background.",
+            "description": "Add a job posting by its link. Questr reads and scores it in the background.",
             "inputSchema": schema_of::<AddJobArgs>(),
         }),
         json!({
@@ -144,7 +144,7 @@ pub fn tools() -> Vec<Value> {
         }),
         json!({
             "name": "rewrite_documents",
-            "description": "Have Questr write the cover letter and/or CV of a job: the first version when the user wants to apply, or a new version. Update the profile first if the user's wish should hold for all jobs (for example the writing style); use the note for this job only.",
+            "description": "Have Questr write and review the requested documents (cover_letter also handles short_answer, omit it for cv_only): the first version when the user wants to apply, or a new version. Update the profile first if the user's wish should hold for all jobs (for example the writing style); use the note for this job only.",
             "inputSchema": schema_of::<RewriteArgs>(),
         }),
         json!({
@@ -387,6 +387,9 @@ async fn get_job(app: &AppState, args: Value) -> anyhow::Result<Value> {
         "scoreSummary": job.score_summary,
         "pros": detail.pros,
         "cons": detail.cons,
+        "requirements": detail.requirements,
+        "applicationFormat":detail.application_format,
+        "analysisOutdated": detail.analysis_outdated,
         "pipelineRunning": running,
         "documents": documents,
     });
@@ -406,7 +409,7 @@ async fn add_job(app: &AppState, args: Value) -> anyhow::Result<Value> {
         )),
         Ok((job_id, false)) => Ok(tool_text(
             format!(
-                "Added as job id {job_id}. Questr reads and scores it in the background; this takes a few minutes. Cover letter and CV are written when the user wants to apply (rewrite_documents)."
+                "Added as job id {job_id}. Questr reads and scores it in the background; this takes a few minutes. Application documents are written when the user wants to apply (rewrite_documents)."
             ),
             false,
         )),
@@ -471,7 +474,7 @@ async fn save_general_cv(app: &AppState, chat_id: i64, args: Value) -> anyhow::R
         Ok(data) => data,
         Err(message) => return Ok(tool_text(message, true)),
     };
-    let rendered = match crate::signature::render(&app.db, kind, &data).await? {
+    let rendered = match crate::signature::render_draft(&app.db, kind, &data).await? {
         Ok(r) => r,
         Err(message) => return Ok(tool_text(message, true)),
     };
@@ -502,7 +505,7 @@ async fn save_general_cv(app: &AppState, chat_id: i64, args: Value) -> anyhow::R
         )
         .await;
     app.events.send(crate::events::Event::ProfileChanged);
-    let text = match documents::length_advice(kind, &rendered) {
+    let text = match documents::length_advice(&rendered) {
         Some(advice) => format!("Saved as version {version}, but: {advice}"),
         None => format!(
             "Saved as version {version} with {pages} page(s). The user sees a link to the PDF in the chat and on the Profile page."

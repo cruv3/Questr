@@ -39,7 +39,9 @@ Attach what the instruction or the mail asks for:
   labels. When it says "the certificates" without naming them, attach
   every extra document.
 - "CV", "Lebenslauf": `files.cv`. "Anschreiben", "cover letter":
-  `files.coverLetter`.
+  `files.coverLetter` if present. A `shortAnswer` is text for the body,
+  never a PDF. Include it only when requested. A CV-only application
+  has no cover letter. Never claim an unavailable file is attached.
 
 If something asked for is not in the files (for example a reference the
 user has not uploaded), still suggest the reply without it and say so in
