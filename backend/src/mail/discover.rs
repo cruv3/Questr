@@ -363,7 +363,7 @@ mod tests {
                 .unsupported
         );
         assert!(
-            known("cruve.dev", &["route1.mx.cloudflare.net".into()])
+            known("example.org", &["route1.mx.cloudflare.net".into()])
                 .unwrap()
                 .unsupported
         );
@@ -383,8 +383,8 @@ mod live {
             "someone@gmail.com",
             "someone@web.de",
             "someone@posteo.de",
-            "someone@cruve.io",
-            "job@cruve.dev",
+            "someone@example.net",
+            "job@example.org",
             "x@outlook.com",
         ] {
             println!("{a}: {:?}", super::discover(a).await);

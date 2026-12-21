@@ -1411,19 +1411,19 @@ mod tests {
 
     #[test]
     fn senders_compare_addresses() {
-        let s = Sender::new("Job@Cruve.dev".into(), Some("job@cruve.dev".into()), &[]);
+        let s = Sender::new("Job@Example.org".into(), Some("job@example.org".into()), &[]);
         assert!(!s.mismatch());
-        let s = Sender::new("job@cruve.dev".into(), Some("me@gmail.com".into()), &[]);
-        assert!(s.mismatch() && s.advice().contains("give me@gmail.com"));
-        let s = Sender::new("job@cruve.dev".into(), None, &[]);
+        let s = Sender::new("job@example.org".into(), Some("me@example.net".into()), &[]);
+        assert!(s.mismatch() && s.advice().contains("give me@example.net"));
+        let s = Sender::new("job@example.org".into(), None, &[]);
         assert!(!s.mismatch());
-        // job@cruve.dev is forwarded to the Gmail mailbox: nothing is missed.
+        // Mail for the profile address is forwarded to the connected mailbox.
         let s = Sender::new(
-            "job@cruve.dev".into(),
-            Some("me@gmail.com".into()),
-            &["job@cruve.dev".into()],
+            "job@example.org".into(),
+            Some("me@example.net".into()),
+            &["job@example.org".into()],
         );
         assert!(!s.mismatch() && s.profile_email_arrives);
-        assert!(s.advice().contains("keep job@cruve.dev"), "{}", s.advice());
+        assert!(s.advice().contains("keep job@example.org"), "{}", s.advice());
     }
 }

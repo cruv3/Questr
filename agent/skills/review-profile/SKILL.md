@@ -151,15 +151,15 @@ language, add a related title to the target roles), so the user only
 clicks Apply. Include at least one chance from step 3 when there is one.
 Each idea:
 
-- `title`: a few words, what to do ("Add results to the Cruve role").
+- `title`: a few words, what to do ("Show the impact of your latest project").
 - `reason`: one to three sentences: why it matters for applications or
-  matching, with the evidence ("Your Siemens role shows a 6 h → 20 min
-  result; the Cruve role has none, so it reads weaker.").
+  matching, with the evidence ("Your previous role shows how you cut
+  support tickets. Your latest project lists tasks but no results.").
 - `priority`: 1 when it costs interviews now (no results in the main job,
   no target roles, search terms that miss the user's field); 2 worth
   doing; 3 nice to have.
 - `question`, when you need facts from the user. Ask concretely ("How many
-  customers did Cruve have, and what did the automation save them?"), one
+  people used the tool, and what changed for them?"), one
   question per idea.
 - `action`, only when you can write the change from facts you already
   have:

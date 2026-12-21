@@ -407,7 +407,7 @@ struct NewIdea {
     /// 1 important (it costs the user interviews now), 2 worth doing, 3 nice
     /// to have.
     priority: u8,
-    /// A few words: what to do ("Add results to the Cruve role").
+    /// A few words: what to do ("Show the impact of your latest project").
     title: String,
     /// Why it matters, in one to three sentences, with the evidence.
     reason: String,
@@ -1190,20 +1190,20 @@ mod tests {
 
     #[test]
     fn edits_must_match_once() {
-        let p = profile("Siemens: built a tool. Cruve: built a tool.");
-        assert!(check_action(&edit("Siemens: built a tool.", "x"), &p, &[]).is_none());
+        let p = profile("Role A: built a tool. Role B: built a tool.");
+        assert!(check_action(&edit("Role A: built a tool.", "x"), &p, &[]).is_none());
         assert!(
             check_action(&edit("built a tool.", "x"), &p, &[])
                 .unwrap()
                 .contains("2 times")
         );
         assert!(
-            check_action(&edit("Bosch", "x"), &p, &[])
+            check_action(&edit("Role C", "x"), &p, &[])
                 .unwrap()
                 .contains("does not occur")
         );
         assert!(check_action(&edit("", "appended"), &p, &[]).is_none());
-        assert!(check_action(&edit("Siemens", " "), &p, &[]).is_some());
+        assert!(check_action(&edit("Role A", " "), &p, &[]).is_some());
     }
 
     #[test]
