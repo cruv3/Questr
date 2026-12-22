@@ -16,10 +16,11 @@ import {
   User,
   type LucideIcon,
 } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router';
 import { api } from '../api/client';
 import { useLiveEvents } from '../api/events';
+import { CodexUsage } from '../components/CodexUsage';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { formatBytes, formatDuration, nowSeconds } from '../lib/format';
 import { useLogsSeen } from '../lib/logsSeen';
@@ -74,9 +75,11 @@ export function AppLayout() {
   const logsSeen = useLogsSeen();
   const newProblem = (status.data?.lastProblemAt ?? 0) > logsSeen;
   const { pathname } = useLocation();
+  const limitedIds = new Set(activity.data?.limitRunIds);
   const waiting =
     (requests.data?.length ?? 0) +
-    (failed.data?.length ?? 0) +
+    (failed.data?.filter(({ run }) => !limitedIds.has(run.id)).length ?? 0) +
+    (limitedIds.size || activity.data?.usageLimit ? 1 : 0) +
     (mail.data?.length ?? 0) +
     (approvals.data?.length ?? 0) +
     siteChecks(sources.data?.sources).length;
@@ -97,6 +100,7 @@ export function AppLayout() {
         <div className="brand">
           <Logo />
           <span>Questr</span>
+          {status.data?.codexLoggedIn && <CodexUsage mobile />}
         </div>
         <nav>
           {/* Until the setup is finished it comes first, above everything. */}
@@ -167,11 +171,9 @@ function StatusCard() {
     <div className="status-card">
       <RunNow />
       <StatusRow label="Browser" ok={s?.browser !== 'off'} value={s ? browserText(s.browser, s.openTabs) : '…'} />
-      <StatusRow
-        label="AI (Codex)"
-        ok={!!s?.codexLoggedIn}
-        value={s ? s.codexLoggedIn ? 'signed in' : <Link to="/setup">sign in</Link> : '…'}
-      />
+      {s?.codexLoggedIn ? <CodexUsage /> : (
+        <StatusRow label="AI (Codex)" ok={false} value={s ? <Link to="/setup">sign in</Link> : '…'} />
+      )}
       <div className="status-row">
         <span>Memory</span>
         <span className="muted">
@@ -199,8 +201,26 @@ const WORK_LABEL: Record<string, string> = {
 };
 
 function RunNow() {
+  const activity = useQuery({ queryKey: ['activity'], queryFn: api.activity });
   const queryClient = useQueryClient();
   const status = useQuery({ queryKey: ['status'], queryFn: api.status, refetchInterval: 5000 });
+  const usage = useQuery({
+    queryKey: ['codex-usage'], queryFn: api.codexUsage,
+    enabled: !!activity.data?.usageLimit, staleTime: 15_000, retry: false,
+  });
+  const resumedLimit = useRef<string | null>(null);
+  const retryLimited = useMutation({
+    mutationFn: api.retryLimited,
+    onSuccess: () => queryClient.invalidateQueries(),
+  });
+  const limitMessage = activity.data?.usageLimit;
+  useEffect(() => {
+    if (!limitMessage || !usage.data || resumedLimit.current === limitMessage) return;
+    const windows = [usage.data.fiveHour, usage.data.weekly].filter((window) => window !== null);
+    if (windows.length === 0 || windows.some((window) => window.usedPercent >= 100)) return;
+    resumedLimit.current = limitMessage;
+    retryLimited.mutate();
+  }, [limitMessage, usage.data, retryLimited]);
   const [note, setNote] = useState<string | null>(null);
   const run = useMutation({
     mutationFn: api.runNow,
@@ -221,6 +241,9 @@ function RunNow() {
     return () => clearTimeout(t);
   }, [note]);
   const s = status.data;
+  if (activity.data?.usageLimit) {
+    return <Link className="button run-now" to="/activity">Usage limit · Paused</Link>;
+  }
   const working = !!s && !s.paused && s.working > 0;
   let state = '…';
   if (s?.paused) state = 'paused';

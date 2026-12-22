@@ -271,15 +271,46 @@ pub async fn put(
 
 const PAUSED_KEY: &str = "paused";
 
-/// Whether the user stopped all work: no run, scan or agent task starts
-/// until they resume. Kept apart from [`Settings`], so saving the settings
-/// page never resumes by accident.
-pub async fn paused(db: &SqlitePool) -> anyhow::Result<bool> {
+/// Keep the reason in the pause row so a restart preserves the queue and
+/// a manual stop or resume replaces the entire state in a single write.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Pause {
+    Running,
+    Manual,
+    UsageLimit(String),
+}
+
+pub async fn pause(db: &SqlitePool) -> anyhow::Result<Pause> {
     let value: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = ?")
         .bind(PAUSED_KEY)
         .fetch_optional(db)
         .await?;
-    Ok(value.as_deref() == Some("true"))
+    Ok(match value.as_deref() {
+        Some("true") => Pause::Manual,
+        Some(v) if v.starts_with("limit:") => Pause::UsageLimit(v[6..].to_string()),
+        _ => Pause::Running,
+    })
+}
+
+pub async fn paused(db: &SqlitePool) -> anyhow::Result<bool> {
+    Ok(pause(db).await? != Pause::Running)
+}
+
+/// Concurrent workers can hit the same limit. Keep the first message and
+/// never override an explicit stop.
+pub async fn pause_for_limit(db: &SqlitePool, message: &str) -> anyhow::Result<bool> {
+    let result = sqlx::query(
+        "INSERT INTO settings (key, value) VALUES (?, ?)
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value WHERE settings.value = 'false'",
+    )
+    .bind(PAUSED_KEY)
+    .bind(format!(
+        "limit:{}",
+        message.chars().take(1000).collect::<String>()
+    ))
+    .execute(db)
+    .await?;
+    Ok(result.rows_affected() > 0)
 }
 
 pub async fn set_paused(db: &SqlitePool, paused: bool) -> anyhow::Result<()> {

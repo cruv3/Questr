@@ -14,8 +14,9 @@ use serde_json::{Value, json};
 use tokio::sync::watch;
 
 use crate::codex::{AppServer, Codex, Notification, text_input};
-use crate::jobs::LogKind;
+use crate::jobs::{LogKind, StepKind};
 use crate::pipeline::{activity_of, log_of};
+use crate::sources::tasks::TaskKind;
 
 /// How long a stopped turn may take to wind down.
 const INTERRUPT_GRACE: Duration = Duration::from_secs(30);
@@ -53,8 +54,48 @@ pub trait Sink: Send + Sync {
     fn delta(&self, item_id: String, delta: String);
 }
 
+/// Each task starts its own thread on the shared app-server. Keep model
+/// overrides on that thread, including all revisions and reviews of a draft.
+#[derive(Clone, Copy)]
+pub enum TurnModel {
+    Search,
+    Document,
+    Default,
+}
+
+impl TurnModel {
+    pub fn for_step(kind: StepKind) -> Self {
+        match kind {
+            StepKind::Score => Self::Search,
+            StepKind::Cv | StepKind::CoverLetter => Self::Document,
+            StepKind::Apply => Self::Default,
+        }
+    }
+
+    pub fn for_task(kind: TaskKind) -> Self {
+        match kind {
+            TaskKind::Search | TaskKind::BrowserSearch | TaskKind::Triage | TaskKind::Discover => {
+                Self::Search
+            }
+            TaskKind::Learn | TaskKind::Ideas | TaskKind::Mail | TaskKind::Reply => Self::Default,
+        }
+    }
+
+    fn configure(self, params: &mut Value) {
+        match self {
+            Self::Search => {
+                params["model"] = json!("gpt-6-luna");
+                params["config"]["model_reasoning_effort"] = json!("high");
+            }
+            Self::Document => params["model"] = json!("gpt-6.1-terra"),
+            Self::Default => {}
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Turn {
+    pub model: TurnModel,
     pub page_images: Vec<Vec<u8>>,
     pub cwd: PathBuf,
     pub instructions: String,
@@ -71,6 +112,8 @@ pub struct BrowserTurn {
     /// Chrome's DevTools address.
     pub cdp_endpoint: String,
     pub questr_tool_timeout: Duration,
+    /// Application forms can have visible controls missing from the accessibility tree.
+    pub form_vision: bool,
 }
 
 /// The MCP servers of a turn, as Codex config.
@@ -81,8 +124,13 @@ fn mcp_servers(turn: &Turn) -> Value {
         // Playwright MCP reads upload files only from its workspace root,
         // which is the folder it starts in (the step's folder).
         let cwd = turn.cwd.display().to_string();
+        let images = if b.form_vision {
+            "--caps vision --image-responses allow"
+        } else {
+            "--image-responses omit"
+        };
         let script = format!(
-            "cd {} && exec playwright-mcp --cdp-endpoint {} --ignore-roots --output-dir . --file-paths absolute --image-responses omit",
+            "cd {} && exec playwright-mcp --cdp-endpoint {} --ignore-roots --output-dir . --file-paths absolute {images}",
             shell_quote(&cwd),
             shell_quote(&b.cdp_endpoint),
         );
@@ -124,21 +172,25 @@ pub async fn run_turn(
 ) -> anyhow::Result<TurnEnd> {
     std::fs::create_dir_all(&turn.cwd).with_context(|| format!("cannot create {}", turn.cwd.display()))?;
     let server = codex.server().await?;
-    let thread = server
-        .request(
-            "thread/start",
-            json!({
-                "cwd": turn.cwd,
-                "developerInstructions": turn.instructions,
-                "config": thread_config(mcp_servers(&turn)),
-            }),
-        )
-        .await?;
+    let mut params = json!({
+        "cwd": turn.cwd,
+        "developerInstructions": turn.instructions,
+        "config": thread_config(mcp_servers(&turn)),
+    });
+    turn.model.configure(&mut params);
+    let thread = server.request("thread/start", params).await?;
     let thread_id = thread["thread"]["id"]
         .as_str()
         .ok_or_else(|| anyhow!("thread/start returned no thread id"))?
         .to_string();
     sink.thread_started(&thread_id).await?;
+    if let Some(model) = thread["model"].as_str() {
+        let mut message = format!("Model: {model}");
+        if let Some(effort) = thread["reasoningEffort"].as_str() {
+            message.push_str(&format!(" ({effort} reasoning)"));
+        }
+        sink.log(LogKind::Info, &message, None).await;
+    }
 
     let mut events = server.subscribe(&thread_id);
     let result = async {
@@ -178,6 +230,7 @@ pub async fn run_turn(
             tokio::select! {
                 n = events.recv() => {
                     let Some(n) = n else { bail!("Codex stopped during the turn") };
+                    server.check_limit(&n).await?;
                     if let Some(turn) = handle(sink, n).await {
                         return Ok((turn, timed_out));
                     }
@@ -302,6 +355,36 @@ fn strip_front_matter(text: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_overrides_stay_out_of_documents_and_applications() {
+        let params = |model: TurnModel| {
+            let mut params = json!({"config": thread_config(json!({}))});
+            model.configure(&mut params);
+            params
+        };
+        for model in [
+            TurnModel::for_step(StepKind::Score),
+            TurnModel::for_task(TaskKind::Search),
+            TurnModel::for_task(TaskKind::BrowserSearch),
+            TurnModel::for_task(TaskKind::Triage),
+            TurnModel::for_task(TaskKind::Discover),
+        ] {
+            let search = params(model);
+            assert_eq!(search["model"], "gpt-6-luna");
+            assert_eq!(search["config"]["model_reasoning_effort"], "high");
+        }
+        for kind in [StepKind::Cv, StepKind::CoverLetter] {
+            let document = params(TurnModel::for_step(kind));
+            assert_eq!(document["model"], "gpt-6.1-terra");
+            assert!(document["config"].get("model_reasoning_effort").is_none());
+        }
+        assert!(
+            params(TurnModel::for_step(StepKind::Apply))
+                .get("model")
+                .is_none()
+        );
+    }
 
     #[test]
     fn shell_quotes_are_safe() {

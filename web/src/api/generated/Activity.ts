@@ -8,11 +8,11 @@ export type Activity = { running: Array<RunCard>, queued: Array<RunCard>,
  */
 recent: Array<RunCard>, 
 /**
- * The user stopped everything; nothing new starts until they resume.
+ * Work is paused manually or by a Codex usage limit.
  */
 paused: boolean, 
 /**
  * Agent tasks of the job search (learning, searching, sorting,
  * reviews): waiting or running, then those of the last day.
  */
-tasks: Array<TaskCard>, };
+tasks: Array<TaskCard>, usageLimit: string | null, limitRunIds: Array<number>, };

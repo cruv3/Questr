@@ -13,7 +13,9 @@ Nobody watches; do not wait for the user.
    remote, and what the user never wants.
 2. Open a new tab (`browser_tabs` with action `new`) with the site's job
    search from the task.
-3. If the site shows a login page, a "join now" wall or a security check
+3. If a login wall blocks the search, open the existing-user login form
+   and try `sign_in` once. Resume the search if signed in.
+   If the site still shows a login page, a "join now" wall or a security check
    instead of jobs, call `report_login_needed` with one short sentence in
    English (for example "LinkedIn shows its login page") and end. Never
    type a password and never create an account.

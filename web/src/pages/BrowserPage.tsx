@@ -16,7 +16,7 @@ export function BrowserPage() {
     <>
       <PageHeader
         title="Browser"
-        description="Questr's Chrome, live. Log in to job sites here once; the agent then uses your session. Logins are kept, passwords never stored."
+        description="Watch Questr apply, sign in to a job site or complete a check when the agent asks."
       />
       {open.length > 0 && (
         <div className="request-list">

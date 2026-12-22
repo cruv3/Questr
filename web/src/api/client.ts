@@ -7,6 +7,8 @@ import type { ChatView } from './generated/ChatView';
 import type { AddJobResponse } from './generated/AddJobResponse';
 import type { ApplyMode } from './generated/ApplyMode';
 import type { BrowserView } from './generated/BrowserView';
+import type { SiteLogin } from './generated/SiteLogin';
+import type { SaveSiteLogin } from './generated/SaveSiteLogin';
 import type { SavedAnswer } from './generated/SavedAnswer';
 import type { UserRequest } from './generated/UserRequest';
 import type { DiscussResponse } from './generated/DiscussResponse';
@@ -41,6 +43,7 @@ import type { SystemStatus } from './generated/SystemStatus';
 import type { BulkResult } from './generated/BulkResult';
 import type { RunNowResult } from './generated/RunNowResult';
 import type { ScoreWhich } from './generated/ScoreWhich';
+import type { CodexUsage } from './generated/CodexUsage';
 import type { CodexLoginView } from './generated/CodexLoginView';
 import type { LogLevel } from './generated/LogLevel';
 import type { LogsView } from './generated/LogsView';
@@ -57,8 +60,10 @@ export class ApiError extends Error {
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   // Form data and files (a Blob carries its own content type) go as they are.
   const raw = body instanceof FormData || body instanceof Blob;
+  const siteLogin = path.startsWith('/site-logins');
   const res = await fetch(`/api${path}`, {
     method,
+    ...(siteLogin && { redirect: 'error', cache: 'no-store' }),
     headers: body === undefined || raw ? undefined : { 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
   });
@@ -67,7 +72,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     const message = data?.error ?? `Request failed (${res.status})`;
     // The backend logs its own 5xx errors with details; a refused request is
     // only seen here. A missing thing on a GET is normal (deleted meanwhile).
-    if (res.status < 500 && !(method === 'GET' && res.status === 404)) {
+    if (!siteLogin && res.status < 500 && !(method === 'GET' && res.status === 404)) {
       reportProblem('warn', `${method} /api${path} → ${res.status}: ${message}`);
     }
     throw new ApiError(res.status, message);
@@ -81,6 +86,7 @@ export const api = {
   status: () => request<SystemStatus>('GET', '/status'),
   logs: (level: LogLevel) => request<LogsView>('GET', `/logs?level=${level}`),
   clearLogs: () => request<Ok>('DELETE', '/logs'),
+  codexUsage: () => request<CodexUsage>('GET', '/codex/usage'),
   codexLogin: () => request<CodexLoginView>('GET', '/codex/login'),
   startCodexLogin: () => request<CodexLoginView>('POST', '/codex/login'),
   cancelCodexLogin: () => request<CodexLoginView>('DELETE', '/codex/login'),
@@ -142,6 +148,7 @@ export const api = {
   failedRuns: () => request<RunCard[]>('GET', '/runs/failed'),
   hideRun: (id: number) => request<Ok>('POST', `/runs/${id}/hide`),
   stopRun: (id: number) => request<Ok>('POST', `/runs/${id}/stop`),
+  retryLimited: () => request<BulkResult>('POST', '/runs/retry-limited'),
   retryRun: (id: number) => request<Ok>('POST', `/runs/${id}/retry`),
   stepLog: (id: number) => request<LogEntry[]>('GET', `/steps/${id}/log`),
   steer: (id: number, text: string) => request<Ok>('POST', `/steps/${id}/steer`, { text }),
@@ -154,6 +161,13 @@ export const api = {
   deleteAnswer: (id: number) => request<SavedAnswer[]>('DELETE', `/answers/${id}`),
   browser: () => request<BrowserView>('GET', '/browser'),
   openTab: (url: string) => request<{ targetId: string }>('POST', '/browser/tabs', { url }),
+  siteLogins: () => request<SiteLogin[]>('GET', '/site-logins'),
+  saveSiteLogin: (body: SaveSiteLogin) => request<SiteLogin[]>('PUT', '/site-logins', body),
+  toggleSiteLogin: (id: number, automatic: boolean) =>
+    request<SiteLogin[]>('PATCH', `/site-logins/${id}`, { automatic }),
+  forgetSiteLogin: (id: number) => request<SiteLogin[]>('DELETE', `/site-logins/${id}`),
+  signInToSite: (targetId: string, id: number) =>
+    request<{ message: string; submitted: boolean }>('POST', '/site-logins/sign-in', { targetId, id }),
 
   sources: () => request<SourcesView>('GET', '/sources'),
   saveSearchPlan: (plan: SearchPlan) => request<SearchPlan>('PUT', '/sources/plan', plan),

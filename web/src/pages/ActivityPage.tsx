@@ -5,6 +5,7 @@ import { Link, useNavigate } from 'react-router';
 import { api } from '../api/client';
 import type { RunCard } from '../api/generated/RunCard';
 import type { TaskCard } from '../api/generated/TaskCard';
+import { UsageLimitBanner } from '../components/UsageLimitBanner';
 import { JobMarks } from '../components/JobMarks';
 import { EmptyState, PageHeader } from '../components/Page';
 import { RunStatusPill, StepChips } from '../components/Pipeline';
@@ -16,8 +17,10 @@ import { useNow } from '../lib/useNow';
 export function ActivityPage() {
   const activity = useQuery({ queryKey: ['activity'], queryFn: api.activity });
   const a = activity.data;
-  const tasksActive = a?.tasks.some((t) => t.task.status === 'running' || t.task.status === 'queued') ?? false;
-  const idle = a && a.running.length === 0 && a.queued.length === 0 && !tasksActive;
+  const runningTasks = a?.tasks.filter(({ task }) => task.status === 'running') ?? [];
+  const queuedTasks = a?.tasks.filter(({ task }) => task.status === 'queued') ?? [];
+  const waiting = (a?.queued.length ?? 0) + queuedTasks.length;
+  const running = (a?.running.length ?? 0) + runningTasks.length;
   const queryClient = useQueryClient();
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: ['activity'] });
@@ -27,7 +30,6 @@ export function ActivityPage() {
   const resume = useMutation({ mutationFn: api.resume, onSuccess: refresh });
 
   const [filter, setFilter] = useState<HistoryFilter>('main');
-  const activeTasks = a?.tasks.filter((t) => t.task.status === 'running' || t.task.status === 'queued') ?? [];
   const doneTasks = a?.tasks.filter((t) => t.task.status !== 'running' && t.task.status !== 'queued') ?? [];
   const history = historyItems(a?.recent ?? [], doneTasks);
   const counts = new Map(HISTORY_FILTERS.map((f) => [f.key, history.filter((h) => f.match(h.status)).length]));
@@ -57,7 +59,8 @@ export function ActivityPage() {
       />
       {activity.isError && <p className="error">{activity.error.message}</p>}
       {(stopAll.error || resume.error) && <p className="error">{(stopAll.error ?? resume.error)?.message}</p>}
-      {a?.paused && (
+      <UsageLimitBanner activity={a} />
+      {a?.paused && !a.usageLimit && (
         <div className="paused-banner">
           <CirclePause size={18} />
           <span>
@@ -70,24 +73,27 @@ export function ActivityPage() {
         </div>
       )}
 
-      <section className="section">
-        <h2>Now</h2>
-        {a && a.running.map((card) => <WorkerCard key={card.run.id} card={card} />)}
-        {activeTasks.length > 0 && <TaskList tasks={activeTasks} />}
-        {idle && (
-          <EmptyState icon={Activity} title="Nothing is running">
-            Questr searches on its schedule and starts work on its own. To try it now, paste a job link on the{' '}
-            <Link to="/jobs">Jobs</Link> page.
-          </EmptyState>
-        )}
-      </section>
+      {a && (running > 0 || (!a.paused && !waiting)) && (
+        <section className="section">
+          <h2>Now</h2>
+          {a.running.map((card) => <WorkerCard key={card.run.id} card={card} />)}
+          {runningTasks.length > 0 && <TaskList tasks={runningTasks} />}
+          {!running && (
+            <EmptyState icon={Activity} title="Nothing is running">
+              Questr searches on its schedule and starts work on its own. To try it now, paste a job link on the{' '}
+              <Link to="/jobs">Jobs</Link> page.
+            </EmptyState>
+          )}
+        </section>
+      )}
 
-      {a && a.queued.length > 0 && (
+      {a && waiting > 0 && (
         <section className="section">
           <h2>
-            Waiting <span className="muted">{a.queued.length}</span>
+            Waiting <span className="muted">{waiting}</span>
           </h2>
           <div className="list scroll">
+            {queuedTasks.length > 0 && <TaskList tasks={queuedTasks} bare paused={a.paused} />}
             {a.queued.map((card) => (
               <RunRow key={card.run.id} card={card} queued />
             ))}
@@ -201,7 +207,7 @@ function RunRow({ card, queued = false }: { card: RunCard; queued?: boolean }) {
   const { run, job } = card;
   const failed = run.steps.find((s) => s.status === 'failed');
   return (
-    <Link className="list-row" to={`/activity/${run.id}`}>
+    <Link className="list-row run-row" to={`/activity/${run.id}`}>
       <div className="list-main">
         <span>{jobTitle(job)}</span>
         {failed?.error && <span className="error small">{failed.error}</span>}
@@ -223,7 +229,7 @@ const TASK_STATUS: Record<string, string> = {
 };
 
 /** The job search's agent tasks: learning sites, searching, sorting, reviews. */
-function TaskList({ tasks, bare = false }: { tasks: TaskCard[]; bare?: boolean }) {
+function TaskList({ tasks, bare = false, paused = false }: { tasks: TaskCard[]; bare?: boolean; paused?: boolean }) {
   const [open, setOpen] = useState<number | null>(null);
   const rows = (
     <>
@@ -232,7 +238,7 @@ function TaskList({ tasks, bare = false }: { tasks: TaskCard[]; bare?: boolean }
         const line = running
           ? (task.activity ?? 'Starting')
           : task.status === 'queued'
-            ? 'Waiting for a free agent'
+            ? paused ? 'Waiting for you to resume' : 'Waiting for a free agent'
             : task.result && task.result !== 'verified' && !task.result.startsWith('blocked')
               ? task.result
               : task.result === 'verified'

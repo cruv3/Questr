@@ -345,11 +345,15 @@ pub struct Activity {
     pub queued: Vec<RunCard>,
     /// Finished runs of the last day, newest first.
     pub recent: Vec<RunCard>,
-    /// The user stopped everything; nothing new starts until they resume.
+    /// Work is paused manually or by a Codex usage limit.
     pub paused: bool,
     /// Agent tasks of the job search (learning, searching, sorting,
     /// reviews): waiting or running, then those of the last day.
     pub tasks: Vec<crate::sources::tasks::TaskCard>,
+    // Codex's explanation, including reset information when available.
+    pub usage_limit: Option<String>,
+    // Older failures eligible for Retry all, including those beyond the first page.
+    pub limit_run_ids: Vec<i64>,
 }
 
 // ---------------------------------------------------------------- rows
@@ -725,7 +729,7 @@ pub async fn append_log(
 
 async fn activity_cards(
     db: &SqlitePool,
-    sql: &'static str,
+    sql: impl sqlx::SqlSafeStr,
     bind: Option<i64>,
 ) -> anyhow::Result<Vec<RunCard>> {
     let mut query = sqlx::query_as::<_, RunRow>(sql);
@@ -744,21 +748,79 @@ async fn activity_cards(
 
 // ---------------------------------------------------------------- API
 
+const OPEN_FAILURES: &str = "FROM runs r JOIN jobs j ON j.id = r.job_id
+    WHERE r.status = 'failed' AND r.hidden_at IS NULL
+      AND j.status NOT IN ('applied', 'dismissed', 'skipped', 'archived')
+      AND r.id = (SELECT MAX(id) FROM runs WHERE job_id = r.job_id)";
+
 /// Failed runs that wait for the user: the newest run of an open job, not
 /// put aside.
 pub async fn failed(State(app): State<AppState>) -> ApiResult<Json<Vec<RunCard>>> {
     Ok(Json(
         activity_cards(
             &app.db,
-            "SELECT r.* FROM runs r JOIN jobs j ON j.id = r.job_id
-             WHERE r.status = 'failed' AND r.hidden_at IS NULL
-               AND j.status NOT IN ('applied', 'dismissed', 'skipped', 'archived')
-               AND r.id = (SELECT MAX(id) FROM runs WHERE job_id = r.job_id)
-             ORDER BY r.id DESC LIMIT 30",
+            AssertSqlSafe(format!("SELECT r.* {OPEN_FAILURES} ORDER BY r.id DESC LIMIT 30")),
             None,
         )
         .await?,
     ))
+}
+
+/// Older versions exhausted the whole queue on a usage limit. Only retry
+/// runs where every failure was a limit and no step could submit anything.
+async fn limit_run_ids(db: &mut sqlx::SqliteConnection) -> anyhow::Result<Vec<i64>> {
+    let rows: Vec<(i64, Option<String>)> = sqlx::query_as(AssertSqlSafe(format!(
+        "SELECT r.id, s.error FROM steps s JOIN (SELECT r.id {OPEN_FAILURES}
+            AND NOT EXISTS (SELECT 1 FROM runs active WHERE active.job_id = r.job_id
+                            AND active.status IN ('queued', 'running'))
+            AND NOT EXISTS (SELECT 1 FROM steps x WHERE x.run_id = r.id
+                            AND (x.kind = 'apply' OR x.status IN ('running', 'cancelled'))))
+         r ON s.run_id = r.id WHERE s.status = 'failed' ORDER BY r.id"
+    )))
+    .fetch_all(db)
+    .await?;
+    Ok(rows
+        .chunk_by(|a, b| a.0 == b.0)
+        .filter(|steps| {
+            steps
+                .iter()
+                .all(|(_, error)| error.as_deref().is_some_and(crate::codex::usage_limit_message))
+        })
+        .map(|steps| steps[0].0)
+        .collect())
+}
+
+/// Recheck eligibility under a write lock, including work hidden or retried
+/// since the page loaded. An explicit Stop everything remains in force.
+pub async fn retry_limited(State(app): State<AppState>) -> ApiResult<Json<crate::automation::BulkResult>> {
+    let mut tx = app.db.begin_with("BEGIN IMMEDIATE").await?;
+    let ids = limit_run_ids(&mut tx).await?;
+    let selected = serde_json::to_string(&ids)?;
+    sqlx::query(
+        "UPDATE steps SET status='pending', error=NULL, activity=NULL, finished_at=NULL
+        WHERE run_id IN (SELECT value FROM json_each(?)) AND status='failed'",
+    )
+    .bind(&selected)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "UPDATE runs SET status='queued', finished_at=NULL
+        WHERE id IN (SELECT value FROM json_each(?))",
+    )
+    .bind(&selected)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("UPDATE settings SET value='false' WHERE key='paused' AND value LIKE 'limit:%'")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    app.pipeline.wake();
+    app.scanner.wake();
+    app.events.send(crate::events::Event::SourcesChanged);
+    app.events.job_changed(0);
+    Ok(Json(crate::automation::BulkResult {
+        queued: ids.len() as u32,
+    }))
 }
 
 /// Puts a failed run aside.
@@ -894,6 +956,8 @@ pub async fn rerun(State(app): State<AppState>, Path(job_id): Path<i64>) -> ApiR
 
 pub async fn activity(State(app): State<AppState>) -> ApiResult<Json<Activity>> {
     let db = &app.db;
+    let pause = crate::settings::pause(db).await?;
+    let limit_run_ids = limit_run_ids(&mut *db.acquire().await?).await?;
     Ok(Json(Activity {
         running: activity_cards(
             db,
@@ -909,7 +973,12 @@ pub async fn activity(State(app): State<AppState>) -> ApiResult<Json<Activity>> 
             Some(now() - 24 * 3600),
         )
         .await?,
-        paused: crate::settings::paused(db).await?,
+        paused: pause != crate::settings::Pause::Running,
+        usage_limit: match pause {
+            crate::settings::Pause::UsageLimit(message) => Some(message),
+            _ => None,
+        },
+        limit_run_ids,
         tasks: crate::sources::tasks::activity_cards(db).await?,
     }))
 }

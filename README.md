@@ -44,6 +44,17 @@ start it.
 
 Questr never sends an application or an email unless you start it.
 
+Questr uses GPT-6 Luna with high reasoning effort for job searches, source
+discovery, initial screening and scoring. GPT-6.1 Terra writes and reviews
+CVs, letters and short answers. Other tasks keep the Codex default.
+The step or task log shows the model Codex selected.
+
+Hover over **Usage** next to **AI (Codex)** or tap **Usage** beside the
+logo on mobile. When Codex reports limits for your account, the panel
+shows how much of your five-hour and weekly allowances you have left and
+when they reset in your time zone. Checking usage leaves paused jobs in
+the queue.
+
 ## What you need
 
 - A computer that runs Docker (Linux, macOS, or Windows with Docker
@@ -120,6 +131,11 @@ references, degree certificates and transcripts as PDFs. Questr adds them
 to every application whose form or email can take them, also when the
 posting calls them optional.
 
+You can ask the **Assistant** to check a certificate, compare a transcript
+with your CV or suggest corrections. It can read individual pages,
+including scans. Ask it to save the changes you want. You can undo them
+in chat.
+
 Under **Signature**, sign once with your mouse, a pen or your finger.
 Questr puts it above your name in cover letters and next to place and date
 on German CVs.
@@ -137,6 +153,18 @@ on German CVs.
 
 Settings, the theme (Night, Day, Nord) and the **Logs** page are in the
 sidebar under *Set up*.
+
+### When you reach your Codex usage limit
+
+Questr pauses new work and keeps the queue, even across restarts. Open
+**Needs you** or **Activity** to see the reset message. When you have
+usage available again, click **Retry all**. This resumes the queue and
+retries earlier scoring and document runs that failed at the limit.
+If you see **Resume** instead, there is no queued work to retry.
+
+Check any interrupted application before retrying it individually. Questr
+keeps failed applications out of the batch to avoid submitting twice.
+Send interrupted chat questions again after resuming.
 
 ### Check a match before writing
 
@@ -166,7 +194,9 @@ the posting for unusual requests or additional required files.
 Each new job document gets a separate AI review of its content and
 rendered pages. This sends page images, including visible contact details
 and any signature, to your configured model and uses extra tokens. The
-model needs image support. Questr allows up to two revisions per document.
+model needs image support. Each reviewer sees the earlier corrections.
+Questr allows up to three revisions for a CV and two for a letter or
+short answer.
 If review fails, the previous version stays in place. Check the run
 before using it. Expand **AI review** below the document to read the
 feedback. Verify the facts yourself before applying.
@@ -181,8 +211,21 @@ feedback. Verify the facts yourself before applying.
   StepStone or other sites to arrive in your mailbox; Questr reads the jobs
   out of them during the inbox check.
 - **LinkedIn, XING and Indeed** (Sources page). These are searched in
-  Questr's own browser. For LinkedIn and XING, log in once on the
-  **Browser** page.
+  Questr's own browser. Log in on the **Browser** page.
+- **Job site logins.** Open the portal's sign-in page in **Browser** and
+  choose **Save login** below the address bar. Check the HTTPS address
+  and employer. Enable **Allow Questr to sign in automatically** to let
+  browser tasks try this login when needed. Otherwise, click **Sign in**
+  yourself. Manage or forget logins in **Profile → Job site logins**.
+  Forgetting a login leaves existing sessions open.
+  - Use HTTPS or localhost to access Questr. Only save credentials for
+    trusted sites. One account is stored per exact HTTPS origin and
+    `company` parameter (required on SuccessFactors). Paths do not isolate
+    accounts. Never put passwords in your CV, chat or saved answers.
+  - Automatic sign-in supports standard English and German single-page
+    forms. Complete multi-step sign-ins, codes and puzzles yourself in
+    **Browser**. Automatic attempts are limited to one per account every
+    30 minutes.
 - **More job sites** (Sources page). Add a preset with one click, paste the
   address of any job site, or click **Find sites** for suggestions.
 
@@ -192,13 +235,20 @@ feedback. Verify the facts yourself before applying.
   browser with your logged-in sessions. Anyone who can reach the port can
   use it. Keep it on `localhost` (the default in `compose.yaml`) or a
   private network such as a VPN. Never open it to the internet.
+- Protect the server and backups. Anyone with access to Questr can use
+  saved logins. The database and the default key share the same volume.
+  For separate key storage, provide `QUESTR_SECRET_KEY` at first setup.
+  Keep the same key across updates. Changing it makes existing credentials
+  unreadable.
 - **You decide what is sent.** Questr sends an application or an email only
   after you start it. It never deletes mail. A plain "verify you are
   human" checkbox it ticks once, like you would; any real captcha (a
-  picture or puzzle) it hands to you in the live browser.
+  picture, digit challenge or puzzle) it hands to you in the live browser.
 - **Your data stays with you.** Everything is stored in a Docker volume on
-  your computer. The texts the agents work on (your profile, job postings,
-  mails about your job search) go to OpenAI through your Codex account.
+  your computer. The material agents work on (your profile, job postings,
+  mail about your job search, screenshots of application forms when a
+  control is missing or blocked, and the text and images of PDF pages the
+  Assistant reads) goes to OpenAI through your Codex account.
 
 ## Update, data and backups
 
@@ -214,7 +264,7 @@ The [releases](https://github.com/cruv3/Questr/releases) list what changed.
 
 All data lives in the `questr-data` volume (mounted at `/data`): the
 database, your documents, the Codex login, the browser profile with your
-logins, the key for the mail password, and the log. Updates keep it.
+sessions, encrypted site logins, the default encryption key, and the log. Updates keep it.
 
 To back it up, stop Questr and pack the volume:
 
@@ -234,7 +284,7 @@ Almost everything is set in the web UI (**Settings**, **Sources**,
 |---|---|---|
 | `QUESTR_HOST_PORT` | `8080` | Port on your computer (used by `compose.yaml`) |
 | `QUESTR_VERSION` | `latest` | Image release to run, for example `0.1.0` (used by `compose.yaml`) |
-| `QUESTR_SECRET_KEY` | made on first start | 64 hex characters; encrypts the mail password. Without it, the key is kept in `/data/secret.key`. |
+| `QUESTR_SECRET_KEY` | made on first start | 64 hex characters; encrypts the mail password and job site logins. Without it, the key is kept in `/data/secret.key`. |
 | `RUST_LOG` | `info` | More detail in `docker logs`, for example `debug,sqlx=warn` |
 
 To reach Questr from other devices on a VPN (for example Tailscale), change

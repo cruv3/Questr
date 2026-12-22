@@ -49,7 +49,11 @@ At the bottom of the sidebar, a status card:
   open matches. Below it: "next search in 3 h", "working on 5" or
   "paused".
 - Browser: off / idle / 2 tabs open
-- AI (Codex): signed in, or a "sign in" link
+- AI (Codex) shows a sign-in link until connected. Hover over **Usage**,
+  focus it with the keyboard or tap it to see the percentage left and
+  local reset time for the five-hour and weekly windows. On phones,
+  **Usage** sits beside the Questr logo. Escape or tapping outside
+  closes the panel.
 - Memory: used of the container limit
 
 While Codex is not signed in, every page but Setup shows a banner on top
@@ -88,17 +92,22 @@ Senior Backend Engineer @ Example GmbH                     12 min
 
 The page has three parts:
 
-- **Now:** the worker cards, then the job search's agent tasks that run or
-  wait (learning a site, web and browser searches, sorting new listings,
+- **Now:** the worker cards, then the job search's running agent tasks
+  (learning a site, web and browser searches, sorting new listings,
   profile reviews), with the source they belong to and what they do now.
   A click on a task opens its live log with **Stop** and a steer box.
-- **Waiting:** runs waiting for a worker or a browser slot, in order.
+- **Waiting:** queued agent tasks and job runs.
 - **Last 24 hours:** finished runs and tasks in one list, newest first,
   with the filters **Done and failed** (the default), **Failed** and
   **Stopped**. Stopped work is what the user cancelled, so it stays out of
   the way unless asked for.
 
 ## Needs you
+
+A Codex usage limit appears once on Needs you and Activity, with the
+provider message and **Retry all**. The badge counts the group once.
+**Show affected jobs** expands the earlier failures for individual
+inspection. The Assistant also shows the pause while usage is exhausted.
 
 Everything that waits for the user, oldest first. Today these are the
 requests of a running application (`ask_user`), each with the job, what the
@@ -134,10 +143,22 @@ the step, its error, **Retry**, **Show the log**, **Open the job** and
 
 ## Browser
 
-Questr's Chrome, live: a tab bar, an address bar (back, reload) and the page.
-Clicks, typing, scrolling and pasting go to the page. Users log in to job
-sites here once; the agent then uses the session. Open requests are shown
-above the view, and the view selects the tab the agent waits on.
+Questr's Chrome streams the selected tab. The toolbar offers back,
+forward, reload, zoom, fit and an expanded view (Esc to exit). Opening
+a tab selects it and focuses the address bar. Open requests appear above
+the view. A handoff selects the requested tab once. After a manual switch,
+**Return to requested tab** brings it back.
+
+Clicks, typing, scrolling and pasting go to the page. On a phone, swipe
+to scroll at fit size. When zoomed in, drag to pan and use the scroll
+buttons to move through the page. To type on a phone, select a field on
+the page, open the keyboard bar and press **Insert**. The bar masks the
+text and clears it after insertion.
+The HTTPS tab's address bar offers **Save login** or **Sign in** and a
+link to **Profile → Job site logins**. The user can add or replace a
+username and password, enable automatic sign-in or forget the entry.
+The list only shows the portal, employer scope and automatic setting.
+For codes, puzzles and unsupported forms, the user takes over.
 
 ## Jobs
 

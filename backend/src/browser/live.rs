@@ -1,13 +1,14 @@
 //! The live browser view: one WebSocket per viewer. The viewer picks a tab,
 //! gets its screencast frames and sends mouse and keyboard input back.
 //!
-//! Messages to the viewer: `{type: "tabs", tabs}`, `{type: "frame", data,
-//! metadata}` (a JPEG as base64), `{type: "error", message}`.
+//! Messages to the viewer: `{type: "tabs", tabs}`, `{type: "tabCreated", targetId}`,
+//! `{type: "frame", targetId, data, metadata}` (a JPEG as base64), `{type: "error", message}`.
 //! Commands from the viewer: `select`, `newTab`, `closeTab`, and for the
-//! selected tab `mouse`, `key`, `insertText`, `navigate`, `reload`, `back`.
+//! selected tab `mouse`, `key`, `insertText`, `navigate`, `reload`, `back`, `forward`.
 
 use std::sync::Arc;
 
+use anyhow::{Context, ensure};
 use axum::extract::State;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::response::Response;
@@ -28,6 +29,13 @@ pub async fn upgrade(ws: WebSocketUpgrade, State(app): State<AppState>) -> Respo
 struct Attached {
     target_id: String,
     session_id: String,
+}
+
+impl Attached {
+    // Older viewers omit the target. Never deliver a stale command to a new tab.
+    fn accepts(&self, cmd: &Value) -> bool {
+        cmd.get("targetId").is_none_or(|id| id == &self.target_id)
+    }
 }
 
 async fn viewer(mut socket: WebSocket, app: AppState) -> anyhow::Result<()> {
@@ -77,15 +85,19 @@ async fn viewer(mut socket: WebSocket, app: AppState) -> anyhow::Result<()> {
                         _ => None,
                     };
                     if let Some(method) = input {
-                        if let Some(a) = &attached {
+                        if let Some(a) = attached.as_ref().filter(|a| a.accepts(&cmd)) {
                             let params = cmd.get("params").cloned().unwrap_or(json!({}));
                             let _ = input_tx.send((a.session_id.clone(), method, params));
                         }
                         continue;
                     }
-                    if let Err(err) = command(&cdp, &mut attached, &cmd).await {
-                        tracing::debug!("live view command failed: {err:#}");
-                        send(&mut socket, json!({ "type": "error", "message": format!("{err:#}") })).await?;
+                    match command(&app.browser, &cdp, &mut attached, &cmd).await {
+                        Ok(Some(reply)) => send(&mut socket, reply).await?,
+                        Ok(None) => {}
+                        Err(err) => {
+                            tracing::debug!("live view command failed: {err:#}");
+                            send(&mut socket, json!({ "type": "error", "message": format!("{err:#}") })).await?;
+                        }
                     }
                 }
                 changed = tabs.changed() => {
@@ -116,6 +128,7 @@ async fn viewer(mut socket: WebSocket, app: AppState) -> anyhow::Result<()> {
                         let params = &event["params"];
                         send(&mut socket, json!({
                             "type": "frame",
+                            "targetId": a.target_id,
                             "data": params["data"],
                             "metadata": params["metadata"],
                         })).await?;
@@ -139,11 +152,45 @@ async fn viewer(mut socket: WebSocket, app: AppState) -> anyhow::Result<()> {
     result
 }
 
-async fn command(cdp: &Arc<Cdp>, attached: &mut Option<Attached>, cmd: &Value) -> anyhow::Result<()> {
+fn web_address(url: &str) -> anyhow::Result<&str> {
+    let url = url.trim();
+    ensure!(
+        url == "about:blank"
+            || reqwest::Url::parse(url).is_ok_and(|u| matches!(u.scheme(), "http" | "https") && u.has_host()),
+        "Only web addresses can be opened."
+    );
+    Ok(url)
+}
+
+async fn start_screencast(cdp: &Cdp, session_id: &str) -> anyhow::Result<()> {
+    let s = Some(session_id);
+    cdp.call("Page.enable", json!({}), s).await?;
+    // Headless tabs never get real focus; without this, carets and focus events do not work.
+    cdp.call(
+        "Emulation.setFocusEmulationEnabled",
+        json!({ "enabled": true }),
+        s,
+    )
+    .await?;
+    cdp.call(
+        "Page.startScreencast",
+        json!({ "format": "jpeg", "quality": 84, "maxWidth": 1280, "maxHeight": 900 }),
+        s,
+    )
+    .await?;
+    Ok(())
+}
+
+async fn command(
+    browser: &Arc<super::Browser>,
+    cdp: &Arc<Cdp>,
+    attached: &mut Option<Attached>,
+    cmd: &Value,
+) -> anyhow::Result<Option<Value>> {
     let name = cmd["cmd"].as_str().unwrap_or("");
     match name {
         "select" => {
-            let target_id = cmd["targetId"].as_str().unwrap_or("").to_string();
+            let target_id = cmd["targetId"].as_str().context("Missing tab ID")?.to_owned();
             detach(cdp, attached.take()).await;
             let res = cdp
                 .call(
@@ -152,32 +199,23 @@ async fn command(cdp: &Arc<Cdp>, attached: &mut Option<Attached>, cmd: &Value) -
                     None,
                 )
                 .await?;
-            let session_id = res["sessionId"].as_str().unwrap_or("").to_string();
-            let s = Some(session_id.as_str());
-            cdp.call("Page.enable", json!({}), s).await?;
-            // Headless tabs never get real focus; without this, carets and
-            // focus events do not work.
-            cdp.call(
-                "Emulation.setFocusEmulationEnabled",
-                json!({ "enabled": true }),
-                s,
-            )
-            .await?;
-            cdp.call(
-                "Page.startScreencast",
-                json!({ "format": "jpeg", "quality": 60, "maxWidth": 1280, "maxHeight": 900 }),
-                s,
-            )
-            .await?;
-            *attached = Some(Attached {
+            let tab = Attached {
                 target_id,
-                session_id,
-            });
+                session_id: res["sessionId"]
+                    .as_str()
+                    .context("Missing Chrome session ID")?
+                    .to_owned(),
+            };
+            if let Err(err) = start_screencast(cdp, &tab.session_id).await {
+                detach(cdp, Some(tab)).await;
+                return Err(err);
+            }
+            *attached = Some(tab);
         }
         "newTab" => {
             let url = cmd["url"].as_str().unwrap_or("about:blank");
-            cdp.call("Target.createTarget", json!({ "url": url }), None)
-                .await?;
+            let target_id = browser.open_tab(web_address(url)?).await?;
+            return Ok(Some(json!({ "type": "tabCreated", "targetId": target_id })));
         }
         "closeTab" => {
             cdp.call("Target.closeTarget", json!({ "targetId": cmd["targetId"] }), None)
@@ -185,36 +223,39 @@ async fn command(cdp: &Arc<Cdp>, attached: &mut Option<Attached>, cmd: &Value) -
         }
         // Everything below acts on the selected tab.
         _ => {
-            let Some(a) = attached.as_ref() else {
-                return Ok(());
+            let Some(a) = attached.as_ref().filter(|a| a.accepts(cmd)) else {
+                return Ok(None);
             };
             let s = Some(a.session_id.as_str());
-            let params = cmd.get("params").cloned().unwrap_or(json!({}));
             match name {
-                "mouse" => {
-                    cdp.call("Input.dispatchMouseEvent", params, s).await?;
-                }
-                "key" => {
-                    cdp.call("Input.dispatchKeyEvent", params, s).await?;
-                }
-                "insertText" => {
-                    cdp.call("Input.insertText", params, s).await?;
-                }
                 "navigate" => {
-                    cdp.call("Page.navigate", params, s).await?;
+                    let url = web_address(cmd["params"]["url"].as_str().unwrap_or(""))?;
+                    let result = cdp.call("Page.navigate", json!({ "url": url }), s).await?;
+                    if let Some(error) = result["errorText"].as_str() {
+                        anyhow::bail!("Could not open page: {error}");
+                    }
                 }
                 "reload" => {
                     cdp.call("Page.reload", json!({}), s).await?;
                 }
-                "back" => {
-                    cdp.call("Runtime.evaluate", json!({ "expression": "history.back()" }), s)
-                        .await?;
+                "back" | "forward" => {
+                    let history = cdp.call("Page.getNavigationHistory", json!({}), s).await?;
+                    let index = history["currentIndex"]
+                        .as_i64()
+                        .context("Missing history index")?;
+                    let next = if name == "back" { index - 1 } else { index + 1 };
+                    if let Ok(i) = usize::try_from(next)
+                        && let Some(id) = history["entries"][i]["id"].as_i64()
+                    {
+                        cdp.call("Page.navigateToHistoryEntry", json!({ "entryId": id }), s)
+                            .await?;
+                    }
                 }
                 _ => anyhow::bail!("unknown command: {name}"),
             }
         }
     }
-    Ok(())
+    Ok(None)
 }
 
 async fn detach(cdp: &Arc<Cdp>, attached: Option<Attached>) {

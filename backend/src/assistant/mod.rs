@@ -167,6 +167,12 @@ impl Assistant {
 
     /// Shows the user's message in the chat and hands it to the agent.
     pub async fn send(self: &Arc<Self>, chat_id: i64, message: Message) -> anyhow::Result<()> {
+        if matches!(
+            crate::settings::pause(&self.db).await?,
+            crate::settings::Pause::UsageLimit(_)
+        ) {
+            bail!("Codex usage limit reached. Resume Questr before sending your message.");
+        }
         if !message.text.trim().is_empty() {
             self.log(chat_id, LogKind::User, message.text.trim(), None, None)
                 .await;
@@ -232,6 +238,7 @@ impl Assistant {
                 .await;
             match steered {
                 Ok(_) => return Ok(()),
+                Err(err) if err.is::<crate::codex::UsageLimit>() => return Err(err),
                 Err(err) => {
                     tracing::debug!(chat_id, "steer failed, starting a new turn: {err:#}");
                     tokio::time::sleep(Duration::from_millis(500)).await;
@@ -259,8 +266,19 @@ impl Assistant {
             None => return,
         };
         if let Err(err) = self.drive(chat_id, input, &stop).await {
-            self.log(chat_id, LogKind::Error, &format!("{err:#}"), None, None)
+            if err.is::<crate::codex::UsageLimit>() {
+                self.log(
+                    chat_id,
+                    LogKind::Info,
+                    "Codex reached its usage limit. Send your question again after resuming.",
+                    None,
+                    None,
+                )
                 .await;
+            } else {
+                self.log(chat_id, LogKind::Error, &format!("{err:#}"), None, None)
+                    .await;
+            }
         }
         self.live.lock().unwrap().remove(&chat_id);
         let _ = sqlx::query("UPDATE chats SET updated_at = ? WHERE id = ?")
@@ -319,6 +337,7 @@ impl Assistant {
                 tokio::select! {
                     n = events.recv() => {
                         let Some(n) = n else { bail!("Codex stopped while answering") };
+                        server.check_limit(&n).await?;
                         if let Some(turn) = self.handle(chat_id, n).await {
                             return Ok((turn, timed_out));
                         }
@@ -394,6 +413,7 @@ impl Assistant {
             params["excludeTurns"] = json!(true);
             match server.request("thread/resume", params.clone()).await {
                 Ok(_) => id = Some(old),
+                Err(err) if err.is::<crate::codex::UsageLimit>() => return Err(err),
                 Err(err) => {
                     tracing::warn!(chat_id, "cannot resume the chat's thread: {err:#}");
                     self.log(
@@ -452,7 +472,10 @@ impl Assistant {
                     let saved_change = text == "questr.update_profile"
                         && item["error"].is_null()
                         && item["result"]["isError"].as_bool() != Some(true);
-                    if !saved_change {
+                    if text == "questr.read_extra_document" {
+                        // Keep the activity entry without copying the PDF into the chat log.
+                        self.log(chat_id, kind, &text, None, None).await;
+                    } else if !saved_change {
                         self.log(chat_id, kind, &text, detail.as_deref(), None).await;
                     }
                 }

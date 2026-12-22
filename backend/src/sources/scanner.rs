@@ -25,7 +25,7 @@ use super::{
     Recorded, SOURCE_SELECT, SearchPlan, SourceKind, SourceRow, load_plan, matches_terms, record_listing,
 };
 use crate::agent::{self, BrowserTurn, LiveTurn, Sink, Turn};
-use crate::browser::{self, Browser};
+use crate::browser::Browser;
 use crate::codex::Codex;
 use crate::config::Config;
 use crate::db::now;
@@ -125,7 +125,11 @@ impl Scanner {
     async fn tick(self: &Arc<Self>) -> anyhow::Result<()> {
         // While Questr is paused, only the searches the user started by
         // hand run; scoring and every scheduled task wait for "Resume".
-        let paused = settings::paused(&self.db).await?;
+        let paused = match settings::pause(&self.db).await? {
+            settings::Pause::UsageLimit(_) => return Ok(()),
+            settings::Pause::Manual => true,
+            settings::Pause::Running => false,
+        };
         let plan = load_plan(&self.db).await?;
         let settings = settings::load(&self.db).await?;
         if !plan.terms.is_empty() {
@@ -146,6 +150,12 @@ impl Scanner {
                 tokio::spawn(async move {
                     this.events.send(Event::SourcesChanged);
                     for source in http {
+                        if matches!(
+                            settings::pause(&this.db).await,
+                            Ok(settings::Pause::UsageLimit(_))
+                        ) {
+                            break;
+                        }
                         if let Err(err) = this.scan(&source, &plan, interval).await {
                             tracing::error!(source = source.id, "scan failed: {err:#}");
                         }
@@ -464,7 +474,8 @@ impl Scanner {
             let token = uuid::Uuid::new_v4().simple().to_string();
             let started = sqlx::query(
                 "UPDATE tasks SET status = 'running', token = ?, activity = 'Starting', error = NULL,
-                     started_at = ?, finished_at = NULL WHERE id = ? AND status = 'queued'",
+                     started_at = ?, finished_at = NULL WHERE id = ? AND status = 'queued'
+                     AND NOT EXISTS (SELECT 1 FROM settings WHERE key = 'paused' AND value LIKE 'limit:%')",
             )
             .bind(&token)
             .bind(now())
@@ -504,6 +515,7 @@ impl Scanner {
         let outcome = async {
             let kind = TaskKind::parse(&row.kind).context("unknown task kind")?;
             let mut turn = Turn {
+                model: agent::TurnModel::for_task(kind),
                 page_images: Vec::new(),
                 cwd: self.config.data_dir.join("work").join(format!("task-{task_id}")),
                 instructions: agent::instructions(&self.config.agent_dir, kind.skill())?,
@@ -525,10 +537,11 @@ impl Scanner {
             };
             let _lease = self.browser.lease();
             self.browser.ensure().await.context("Chrome did not start")?;
-            let before = browser::tab_ids(&self.browser.tabs());
+            let before = self.browser.begin_turn(&token);
             turn.browser = Some(BrowserTurn {
                 cdp_endpoint: self.browser.cdp_endpoint(),
                 questr_tool_timeout: Duration::from_secs(120),
+                form_vision: false,
             });
             let result = agent::run_turn(&self.codex, &sink, turn, stop).await;
             let left: Vec<String> = self
@@ -542,25 +555,41 @@ impl Scanner {
             result
         }
         .await;
-        let (status, error) = match tasks::finish(&self.db, &row, outcome).await {
-            Ok(end) => end,
-            Err(err) => ("failed", Some(format!("{err:#}"))),
+        // Preserve the task's input and any in-progress scan or triage.
+        // Finalizing a failed task here would also mark its source as broken.
+        let (status, error) = if let Err(err) = &outcome
+            && err.is::<crate::codex::UsageLimit>()
+        {
+            sink.log(LogKind::Info, &err.to_string(), None).await;
+            ("queued", None)
+        } else {
+            match tasks::finish(&self.db, &row, outcome).await {
+                Ok(end) => end,
+                Err(err) => ("failed", Some(format!("{err:#}"))),
+            }
         };
         match &error {
             Some(e) => {
                 tracing::warn!(task_id, kind = %row.kind, source = ?row.source_id, "task {status}: {e}");
                 sink.log(LogKind::Error, e, None).await
             }
+            None if status == "queued" => {}
             None => sink.log(LogKind::Info, "Task done", None).await,
         }
-        let _ =
-            sqlx::query("UPDATE tasks SET status = ?, error = ?, token = NULL, finished_at = ? WHERE id = ?")
-                .bind(status)
-                .bind(&error)
-                .bind(now())
-                .bind(task_id)
-                .execute(&self.db)
-                .await;
+        // A manual task can run during Stop everything. Once it hits a
+        // limit, it too must wait for Resume, even under that manual pause.
+        let _ = sqlx::query(
+            "UPDATE tasks SET status = ?1, error = ?2, token = NULL, finished_at = ?3,
+                    activity = CASE WHEN ?1 = 'queued' THEN NULL ELSE activity END,
+                    input = CASE WHEN ?1 = 'queued' THEN json_remove(input, '$.manual') ELSE input END
+             WHERE id = ?4",
+        )
+        .bind(status)
+        .bind(&error)
+        .bind((status != "queued").then(now))
+        .bind(task_id)
+        .execute(&self.db)
+        .await;
         self.tasks.lock().unwrap().remove(&task_id);
         self.checks.lock().unwrap().remove(&task_id);
         self.events.send(Event::SourcesChanged);

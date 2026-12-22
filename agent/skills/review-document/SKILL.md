@@ -44,8 +44,10 @@ manual effort throughout.
   improvised compounds. Require a clear user action instead of a feature
   list. Check the first verbs of adjacent bullets. Do not lose evidence
   to avoid repeating a necessary keyword. Quantify the main result once.
-- Project: can a non-specialist see what the user actually does? Keep
-  a relevant study's method and scale, and a public link if available.
+- Project: check on the first pass what the software does and what the
+  user does. For an agent, check its task as well as user control.
+  Read the title, profile and bullets together before asking for detail.
+  Keep a relevant study's method and scale, and a public link if available.
   Prefer one readable page early in a career. Never require a photo,
   signature, full postal address or arbitrary number of projects.
 

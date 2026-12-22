@@ -11,8 +11,11 @@ use std::sync::{Arc, Mutex};
 
 use axum::Json;
 use axum::extract::State;
+use axum::http::header;
+use axum::response::IntoResponse;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::mpsc;
@@ -81,6 +84,7 @@ impl CodexLogin {
         std::fs::create_dir_all(&home).ok();
         let mut cmd = Command::new(&self.config.codex_bin);
         cmd.arg("login")
+            .env_remove("QUESTR_SECRET_KEY")
             .env("CODEX_HOME", home)
             .env("NO_COLOR", "1")
             .stdin(Stdio::null())
@@ -277,6 +281,72 @@ fn last_error(lines: &[String]) -> Option<String> {
 
 // ---------------------------------------------------------------- API
 
+#[derive(Default, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CodexUsage {
+    five_hour: Option<UsageWindow>,
+    weekly: Option<UsageWindow>,
+}
+
+#[derive(Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct UsageWindow {
+    used_percent: f64,
+    // Unix seconds, when supplied by Codex.
+    resets_at: Option<i64>,
+}
+
+impl CodexUsage {
+    /// Keep only the two Codex windows. Other buckets may refer to a different
+    /// product, and the full response includes private account information.
+    fn from_limits(response: &Value) -> Self {
+        let limits = response["rateLimitsByLimitId"]
+            .get("codex")
+            .unwrap_or(&response["rateLimits"]);
+        let mut usage = Self::default();
+        if limits["limitId"] != "codex" {
+            return usage;
+        }
+        for window in [&limits["primary"], &limits["secondary"]] {
+            let Some(used_percent) = window["usedPercent"]
+                .as_f64()
+                .filter(|n| (0.0..=100.0).contains(n))
+            else {
+                continue;
+            };
+            let value = UsageWindow {
+                used_percent,
+                resets_at: window["resetsAt"].as_i64().filter(|time| *time > 0),
+            };
+            match window["windowDurationMins"].as_i64() {
+                Some(300) => usage.five_hour = Some(value),
+                Some(10080) => usage.weekly = Some(value),
+                _ => {}
+            }
+        }
+        usage
+    }
+}
+
+pub async fn usage(State(app): State<AppState>) -> impl IntoResponse {
+    // Not all authentication methods (e.g. API keys) expose subscription limits.
+    let mut usage = CodexUsage::default();
+    if tokio::fs::try_exists(app.config.codex_home().join("auth.json"))
+        .await
+        .unwrap_or(false)
+    {
+        let read = app.codex_login.codex.rate_limits();
+        match tokio::time::timeout(std::time::Duration::from_secs(10), read).await {
+            Ok(Ok(response)) => usage = CodexUsage::from_limits(&response),
+            Ok(Err(_)) => tracing::debug!("Codex usage unavailable"),
+            Err(_) => tracing::debug!("Codex usage read timed out"),
+        }
+    }
+    ([(header::CACHE_CONTROL, "no-store")], Json(usage))
+}
+
 pub async fn get(State(app): State<AppState>) -> Json<CodexLoginView> {
     Json(app.codex_login.view())
 }
@@ -320,6 +390,41 @@ pub async fn api_key(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn usage_matches_windows_by_duration_and_omits_account_data() {
+        let response = json!({
+            "accountId": "private",
+            "rateLimits": {"limitId":"premium"},
+            "rateLimitsByLimitId": {"codex": {
+                "limitId": "codex",
+                "primary": {"usedPercent":22,"windowDurationMins":10080},
+                "secondary": {"usedPercent":100,"windowDurationMins":300,"resetsAt":1797866145}
+            }}
+        });
+        assert_eq!(
+            json!(CodexUsage::from_limits(&response)),
+            json!({
+                "fiveHour": {"usedPercent":100.0,"resetsAt":1797866145},
+                "weekly": {"usedPercent":22.0,"resetsAt":null}
+            })
+        );
+    }
+
+    #[test]
+    fn usage_fallback_distinguishes_zero_from_unavailable() {
+        let mut response = json!({"rateLimits": {
+            "limitId":"codex",
+            "primary":{"usedPercent":0,"windowDurationMins":300},
+            "secondary":{"usedPercent":25,"windowDurationMins":1440}
+        }});
+        let usage = CodexUsage::from_limits(&response);
+        assert_eq!(usage.five_hour.unwrap().used_percent, 0.0);
+        assert!(usage.weekly.is_none());
+        response["rateLimits"]["limitId"] = json!("premium");
+        assert!(CodexUsage::from_limits(&response).five_hour.is_none());
+    }
 
     #[test]
     fn reads_device_prompt() {

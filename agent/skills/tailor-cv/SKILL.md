@@ -28,8 +28,10 @@ into a new qualification. Never include a letter or application answer.
 4. **Projects.** For a short career choose one strong public example if
    available. Section title “Ausgewählte Projekte” or “Selected Projects”.
    Put the project name and purpose in the title and public URL on
-   its own line in organization. Show a user action, then the documented
-   evaluation method and scale. Never claim an unmeasured benefit.
+   its own line in organization. State what the system actually does
+   (verb and object), then what the user can do with it. For an agent,
+   name the documented task it performs before describing supervision.
+   Keep the evaluation method and scale. Never claim an unmeasured benefit.
 5. **Education, skills, languages.** Keep degrees, relevant strong grades
    and dates. Distinguish overall and thesis grades. Group skills by
    relevance. Include actual language levels and relevant certificates.
@@ -65,6 +67,9 @@ Use varied openings without forcing synonyms. Avoid semicolons.
 - Scan for compound nouns. Prefer “ein Pilotprojekt für …” and show
   one thing a user does in the next sentence. Separate tools from
   outcomes. Remove generic “digitale Lösungen” when specific work follows.
+- Check German case endings, including in compounds (“einen Prototypen”).
+  Check adjacent bullet openings and read the project on its own. Can a
+  reader tell what the software operates on and what the user controls?
 - Headline and profile fit the role. No duplicated metrics, private
   instructions, generic claims, invented skills or exaggerated scope.
   Preserve pilots, prototypes, student status and public links.

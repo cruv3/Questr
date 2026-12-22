@@ -695,6 +695,11 @@ pub fn tools() -> Vec<Value> {
             "inputSchema": schema_of::<SiteNoteArgs>(),
         }),
         json!({
+            "name": "inspect_form",
+            "description": "Check visible fields for validation errors and busy indicators in your application tab. Use the exact current HTTPS URL. Main document only. Positions start at 1. No field values. Hints do not establish that a check is required or that submission is safe.",
+            "inputSchema": {"type":"object","properties":{"url":{"type":"string"}},"required":["url"],"additionalProperties":false},
+        }),
+        json!({
             "name": "save_progress",
             "description": "Save a checkpoint: call it after each page of the form and before ask_user. If the step is interrupted, the next one continues from here.",
             "inputSchema": schema_of::<ProgressArgs>(),
@@ -722,6 +727,7 @@ pub async fn call(
     app: &AppState,
     step_id: i64,
     job_id: i64,
+    token: &str,
     name: &str,
     args: Value,
 ) -> anyhow::Result<Value> {
@@ -744,7 +750,17 @@ pub async fn call(
         }
         "add_site_note" => add_site_note(app, args).await,
         "save_progress" => save_progress(app, step_id, job_id, args).await,
-        "ask_user" => ask_user(app, step_id, job_id, args).await,
+        "inspect_form" => {
+            let url = args["url"].as_str().unwrap_or_default();
+            Ok(match app.browser.inspect_form(token, url).await {
+                Some(status) => tool_text(status.to_string(), false),
+                None => tool_text(
+                    "No unique matching application page. Check the current tab and visible form with Playwright.",
+                    true,
+                ),
+            })
+        }
+        "ask_user" => ask_user(app, step_id, job_id, token, args).await,
         "report_result" => report_result(app, step_id, job_id, args).await,
         _ => Ok(tool_text(format!("Unknown tool: {name}"), true)),
     }
@@ -1069,7 +1085,13 @@ async fn save_progress(app: &AppState, step_id: i64, job_id: i64, args: Value) -
     Ok(tool_text("Checkpoint saved.", false))
 }
 
-async fn ask_user(app: &AppState, step_id: i64, job_id: i64, args: Value) -> anyhow::Result<Value> {
+async fn ask_user(
+    app: &AppState,
+    step_id: i64,
+    job_id: i64,
+    token: &str,
+    args: Value,
+) -> anyhow::Result<Value> {
     let a: AskArgs = match parse_args(args) {
         Ok(a) => a,
         Err(e) => return Ok(e),
@@ -1094,14 +1116,13 @@ async fn ask_user(app: &AppState, step_id: i64, job_id: i64, args: Value) -> any
             ));
         }
     }
-    // The tab to show: the one with the page the agent names, else the
-    // newest tab.
-    let tabs = app.browser.tabs();
+    // Do not hand off an unrelated tab if the form moved during the request.
+    let tabs = app.browser.turn_tabs(token);
     let tab = a
         .url
         .as_deref()
         .and_then(|url| tabs.iter().rev().find(|t| t.url == url))
-        .or_else(|| tabs.last());
+        .or_else(|| if tabs.len() == 1 { tabs.first() } else { None });
     let url = a.url.clone().or_else(|| tab.map(|t| t.url.clone()));
 
     let id: i64 = sqlx::query_scalar(
@@ -1153,7 +1174,7 @@ async fn ask_user(app: &AppState, step_id: i64, job_id: i64, args: Value) -> any
             RequestKind::Login | RequestKind::Captcha => {
                 let note = text.map(|t| format!(" They wrote: {t}")).unwrap_or_default();
                 format!(
-                    "The user says they are done.{note} Look at the page again (reload it if it still shows the login) and continue."
+                    "The user says they are done.{note} Inspect your application tab for confirmation first. If already submitted, report it and stop. Otherwise recheck the fields before continuing. Do not reload a filled form or repeat a submission."
                 )
             }
             RequestKind::Check => {

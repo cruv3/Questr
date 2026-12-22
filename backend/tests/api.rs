@@ -1570,3 +1570,65 @@ async fn the_same_job_under_another_address_is_not_applied_to_again() {
     let (_, detail) = call(&app, "GET", &format!("/api/jobs/{other}"), None).await;
     assert_eq!(detail["earlierApplications"][0]["sameJob"], false);
 }
+
+#[tokio::test]
+async fn usage_limit_retry_is_scoped_and_keeps_completed_work() {
+    use questr::settings;
+    let (app, state) = app().await;
+    let db = &state.db;
+    let message = "You've hit your usage limit. Try again at 3:15 PM.";
+    assert!(settings::pause_for_limit(db, message).await.unwrap());
+    assert!(!settings::pause_for_limit(db, "another worker").await.unwrap());
+    sqlx::query(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<38)
+         INSERT INTO jobs(id,url,status,created_at,updated_at)
+         SELECT i,'https://example.com/' || i,CASE WHEN i=35 THEN 'archived' ELSE 'found' END,1,1 FROM n",
+    )
+    .execute(db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO runs(id,job_id,status,created_at,hidden_at)
+        SELECT id,id,'failed',1,CASE WHEN id=36 THEN 1 END FROM jobs",
+    )
+    .execute(db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO steps(run_id,kind,status,error)
+        SELECT id,CASE WHEN id=34 THEN 'apply' ELSE 'score' END,'failed',
+        CASE WHEN id=37 THEN 'network error' ELSE ? END FROM runs",
+    )
+    .bind(message)
+    .execute(db)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO steps(run_id,kind,status) VALUES (1,'cv','done'),(38,'cv','failed')")
+        .execute(db)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO runs(job_id,status,created_at) VALUES (33,'done',2)")
+        .execute(db)
+        .await
+        .unwrap();
+
+    let (_, activity) = call(&app, "GET", "/api/activity", None).await;
+    assert_eq!(activity["usageLimit"], message);
+    assert_eq!(activity["limitRunIds"], json!((1..=32).collect::<Vec<_>>()));
+    let (status, result) = call(&app, "POST", "/api/runs/retry-limited", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(result["queued"], 32);
+    assert!(!settings::paused(db).await.unwrap());
+    let (_, activity) = call(&app, "GET", "/api/activity", None).await;
+    assert_eq!(activity["queued"].as_array().unwrap().len(), 32);
+    let steps = &activity["queued"][0]["run"]["steps"];
+    assert_eq!(steps[0]["status"], "pending");
+    assert_eq!(steps[0]["error"], Value::Null);
+    assert_eq!(steps[1]["status"], "done");
+
+    settings::set_paused(db, true).await.unwrap();
+    assert!(!settings::pause_for_limit(db, message).await.unwrap());
+    let (_, again) = call(&app, "POST", "/api/runs/retry-limited", None).await;
+    assert_eq!(again["queued"], 0);
+    assert_eq!(settings::pause(db).await.unwrap(), settings::Pause::Manual);
+}

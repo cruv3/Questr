@@ -30,11 +30,13 @@ import { api } from '../api/client';
 import { subscribeChat } from '../api/events';
 import type { ChatEntry } from '../api/generated/ChatEntry';
 import type { ChatView } from '../api/generated/ChatView';
+import { UsageLimitBanner } from '../components/UsageLimitBanner';
 import { PageHeader } from '../components/Page';
 import { clock, timeAgo } from '../lib/format';
 import { jobTitle, shortUrl } from '../lib/labels';
 
 export function AssistantPage() {
+  const activity = useQuery({ queryKey: ['activity'], queryFn: api.activity });
   const queryClient = useQueryClient();
   // null: the chat used last.
   const [chatId, setChatId] = useState<number | null>(null);
@@ -59,7 +61,7 @@ export function AssistantPage() {
     <div className="assistant-page">
       <PageHeader
         title="Assistant"
-        description="Tell Questr about yourself, upload your CV, or talk about a job. Every change to your profile can be undone."
+        description="Ask about a job, your CV or a certificate on your profile. You can undo every profile change."
         actions={
           <>
             <button className={showChats ? 'active' : ''} onClick={toggleChats} aria-pressed={showChats}>
@@ -74,6 +76,7 @@ export function AssistantPage() {
           </>
         }
       />
+      {activity.data?.usageLimit && <UsageLimitBanner activity={activity.data} />}
       {chat.isError && <p className="error">{chat.error.message}</p>}
       {newChat.isError && <p className="error">{newChat.error.message}</p>}
       <div className={`assistant-body ${showChats ? 'with-chats' : ''}`}>
@@ -285,7 +288,7 @@ function Welcome() {
         Drop your CV here (or use the paperclip) and I fill in your profile. No CV? Just tell me about your work, your company and your projects, and send links. Later, tell me what changes, for example:
       </p>
       <ul className="muted">
-        <li>"I now also speak Spanish, about B2."</li>
+        <li>"Compare my certificates with my CV. What’s missing?"</li>
         <li>"No jobs at temp agencies."</li>
         <li>"The cover letters are too formal."</li>
       </ul>
@@ -521,7 +524,8 @@ function Composer({
   });
   const stop = useMutation({ mutationFn: () => api.stopChat(chatId) });
 
-  const canSend = (text.trim() !== '' || file !== null) && !send.isPending;
+  const activity = useQuery({ queryKey: ['activity'], queryFn: api.activity });
+  const canSend = !activity.data?.usageLimit && (text.trim() !== '' || file !== null) && !send.isPending;
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
     if (canSend) send.mutate();

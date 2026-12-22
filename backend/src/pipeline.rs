@@ -24,8 +24,8 @@ use tokio::task::JoinSet;
 
 use crate::agent::{self, BrowserTurn, LiveTurn, Sink, Turn, TurnEnd};
 use crate::apply::{self, Requests};
-use crate::browser::{self, Browser};
-use crate::codex::Codex;
+use crate::browser::Browser;
+use crate::codex::{Codex, UsageLimit};
 use crate::config::Config;
 use crate::db::now;
 use crate::events::{Event, Events};
@@ -133,7 +133,8 @@ impl Pipeline {
         for (run_id, job_id) in queued {
             let started = sqlx::query(
                 "UPDATE runs SET status = 'running', started_at = COALESCE(started_at, ?), finished_at = NULL
-                 WHERE id = ? AND status = 'queued'",
+                 WHERE id = ? AND status = 'queued'
+                   AND NOT EXISTS (SELECT 1 FROM settings WHERE key='paused' AND value != 'false')",
             )
             .bind(now())
             .bind(run_id)
@@ -156,7 +157,7 @@ impl Pipeline {
                 };
                 let _ = sqlx::query("UPDATE runs SET status = ?, finished_at = ? WHERE id = ?")
                     .bind(status.as_str())
-                    .bind(now())
+                    .bind((status != RunStatus::Queued).then(now))
                     .bind(run_id)
                     .execute(&this.db)
                     .await;
@@ -188,7 +189,8 @@ impl Pipeline {
             let blocked = steps
                 .iter()
                 .any(|s| matches!(s.status, StepStatus::Failed | StepStatus::Cancelled));
-            if !stopped && !blocked {
+            let paused = settings::paused(&self.db).await?;
+            if !stopped && !blocked && !paused {
                 let done: HashSet<StepKind> = steps
                     .iter()
                     .filter(|s| s.status == StepStatus::Done)
@@ -235,6 +237,9 @@ impl Pipeline {
                     .await?;
                     return Ok(RunStatus::Cancelled);
                 }
+                if paused && !blocked {
+                    return Ok(RunStatus::Queued);
+                }
                 return Ok(RunStatus::Failed);
             }
             tokio::select! {
@@ -278,11 +283,26 @@ impl Pipeline {
         }
 
         let result = self.drive_step(step_id, kind, job_id, &token, stop).await;
-        self.live.lock().unwrap().remove(&step_id);
+        let turn_started = self.live.lock().unwrap().remove(&step_id).is_some();
         self.requests.close_for_step(&self.db, step_id).await;
         let (status, error) = match result {
             Ok(Outcome::Done) => (StepStatus::Done, None),
             Ok(Outcome::Cancelled) => (StepStatus::Cancelled, None),
+            Err(err) if err.is::<UsageLimit>() => {
+                self.log(step_id, LogKind::Info, &err.to_string(), None).await;
+                // A score or application may already have been saved before the
+                // final message. Never replay a possibly submitted application.
+                if matches!(kind, StepKind::Score | StepKind::Apply)
+                    && verify_result(&self.db, step_id, kind).await.is_ok()
+                {
+                    (StepStatus::Done, None)
+                } else if kind == StepKind::Apply && turn_started {
+                    let warning = "Codex stopped at its usage limit. Check whether the application was submitted before retrying.";
+                    (StepStatus::Failed, Some(warning.into()))
+                } else {
+                    (StepStatus::Pending, None)
+                }
+            }
             Err(err) => (StepStatus::Failed, Some(format!("{err:#}"))),
         };
         match &error {
@@ -291,22 +311,25 @@ impl Pipeline {
                 self.log(step_id, LogKind::Error, err, None).await
             }
             None => {
-                let text = if status == StepStatus::Done {
-                    "Step done"
-                } else {
-                    "Step stopped"
+                let text = match status {
+                    StepStatus::Done => "Step done",
+                    StepStatus::Pending => "Waiting for Codex usage to reset",
+                    _ => "Step stopped",
                 };
                 self.log(step_id, LogKind::Info, text, None).await;
             }
         }
-        let _ =
-            sqlx::query("UPDATE steps SET status = ?, error = ?, token = NULL, finished_at = ? WHERE id = ?")
-                .bind(status.as_str())
-                .bind(&error)
-                .bind(now())
-                .bind(step_id)
-                .execute(&self.db)
-                .await;
+        let _ = sqlx::query(
+            "UPDATE steps SET status = ?, error = ?, token = NULL, finished_at = ?,
+                    activity = CASE WHEN ? THEN NULL ELSE activity END WHERE id = ?",
+        )
+        .bind(status.as_str())
+        .bind(&error)
+        .bind((status != StepStatus::Pending).then(now))
+        .bind(status == StepStatus::Pending)
+        .bind(step_id)
+        .execute(&self.db)
+        .await;
         self.events.job_changed(job_id);
     }
 
@@ -320,6 +343,7 @@ impl Pipeline {
     ) -> anyhow::Result<Outcome> {
         let cwd = apply::step_dir(&self.config.data_dir, step_id);
         let mut turn = Turn {
+            model: agent::TurnModel::for_step(kind),
             page_images: Vec::new(),
             cwd,
             instructions: agent::instructions(&self.config.agent_dir, kind.skill())?,
@@ -371,7 +395,7 @@ impl Pipeline {
             let lease = self.browser.lease();
             sink.activity("Starting the browser".to_string()).await;
             self.browser.ensure().await.context("Chrome did not start")?;
-            let tabs_before = browser::tab_ids(&self.browser.tabs());
+            let tabs_before = self.browser.begin_turn(token);
             let wait = if kind.uses_browser() {
                 settings::load(&self.db).await?.waiting_tab_minutes as u64
             } else {
@@ -383,6 +407,7 @@ impl Pipeline {
             turn.browser = Some(BrowserTurn {
                 cdp_endpoint: self.browser.cdp_endpoint(),
                 questr_tool_timeout: Duration::from_secs(wait * 60 + 120),
+                form_vision: kind == StepKind::Apply,
             });
             browser_guard = Some((permit, lease, tabs_before));
         }
@@ -467,7 +492,9 @@ impl Pipeline {
         };
         let deadline = tokio::time::Instant::now() + STEP_TIMEOUT;
         let endpoint = |token: &str| format!("http://127.0.0.1:{}/mcp/{token}", self.config.port);
-        for attempt in 0..=review::MAX_REVISIONS {
+        let max_revisions = review::max_revisions(kind);
+        let mut history = Vec::new();
+        for attempt in 0..=max_revisions {
             if *stop.borrow() {
                 return Ok(Outcome::Cancelled);
             }
@@ -491,10 +518,7 @@ impl Pipeline {
             let critic = Turn {
                 page_images: review::previews(&self.db, id).await?,
                 instructions: agent::instructions(&self.config.agent_dir, "review-document")?,
-                prompt: format!(
-                    "Review ONLY the {} in get_job.previousDraft. Other documents are handled separately. Inspect the attached pages. The original task below is context only.\n{original}",
-                    target
-                ),
+                prompt: review::prompt(target, &original, &history),
                 mcp_url: endpoint(&token),
                 timeout: deadline.saturating_duration_since(tokio::time::Instant::now()),
                 ..writer.clone()
@@ -516,9 +540,10 @@ impl Pipeline {
                 return Ok(Outcome::Done);
             }
             let changes = verdict.changes.join("\n");
-            if attempt == review::MAX_REVISIONS {
-                bail!("Review still requires changes: {changes}");
+            if attempt == max_revisions {
+                bail!("Review still requires changes after {max_revisions} revisions: {changes}");
             }
+            history.push(verdict.changes);
             sink.log(LogKind::Info, "Revising the draft", Some(&changes))
                 .await;
             writer.mcp_url = endpoint(&review::next_turn(&self.db, id, false).await?);

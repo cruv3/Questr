@@ -7,11 +7,16 @@
 //! uses that copy only after the user opened it and approved it: a copy
 //! nobody looked at could be unreadable.
 
+use std::process::Stdio;
+use std::time::Duration;
+
+use anyhow::{Context, ensure};
 use axum::Json;
 use axum::extract::{Multipart, Path, State};
 use axum::response::IntoResponse;
 use serde::Serialize;
 use sqlx::SqlitePool;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use ts_rs::TS;
 
 use crate::AppState;
@@ -107,6 +112,86 @@ pub async fn find(db: &SqlitePool, id: i64) -> anyhow::Result<Option<ExtraDocume
         .fetch_optional(db)
         .await?;
     Ok(row.map(document))
+}
+
+/// Read a single page of the original upload. Even a page that has text
+/// can contain a scanned certificate or a grade written by hand.
+pub(crate) struct Page {
+    pub pages: u32,
+    pub text: String,
+    pub jpeg: Option<Vec<u8>>,
+}
+
+pub(crate) async fn read_page(pdf: &[u8], page: u32) -> anyhow::Result<Page> {
+    let info = poppler("pdfinfo", &["-"], pdf, 128 * 1024).await?;
+    let pages: u32 = String::from_utf8_lossy(&info)
+        .lines()
+        .rev()
+        .find_map(|line| line.strip_prefix("Pages:")?.trim().parse().ok())
+        .context("Cannot determine the number of pages in this PDF.")?;
+    ensure!((1..=pages).contains(&page), "Choose a page from 1 to {pages}.");
+    let n = page.to_string();
+    let text = poppler(
+        "pdftotext",
+        &["-f", &n, "-l", &n, "-layout", "-nopgbrk", "-", "-"],
+        pdf,
+        32 * 1024,
+    )
+    .await
+    .unwrap_or_default();
+    let text = String::from_utf8_lossy(&text).trim().to_string();
+    let jpeg = poppler(
+        "pdftoppm",
+        &[
+            "-f",
+            &n,
+            "-l",
+            &n,
+            "-singlefile",
+            "-scale-to",
+            "1800",
+            "-jpeg",
+            "-",
+        ],
+        pdf,
+        3 * 1024 * 1024,
+    )
+    .await
+    .ok()
+    .filter(|data| data.starts_with(&[0xff, 0xd8]));
+    ensure!(
+        jpeg.is_some() || !text.is_empty(),
+        "Cannot read page {page} of this PDF."
+    );
+    Ok(Page { pages, text, jpeg })
+}
+
+/// Stream through Poppler without leaving a personal document on disk.
+/// Bound the output as well as the runtime of each subprocess.
+async fn poppler(program: &str, args: &[&str], pdf: &[u8], limit: u64) -> anyhow::Result<Vec<u8>> {
+    let mut child = tokio::process::Command::new(program)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .with_context(|| format!("Cannot start {program}. Check the poppler-utils installation."))?;
+    let mut input = child.stdin.take().unwrap();
+    let mut output = child.stdout.take().unwrap().take(limit + 1);
+    let mut data = Vec::new();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let write = async move { input.write_all(pdf).await };
+        tokio::try_join!(write, output.read_to_end(&mut data))?;
+        ensure!(data.len() as u64 <= limit, "The PDF output is too large.");
+        ensure!(
+            child.wait().await?.success(),
+            "Cannot read this PDF. It may be damaged or password-protected."
+        );
+        Ok(data)
+    })
+    .await
+    .context("Reading this PDF timed out.")?
 }
 
 /// Makes the smaller copy of a document above the form limit, if it has

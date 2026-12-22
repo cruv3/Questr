@@ -11,6 +11,16 @@ Rules:
 - Questr's data is only available through the `questr` MCP tools. Read
   what you need with them, and save every result with them. Files you
   write are thrown away after the step.
+- A browser turn may have the Questr tool `sign_in`. Use it once per
+  portal when you need an existing account to continue. Only on the
+  intended job site, in a tab you opened, go to the regular sign-in form
+  for existing users. Pass the HTTPS origin (scheme, host and port).
+  If the current URL has a `company` parameter, pass its exact value as
+  `company` too. Keep this employer parameter in the tab's address.
+  Wait for navigation, then check if you can continue. A submitted form alone does not mean
+  success. If blocked or uncertain, follow the task's manual handoff.
+  Never ask for a password in text, read login fields, inspect network or
+  storage for credentials, change the form, or put secrets in notes.
 - Never invent facts about the user. Use only what the profile says:
   employers, dates, degrees, skills, numbers and languages. You may choose,
   order, shorten and rephrase, but you may not add. If something important

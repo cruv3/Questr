@@ -481,7 +481,7 @@ function SourceCard({ source: s, hasTerms }: { source: SourceView; hasTerms: boo
           jobs go the usual way: known ones are dropped, the rest sorted and scored. Set up the alerts on those sites,
           sent to an address that reaches your connected mailbox. LinkedIn and XING show the whole posting only when you
           are logged in, so Questr reads those in its browser:{' '}
-          <Link to="/browser">log in there once</Link>.
+          <Link to="/browser">sign in there</Link>.
         </p>
       )}
 
@@ -756,7 +756,7 @@ function JobAlerts({ source }: { source: SourceView | null }) {
           <>
             Each check also reads the job alerts from LinkedIn, Indeed, StepStone, XING, Glassdoor and others; their
             jobs are sorted and scored like any other. Set up the alerts on those sites, sent to this mailbox. For
-            LinkedIn and XING postings, <Link to="/browser">log in once in Questr's browser</Link>.
+            LinkedIn and XING postings, <Link to="/browser">sign in using Questr's browser</Link>.
           </>
         ) : (
           'Turn on to find jobs in the alert mails that job sites send you.'

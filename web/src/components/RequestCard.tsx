@@ -48,6 +48,11 @@ export function RequestCard({ request, inBrowser = false }: { request: UserReque
       </div>
       <p>{request.message}</p>
       {request.url && !isQuestion && <p className="muted small">{shortUrl(request.url)}</p>}
+      {inBrowser && request.kind === 'login' && (
+        <p className="muted small">
+          You can save or use a login below the address bar on supported sites. Keep passwords out of the note.
+        </p>
+      )}
       <form
         className="request-actions"
         onSubmit={(e) => {

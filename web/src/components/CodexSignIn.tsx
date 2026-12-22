@@ -29,7 +29,10 @@ export function CodexSignIn() {
   const view = login.data;
   const done = view?.state === 'done';
   useEffect(() => {
-    if (done) queryClient.invalidateQueries({ queryKey: ['status'] });
+    if (done) {
+      queryClient.invalidateQueries({ queryKey: ['status'] });
+      queryClient.resetQueries({ queryKey: ['codex-usage'] });
+    }
   }, [done, queryClient]);
 
   const submitKey = (e: FormEvent) => {

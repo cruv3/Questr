@@ -9,6 +9,7 @@ import type { SourceView } from '../api/generated/SourceView';
 import { EarlierApplications } from '../components/EarlierApplications';
 import { EmailCard } from '../components/EmailCard';
 import { EmptyState, PageHeader } from '../components/Page';
+import { UsageLimitBanner } from '../components/UsageLimitBanner';
 import { RequestCard } from '../components/RequestCard';
 import { timeAgo } from '../lib/format';
 import { STEP_LABEL, jobTitle } from '../lib/labels';
@@ -16,6 +17,7 @@ import { siteChecks } from '../lib/siteChecks';
 import { useOpenInBrowser } from '../lib/useOpenInBrowser';
 
 export function NeedsYouPage() {
+  const activity = useQuery({ queryKey: ['activity'], queryFn: api.activity });
   const requests = useQuery({ queryKey: ['requests'], queryFn: api.requests });
   const failed = useQuery({ queryKey: ['run', 'failed'], queryFn: api.failedRuns });
   const mail = useQuery({ queryKey: ['mail', 'open'], queryFn: api.openEmails });
@@ -24,8 +26,12 @@ export function NeedsYouPage() {
   const checks = siteChecks(sources.data?.sources);
   const ready = approvals.data ?? [];
   const open = requests.data ?? [];
-  const runs = failed.data ?? [];
+  const limitedIds = new Set(activity.data?.limitRunIds);
+  const runs = (failed.data ?? []).filter(({ run }) => !limitedIds.has(run.id));
+  const limited = (failed.data ?? []).filter(({ run }) => limitedIds.has(run.id));
   const emails = mail.data ?? [];
+  const empty = !open.length && !runs.length && !emails.length && !ready.length && !checks.length
+    && !limitedIds.size && !activity.data?.usageLimit;
 
   return (
     <>
@@ -33,10 +39,19 @@ export function NeedsYouPage() {
         title="Needs you"
         description="What waits for you: logins, captchas, questions and forms to check while Questr applies, job sites behind a check, jobs ready to apply to, mail from employers, and work that failed."
       />
+      <UsageLimitBanner activity={activity.data} />
+      {limited.length > 0 && (
+        <details className="limited-runs">
+          <summary>Show affected jobs{limitedIds.size > limited.length && ` (latest ${limited.length})`}</summary>
+          <div className="failed-list">
+            {limited.map((card) => <FailedRun key={card.run.id} card={card} limited />)}
+          </div>
+        </details>
+      )}
       {(requests.error ?? failed.error ?? mail.error) && (
         <p className="error">{(requests.error ?? failed.error ?? mail.error)?.message}</p>
       )}
-      {open.length === 0 && runs.length === 0 && emails.length === 0 && ready.length === 0 && checks.length === 0 ? (
+      {empty ? (
         <EmptyState icon={BellOff} title="Nothing waits for you">
           When an agent fills in an application and needs a login, a captcha solved or a fact that is not in your
           profile, it asks here and waits. Mail from employers that needs an answer and failed work show up here too.
@@ -165,7 +180,7 @@ function ApprovalCard({ approval }: { approval: Approval }) {
   );
 }
 
-function FailedRun({ card }: { card: RunCard }) {
+function FailedRun({ card, limited }: { card: RunCard; limited?: boolean }) {
   const queryClient = useQueryClient();
   const done = () => {
     queryClient.invalidateQueries({ queryKey: ['run'] });
@@ -177,14 +192,14 @@ function FailedRun({ card }: { card: RunCard }) {
   const step = card.run.steps.find((s) => s.status === 'failed');
 
   return (
-    <div className="request-card failed">
+    <div className={limited ? 'request-card' : 'request-card failed'}>
       <div className="request-head">
-        <CircleX size={16} className="error" />
-        <strong>{step ? `${STEP_LABEL[step.kind]} failed` : 'Failed'}</strong>
+        {!limited && <CircleX size={16} className="error" />}
+        <strong>{limited ? 'Usage limit' : step ? `${STEP_LABEL[step.kind]} failed` : 'Failed'}</strong>
         <span className="muted small">· {jobTitle(card.job)}</span>
         <span className="muted small request-until">{timeAgo(card.run.finishedAt ?? card.run.createdAt)}</span>
       </div>
-      {step?.error && <p className="failed-error">{step.error}</p>}
+      {!limited && step?.error && <p className="failed-error">{step.error}</p>}
       <div className="request-actions">
         <button className="primary" onClick={() => retry.mutate()} disabled={retry.isPending}>
           <RotateCcw size={14} /> Retry

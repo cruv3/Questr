@@ -1352,7 +1352,7 @@ function DoneStep({ view, onBack, onFirst }: { view: SetupView; onBack: () => vo
       label: 'Logins',
       value: (
         <>
-          {loginSites.join(', ')} search{loginSites.length === 1 ? 'es' : ''} with your account. Log in once on the{' '}
+          {loginSites.join(', ')} search{loginSites.length === 1 ? 'es' : ''} with your account. Sign in on the{' '}
           <Link to="/browser">Browser</Link> page.
         </>
       ),

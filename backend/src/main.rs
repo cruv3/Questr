@@ -17,6 +17,9 @@ async fn main() -> anyhow::Result<()> {
         .with(fmt::layer().with_filter(console))
         .with(logs::LogLayer.with_filter(filter_fn(logs::wanted)))
         .init();
+    // WebSocket libraries log full frames (including sign-in inputs) at
+    // trace level through the log facade. Keep native tracing configurable.
+    log::set_max_level(log::LevelFilter::Debug);
     // A panic in a background task would otherwise only reach the console.
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {

@@ -16,8 +16,10 @@ description: Read a job posting from its link, save its details, and score how w
    ("Show more", "mehr anzeigen") and read it, then close the tab.
    LinkedIn or XING postings need the user's login; other sites show
    plain requests a bot check ("Making sure you're not a bot", "Just a
-   moment") that the browser passes by itself after a few seconds. If the page shows a login wall
-   instead of the posting, stop and say: "Needs your login: log in on
+   moment") that the browser passes by itself after a few seconds.
+   If a login wall blocks the posting, try `sign_in` once on the portal's
+   existing-user login form, then check the original posting again.
+   If the login wall remains, stop and say: "Needs your login: log in on
    Questr's Browser page." If a check stays and asks for a puzzle, stop
    and say so. Only read: never apply, save, follow or message.
    Otherwise try in this order and stop at the first that works:

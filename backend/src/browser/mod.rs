@@ -9,7 +9,9 @@
 //!   the same Chrome over the DevTools port.
 
 pub mod cdp;
+mod form;
 pub mod live;
+pub(crate) mod sign_in;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -74,6 +76,7 @@ pub struct Browser {
     /// One form at a time: all steps share the profile and its logins, and
     /// two agents in one account at once confuse sites (and each other).
     pub form_slot: Semaphore,
+    login_turn: Mutex<Option<sign_in::BrowserTurn>>,
 }
 
 impl Browser {
@@ -93,6 +96,7 @@ impl Browser {
             leases: AtomicUsize::new(0),
             last_used: Mutex::new(Instant::now()),
             form_slot: Semaphore::new(1),
+            login_turn: Mutex::new(None),
         })
     }
 
@@ -214,7 +218,9 @@ impl Browser {
         let res = cdp
             .call("Target.createTarget", json!({ "url": url }), None)
             .await?;
-        Ok(res["targetId"].as_str().unwrap_or("").to_string())
+        let id = res["targetId"].as_str().context("missing tab id")?;
+        self.exclude_tab(id);
+        Ok(id.to_string())
     }
 
     /// Loads a page in a background tab, the way a person's browser would,
@@ -232,6 +238,7 @@ impl Browser {
             )
             .await?;
         let target = created["targetId"].as_str().unwrap_or("").to_string();
+        self.exclude_tab(&target);
         let result = read_page(&cdp, &target, url, wait).await;
         if let Err(err) = cdp
             .call("Target.closeTarget", json!({ "targetId": target }), None)
@@ -276,6 +283,7 @@ impl Browser {
         }
         args.push("about:blank".to_string());
         let mut child = Command::new(&self.bin)
+            .env_remove("QUESTR_SECRET_KEY")
             .args(&args)
             .stdout(Stdio::null())
             .stderr(Stdio::piped())

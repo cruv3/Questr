@@ -23,7 +23,9 @@ pub mod mcp;
 pub mod pipeline;
 pub mod profile;
 pub mod review;
+mod secrets;
 pub mod settings;
+mod site_logins;
 pub mod setup;
 pub mod signature;
 pub mod sources;
@@ -64,17 +66,21 @@ pub struct AppState {
 impl AppState {
     /// The pipeline is created but not started; see [`AppState::start`].
     pub async fn new(db: SqlitePool, config: Config) -> anyhow::Result<Self> {
-        // Without the key, a mailbox cannot be connected; the rest works.
-        if let Err(err) = mail::account::init_secret(&config.data_dir) {
-            tracing::warn!("mail: no secret key: {err:#}");
+        // Without the key, saved credentials are unavailable.
+        if let Err(err) = secrets::init_secret(&config.data_dir) {
+            tracing::warn!("no secret key: {err:#}");
         }
         let config = Arc::new(config);
         let events = Events::default();
         // One Codex app-server for the pipeline and the Assistant.
-        let codex = Arc::new(Codex::new(CodexConfig {
-            bin: config.codex_bin.clone(),
-            home: config.codex_home(),
-        }));
+        let codex = Arc::new(Codex::new(
+            CodexConfig {
+                bin: config.codex_bin.clone(),
+                home: config.codex_home(),
+            },
+            db.clone(),
+            events.clone(),
+        ));
         let browser = Browser::new(&config);
         let requests = Arc::new(Requests::default());
         let pipeline = Pipeline::new(
@@ -131,6 +137,7 @@ pub fn router(state: AppState) -> Router {
                 .delete(codex_login::cancel),
         )
         .route("/codex/api-key", post(codex_login::api_key))
+        .route("/codex/usage", get(codex_login::usage))
         .route("/settings", get(settings::get).put(settings::put))
         .route("/profile", get(profile::get).put(profile::put))
         .route("/profile/cvs", get(profile::cvs))
@@ -183,10 +190,17 @@ pub fn router(state: AppState) -> Router {
             "/answers/{id}",
             axum::routing::put(apply::update_answer).delete(apply::delete_answer),
         )
+        .route("/site-logins", get(site_logins::list).put(site_logins::save))
+        .route(
+            "/site-logins/{id}",
+            axum::routing::patch(site_logins::toggle).delete(site_logins::forget),
+        )
+        .route("/site-logins/sign-in", post(site_logins::manual))
         .route("/browser", get(browser::get))
         .route("/browser/tabs", post(browser::open))
         .route("/browser/live", get(browser::live::upgrade))
         .route("/runs/failed", get(jobs::failed))
+        .route("/runs/retry-limited", post(jobs::retry_limited))
         .route("/runs/{id}", get(jobs::get_run))
         .route("/runs/{id}/hide", post(jobs::hide_run))
         .route("/runs/{id}/stop", post(jobs::stop_run))

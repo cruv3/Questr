@@ -141,8 +141,17 @@ pub async fn post(
                 Caller::Task(ctx) => tasks::tools(ctx.kind),
                 Caller::Chat { .. } => assistant::tools::tools(),
             };
+            if app.browser.has_turn(&token) {
+                tools.push(crate::browser::sign_in::tool());
+            }
             tools.extend(mail::tools::list(mail.0));
             Ok(json!({ "tools": tools }))
+        }
+        "tools/call" if params["name"] == "sign_in" && app.browser.has_turn(&token) => {
+            let origin = params["arguments"]["origin"].as_str().unwrap_or_default();
+            let company = params["arguments"]["company"].as_str();
+            let outcome = app.browser.auto_sign_in(&app.db, &token, origin, company).await;
+            Ok(tool_text(outcome.message, false))
         }
         "tools/call" => Ok(match &caller {
             _ if params
@@ -308,7 +317,9 @@ async fn call_tool(app: &AppState, ctx: &StepContext, params: &Value) -> Value {
             save_document(app, ctx, DocumentKind::CoverLetter, args).await
         }
         "save_cv" => save_document(app, ctx, DocumentKind::Cv, args).await,
-        name if apply::is_tool(name) => apply::call(app, ctx.step_id, ctx.job_id, name, args).await,
+        name if apply::is_tool(name) => {
+            apply::call(app, ctx.step_id, ctx.job_id, &ctx.token, name, args).await
+        }
         _ => Ok(tool_text(format!("Unknown tool: {name}"), true)),
     };
     result.unwrap_or_else(|err| {

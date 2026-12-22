@@ -7,6 +7,7 @@ import type { Profile } from '../api/generated/Profile';
 import type { ExtraDocument } from '../api/generated/ExtraDocument';
 import { fileSize, FORM_LIMIT_BYTES } from '../components/DocumentChange';
 import { PageHeader } from '../components/Page';
+import { SiteLogins } from '../components/SiteLogins';
 import { SignaturePad, type SignaturePadHandle } from '../components/SignaturePad';
 import { timeAgo } from '../lib/format';
 
@@ -16,7 +17,7 @@ export function ProfilePage() {
     <>
       <PageHeader
         title="Profile"
-        description="Everything the agents know about you. They use only these facts, nothing else."
+        description="Manage job site logins, the facts agents use for your applications and your documents."
         actions={
           <>
             <Link className="button" to="/assistant">
@@ -28,6 +29,7 @@ export function ProfilePage() {
           </>
         }
       />
+      <SiteLogins />
       {profile.isError && <p className="error">{profile.error.message}</p>}
       {profile.data && <ProfileForm initial={profile.data} />}
       <Signature />

@@ -54,25 +54,58 @@ There is no virtual display (no Xvfb, no VNC). Instead:
     user's clicks and key presses.
   - `Page.javascriptDialogOpening` and `Page.fileChooserOpened` cover
     dialogs that the screencast does not show.
-- The web app shows a tab bar and renders the frames on a canvas.
+- The web app draws JPEG frames on a canvas, keeping only the newest
+  waiting frame during decoding. Frames and input commands carry the
+  target ID so the viewer can discard outdated frames and the backend
+  can reject input for another tab. Zoom changes only the local canvas.
 - The agent's Chrome MCP connects to this same instance (Playwright MCP
   `--cdp-endpoint` or Chrome DevTools MCP `--browser-url`). It does not
   start its own browser. Because the profile is shared, a login the user
-  makes once also works for the agent.
+  makes also works for the agent while that session is valid.
 
 Hand-over flow:
 
-1. The agent reaches a login page, captcha or 2FA prompt. It pauses and the
+1. The agent needs a manual login, captcha or 2FA code. It pauses and the
    UI shows "Please log in here". (A plain "verify you are human" checkbox,
-   such as Cloudflare Turnstile, the agent clicks once itself, at most twice
-   a page; only when that does not pass, or a picture or puzzle challenge
-   comes, does it hand over. No solving services, no hiding automation.)
-2. The user clicks **Take over** and finishes the step in the embedded tab.
-3. The user clicks **Continue** and the agent resumes.
+   such as Cloudflare Turnstile, gets one click. A persistent check,
+   picture, digit challenge or puzzle goes to the user. No solving
+   services or hiding automation.)
+2. The user opens the browser and finishes the step in the embedded tab.
+3. After the user confirms, the agent checks for an existing submission
+   before continuing.
 
-The agent never creates accounts on job sites and never stores passwords.
-When a site needs a login, the agent asks the user to log in through the live
-view. The session is then kept in the shared browser profile.
+Only application steps enable Playwright MCP vision and image responses.
+Their read-only `inspect_form` tool requires a single tab of the active
+turn matching the exact HTTPS URL. It checks the main document in an
+isolated world and reports field positions, validation categories, busy
+indicators and verification hints. It omits field values and page text.
+When the accessibility snapshot misses a control or the submit button
+stays disabled, the agent checks validation and uploads, then inspects
+the current viewport. A disabled button alone does not identify a captcha.
+The agent avoids screenshots of login and security code screens and
+never uses coordinates to submit an application.
+
+Before handing off a login, the active browser turn may call `sign_in`
+on a portal's existing-user form. This tool is available during browser
+search, browser-based scoring and application steps. The turn token and
+the set of tabs open before the turn are checked. The agent supplies
+the HTTPS origin and any company parameter. A single matching new tab
+must exist. Tabs opened through the UI or by background readers are excluded. Manual
+sign-in uses the selected tab and saved login ID instead. Neither path
+creates an account or returns credentials through the tool or API.
+
+`site_logins` stores a sealed username/password pair and a separate
+automatic-use flag. The authenticated context includes the exact HTTPS
+origin and optional company identifier. SuccessFactors requires an
+explicit company. Mail passwords keep their existing empty context and
+key format. Automatic reservations are atomic with a 30-minute cooldown.
+The backend attaches to the main frame via CDP, rechecks its origin
+and runs a fixed function in an isolated world. Only an unambiguous
+same-origin POST login may be submitted. The script clears the password
+field after the click. Agents check the resulting page and hand off
+verification and unsupported forms. The portal itself and processes
+inside the container are trusted. Browser scripts can see their form
+inputs, and the agent shares the container and browser with Questr.
 
 ### Browser tabs
 
@@ -91,7 +124,7 @@ view. The session is then kept in the shared browser profile.
 #### Not losing work when a tab closes
 
 1. **Log in first.** A browser step checks first whether the site needs a
-   login, and asks for it before it fills in anything. Often this cannot be
+   login, and tries a saved login or asks before filling in anything. Often this cannot be
    seen in advance, and a site asks for a login in the middle of the
    application. For that case:
    - **Checkpoint before every hand-over.** Before the agent asks the user
@@ -105,7 +138,7 @@ view. The session is then kept in the shared browser profile.
    - **Learn per site.** Questr keeps short notes per site, for example
      "asks for a login when you click Apply" or "keeps application drafts".
      The agent reads them before it starts and writes new findings after it
-     finishes. The next time, it asks for the login at the start.
+     finishes. The next time, it checks for a login at the start.
 2. **Checkpoints.** While it fills in a form, the agent saves its progress
    through Questr's MCP server (`save_progress`) after each form page: the
    URL, the page of the form, each field with the value it entered, and the
@@ -277,6 +310,12 @@ How Questr uses it:
 - **Per-step config:** `thread/start` takes config overrides. The backend
   sets the step's own Questr MCP URL there (see below) and turns off apps
   and plugins for text-only steps.
+- **Model selection:** `agent::TurnModel` sets `gpt-6-luna` with high
+  reasoning effort for web and browser searches, source discovery, triage
+  and scoring. CV and cover letter steps use `gpt-6.1-terra`, including
+  short answers, revisions and the independent reviewer that inherits the
+  writer's model. Other work keeps the Codex default. Each step or task
+  logs the model returned by `thread/start`. No shared config is changed.
 - **Events:** `item/started` gives the "Now" line, `item/completed` the log
   entry, `item/agentMessage/delta` the text as it is typed,
   `thread/tokenUsage/updated` the token use, `turn/completed` the end.
@@ -522,12 +561,16 @@ How it works today (`backend/src/assistant/`):
   was restarted. A message sent while the agent still works is passed on
   with `turn/steer`. The agent's instructions are in `agent/assistant.md`.
 - Chat tools: `get_profile`, `update_profile`, `list_jobs`, `get_job`,
-  `add_job`, `rewrite_documents`, `save_general_cv`, `list_extra_documents`
-  and `make_smaller_copy`. `rewrite_documents`
+  `add_job`, `rewrite_documents`, `save_general_cv`, `list_extra_documents`,
+  `read_extra_document` and `make_smaller_copy`. `rewrite_documents`
   queues a run with only the cover letter and/or CV step and a note for the
   writer. `save_general_cv` renders a CV for no particular job (same
   template) into `profile_documents`; the chat and the Profile page link to
   the PDF.
+  `read_extra_document` accepts a Profile document ID and a one-based
+  page number. Poppler reads the original from SQLite through stdin and
+  returns bounded text and a JPEG of the page to the Assistant. The Questr
+  chat log records the tool name only. The page is part of the Codex turn.
   `make_smaller_copy` makes the Ghostscript copy of an extra document above
   2 MB (`extras::ensure_small`) and links it in the chat; it stays
   unapproved until the user approves it on the Profile page.
@@ -663,7 +706,10 @@ edited in the profile.
 - Each job writing step stores a private draft in `writing_drafts`.
   A fresh reviewer thread gets the draft, job and profile through MCP
   and images of every page via `pdftoppm`. Each turn rotates the step
-  token. A rejected review can trigger up to two revisions with feedback.
+  token. The pipeline passes the ordered corrections from this step to
+  each subsequent reviewer. A rejected review can trigger up to three
+  revisions for a CV or two for a letter or short answer, within the same
+  step deadline.
   After a successful review turn, `review::finish` publishes the approved
   draft and verdict together. Failed attempts leave prior versions intact.
   General profile CVs use the separate Assistant workflow.
@@ -763,7 +809,8 @@ search plan ──► scan each source ──► new listings ──► triage �
   `search-browser`) searches the site in Questr's Chrome with the user's
   session, once a day, and reports postings with their full text, because
   the page may need a login to read again; scoring then uses that text. It
-  shares the one browser slot with applications. If the site shows a login,
+  shares the browser slot with applications. If a login is still needed
+  after trying a saved login,
   the agent calls `report_login_needed`; the source then says "Needs your
   login" until a search works again. The user logs in on the Browser page.
 - **Web search source:** an agent searches the web for postings on
@@ -819,6 +866,21 @@ search plan ──► scan each source ──► new listings ──► triage �
   opens it again. Marking stops its queued or
   running work. Marked jobs stay in the database, so the search does not
   find them again. Scoring never overwrites a mark.
+- **Account usage.** The usage panel calls `GET /api/codex/usage` on
+  demand and every 30 seconds while open. It reuses results for 15 seconds.
+  The backend can call `account/rateLimits/read` while paused without
+  starting a turn or changing the queue. Only the Codex windows of 300
+  and 10,080 minutes are exposed, as percentages used and optional Unix
+  reset times. Missing windows remain unavailable.
+- **Codex usage limits** persist the first terminal quota message in the
+  `paused` setting. Both schedulers stop dispatching work, including
+  manual searches. Active turns can finish. Unfinished scoring, document
+  work and source tasks return to the queue with their existing IDs.
+  Completed steps are preserved. An application turn with an uncertain
+  outcome needs manual review. Chat messages are never replayed.
+  `POST /api/runs/retry-limited` also recovers older visible limit failures
+  across all pages in one transaction. It excludes application runs,
+  superseded runs and mixed errors, and preserves a manual stop.
 - **Stop everything:** the Activity page stops every run and agent task and
   pauses Questr (a `paused` row in `settings`). While paused, no run, scan
   or task starts, except what the user starts by hand: "Search now" (the
