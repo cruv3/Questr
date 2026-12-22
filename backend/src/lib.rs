@@ -25,9 +25,9 @@ pub mod profile;
 pub mod review;
 mod secrets;
 pub mod settings;
-mod site_logins;
 pub mod setup;
 pub mod signature;
+mod site_logins;
 pub mod sources;
 pub mod system;
 
